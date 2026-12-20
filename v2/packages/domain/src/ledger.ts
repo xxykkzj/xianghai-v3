@@ -5,7 +5,8 @@ export function ledgerStatus(cardCount: number, returnedCount: number, expiresOn
   return expiresOn < today ? 'overdue' : 'in_use';
 }
 
-export function ledgerReturnTotal(cardCount: number, returnedCount: number, count: number) {
+export function ledgerReturnTotal(cardCount: number, returnedCount: number, count: number, markedDisabledInLock = false) {
+  if (count === 0 && markedDisabledInLock) return returnedCount;
   if (!Number.isInteger(count) || count <= 0 || count > cardCount - returnedCount) return null;
   return returnedCount + count;
 }

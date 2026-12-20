@@ -81,7 +81,7 @@ async function occupiedRoom() {
 it('HK-01 HK-02 HK-03 HK-04 IAM-03: native controllers bind, filter, confirm and reconcile actual checkout cleaning through real HTTP/PG', async () => {
   const n = await native(), room = await occupiedRoom();
   const list = new NativeTasks(n.api, () => {}); await list.loadOptions(); expect(list.options.assignees).toEqual([]);
-  list.buildingId = room.building; list.floorId = room.floor; await list.load(); expect(list.tasks.map(task => task.id)).toEqual([room.taskId]);
+  await list.filterBy(room.building, room.floor); expect(list.tasks.map(task => task.id)).toEqual([room.taskId]);
   for (const forbidden of ['reservationId', 'occupant', 'phone', 'document', 'lockCode']) expect(JSON.stringify(list.tasks)).not.toContain(`"${forbidden}"`);
   const principal = `${n.staffId}:${n.auth.session!.bindingId}`;
   const detail = new NativeTaskDetail(n.api, room.taskId, principal, () => {}); await detail.load(); await detail.act('claim'); await detail.act('start'); expect(detail.value?.task.status).toBe('IN_PROGRESS');

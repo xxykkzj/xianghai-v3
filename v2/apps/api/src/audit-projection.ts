@@ -9,7 +9,8 @@ const enums = new Set(['CHECKED_OUT','MOVED','IN_PROGRESS','SUCCEEDED','PARTIALL
 const enumFields = new Set(['issueKind','status','state','mode','allocationMode','keyMode','gender','genderPolicy','documentType','documentAction','kind','type','decision','requirement','clearanceRequirement','businessState','rule','topic','source','outcome']);
 const dates = new Set(['from','to','businessDate','actualCheckInAt','actualCheckOutAt','plannedFrom','plannedTo','expiresAt','completedAt','occurredAt','recordedAt','noShowLocalTime','cardExpiryLocalTime']);
 const structures = new Set(['beforeDuring','afterDuring','before','after','current','during','settings','summary']);
-booleans.add('markedDisabledInLock').add('needsReview');
+booleans.add('markedDisabledInLock').add('needsReview').add('manualFallback').add('confirmRoomCardsCleared');
+idLists.add('confirmedRoomIds');
 counts.add('cardCount').add('returnedCount').add('headcount');
 dates.add('expiresOn');
 enumFields.add('purpose');

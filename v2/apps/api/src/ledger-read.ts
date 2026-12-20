@@ -37,7 +37,7 @@ async function hydrate(db: ReservationTransaction, rows: BatchRow[], today: stri
     expiresOn: row.expires_on, purpose: row.purpose, teamName: row.team_name, remarks: row.remarks,
     issuedBy: row.issued_by, issuedByName: row.issuer, issuedAt: row.issued_at.toISOString(),
     returnedCount: row.returned_count, markedDisabledInLock: row.marked_disabled_in_lock,
-    needsReview: row.needs_review, source: row.source,
+    manualFallback: row.manual_fallback, needsReview: row.needs_review, source: row.source,
     status: ledgerStatus(row.card_count, row.returned_count, row.expires_on, today),
     rooms: roomsByBatch.get(row.id)!,
     cardNumbers: cardsByBatch.get(row.id)!,

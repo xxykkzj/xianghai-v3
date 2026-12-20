@@ -1,3 +1,4 @@
+import type { EncryptedDraftPayload } from '@hms/domain/server';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, inject, it } from 'vitest';
 import { CardBatchListSchema, CardBatchResponseSchema, OperationReceiptSchema } from '@hms/contracts';
@@ -65,8 +66,8 @@ async function audit(type: 'room' | 'card_batch', id: string) {
 
 it('LED-01 LED-02 一批多间，空名单整房占床，支持按房搜索，无逐卡操作', async () => {
   const data = input(await room(), await room('FEMALE'));
-  const batch = await create({ ...data, cardNumbers: ['31', null] });
-  expect(batch).toMatchObject({ headcount: null, cardNumbers: ['NO.000031', null], status: 'in_use', needsReview: false });
+  const batch = await create({ ...data, cardNumbers: ['968031', null] });
+  expect(batch).toMatchObject({ headcount: null, cardNumbers: ['NO.968031', null], status: 'in_use', needsReview: false });
   expect(batch.rooms).toHaveLength(2);
   const db = app.runtime.db;
   const range = ledgerStayRange(businessDateAt(batch.issuedAt), data.expiresOn)!;
@@ -171,11 +172,222 @@ it('LED-02 加房检查性别和清扫，失败整批回滚，移除保留原因
   expect(blocked.json()).toMatchObject({ code: 'STAY_CLEANING_REQUIRED', details: { issues: [{roomNumber: syntheticLabel(dirty.roomId)}] } });
   const added = await write({ action: 'add', rooms: [free] }, path);
   const link = CardBatchResponseSchema.parse(added.json()).batch.rooms[0]!;
-  const removal = { action: 'remove', linkId: link.linkId, reason: '合成误录未使用' };
+  const request = { action: 'remove', linkId: link.linkId, reason: '合成误录未使用' };
+  expect((await write(request, path)).json()).toMatchObject({ code: 'CARD_RETURN_REQUIRED' });
+  expect((await write(input(free))).statusCode).toBe(409);
+  const removal = { ...request, confirmRoomCardsCleared: true };
   expect((await write(removal, path)).json()).toMatchObject({ batch: { rooms: [] } });
   expect((await audit('room', free.roomId)).filter(e => e.entity_id === batch.id).map(e => e.action))
     .toEqual(['reservation.ledger.rooms', 'reservation.ledger.rooms']);
   expect(await db.selectFrom('card_batch_room').selectAll().where('id','=',link.linkId).executeTakeFirst())
-    .toMatchObject({ removal_reason: removal.reason, removed_at: expect.any(Date), stay_id: link.stayId });
+    .toMatchObject({ removed_at: expect.any(Date), stay_id: link.stayId });
+  await verifyRemoval(link.linkId, removal.reason);
   expect((await create(input(free))).rooms[0]!.stayId).not.toBe(link.stayId);
 });
+
+function post(url: string, payload: object) {
+  return app.app.inject({ method: 'POST', url: '/api/' + url, payload,
+    headers: { origin, ...front, 'idempotency-key': randomUUID() } });
+}
+
+async function verifyRemoval(linkId: string, reason: string) {
+  const db = app.runtime.db;
+  const row = await db.selectFrom('card_batch_room').selectAll().where('id', '=', linkId).executeTakeFirstOrThrow();
+  const event = await db.selectFrom('audit_event').selectAll().where('id', '=', row.removal_reason_event_id!).executeTakeFirstOrThrow();
+  expect(JSON.stringify([row, event])).not.toContain(reason);
+  expect(event.before_after).toMatchObject({ confirmRoomCardsCleared: true, confirmedRoomIds: [row.room_id] });
+  const encrypted = (event.before_after as { reasonProtected?: EncryptedDraftPayload }).reasonProtected;
+  expect(encrypted).toBeDefined();
+  expect(app.runtime.personalData!.auditReasons.decrypt(encrypted!, { eventId: event.id, actorId: event.actor_id! })).toEqual({ reason });
+}
+
+it('LED-02 只登记的移房理由也加密，待核对跟随剩余未占房关联', async () => {
+  const a = await room(), b = await room();
+  const batch = await create({ ...input(a,b), registerOnly: true });
+  const path = '/' + batch.id + '/rooms';
+  for (const [index, link] of batch.rooms.entries()) {
+    const removal = { action: 'remove', linkId: link.linkId, reason: '合成核对人甲误录' };
+    expect((await write(removal, path)).json()).toMatchObject({ code: 'CARD_RETURN_REQUIRED' });
+    const response = await write({ ...removal, confirmRoomCardsCleared: true }, path);
+    expect(response.json()).toMatchObject({ batch: { needsReview: index === 0 } });
+    await verifyRemoval(link.linkId, removal.reason);
+  }
+  const added = await write({ action: 'add', rooms: [a,b] }, path);
+  expect(added.json()).toMatchObject({ batch: { needsReview: false } });
+  expect((await write({ action: 'add', rooms: [await room()], registerOnly: true }, path)).json())
+    .toMatchObject({ batch: { needsReview: true } });
+  expect((await create({ ...input(), registerOnly: true })).needsReview).toBe(false);
+});
+
+it.each(['create', 'add'])('KEY-10 %s 设备楼栋拒绝人工占房，离线补登标记并审计', async action => {
+  const target = await room();
+  const db = app.runtime.db;
+  const mapped = await db.updateTable('room').set({ lock_code: target.roomId }).where('id', '=', target.roomId)
+    .returning('building_id').executeTakeFirstOrThrow();
+  await db.updateTable('building').set({ key_mode: 'DEVICE' }).where('id', '=', mapped.building_id).execute();
+  const path = action === 'create' ? '' : '/' + (await create(input())).id + '/rooms';
+  const payload = path ? { action: 'add', rooms: [target] } : input(target);
+  const denied = await write(payload, path);
+  expect(denied.statusCode).toBe(409);
+  expect(denied.json()).toMatchObject({ details: { issues: [{ message: '设备模式楼栋请走设备制卡' }] } });
+  const accepted = await write({ ...payload, manualFallback: true }, path);
+  const { batch } = CardBatchResponseSchema.parse(accepted.json());
+  expect(batch.manualFallback).toBe(true);
+  expect(batch.rooms[0]!.stayId).not.toBeNull();
+  expect(await audit('card_batch', batch.id)).toContainEqual(expect.objectContaining({
+    before_after: expect.objectContaining({ manualFallback: true }),
+  }));
+});
+
+it.each([0,3])('LED-04 已收 %i 张可仅登记注销，原键重试不增收', async count => {
+  const batch = await create(input());
+  const path = '/' + batch.id + '/returns', key = randomUUID();
+  if (count) expect((await write({ count }, path)).statusCode).toBe(200);
+  expect((await write({ count: 0 }, path)).statusCode).toBe(400);
+  const payload = { count: 0, markedDisabledInLock: true };
+  const result = await write(payload, path, key);
+  expect(result.json()).toMatchObject({ batch: { returnedCount: count, markedDisabledInLock: true } });
+  expect((await write(payload, path, key)).json()).toEqual(result.json());
+});
+
+async function stayVersions(stayId: string) {
+  return app.runtime.db.selectFrom('room_stay as s').innerJoin('reservation as r', 'r.id', 's.reservation_id')
+    .select(['s.version as expectedStayVersion', 'r.version as expectedVersion']).where('s.id', '=', stayId).executeTakeFirstOrThrow();
+}
+
+it.each(['unused', 'check-out'])('STAY-05 KEY-09 原入口 %s 按房确认未收卡，释放后重新分配仍查批次风险', async action => {
+  const target = await room();
+  const batch = await create(input(target));
+  const { stayId, reservationId } = batch.rooms[0]!;
+  const { expectedVersion, expectedStayVersion } = await stayVersions(stayId!);
+  const path = 'reservations/' + reservationId + '/stays/' + (action === 'unused' ? stayId + '/unused' : 'check-out');
+  const payload = (confirmed: boolean) => {
+    const proof = confirmed ? { confirmRoomCardsCleared: true } : {};
+    return action === 'unused' ? { expectedVersion, expectedStayVersion, reason: '合成未使用', ...proof }
+      : { expectedVersion, occurrence: { kind: 'NOW' }, selections: [
+        { stayId, expectedStayVersion, scope: 'ROOM', returnCardIds: [], capacityDisposition: 'RELEASE', ...proof },
+      ] };
+  };
+  expect((await post(path, payload(false))).json()).toMatchObject({ code: 'CARD_RETURN_REQUIRED' });
+  const accepted = await post(path, payload(true));
+  expect(accepted.statusCode, accepted.body).toBe(200);
+  const db = app.runtime.db;
+  const events = await db.selectFrom('audit_event').select('before_after').where('entity_id', '=', reservationId!).execute();
+  expect(events).toContainEqual({ before_after: expect.objectContaining({ confirmRoomCardsCleared: true, confirmedRoomIds: [target.roomId] }) });
+  const data = input(target), key = randomUUID();
+  const warning = await write(data, '', key);
+  expect(warning.json()).toMatchObject({ code: 'CARD_RISK_CONFIRMATION_REQUIRED', details: { cardRisk: {
+    rooms: [{ batches: [{ batchId: batch.id, outstanding: 3 }] }],
+  } } });
+  if (action === 'unused') {
+    const snapshot = warning.json<{details:{cardRisk:{snapshot:string}}}>().details.cardRisk.snapshot;
+    await write({ count: 1 }, '/' + batch.id + '/returns');
+    const stale = await write({ ...data, confirmCardRisk: { snapshot, confirmed: true } }, '', key);
+    expect(stale.json()).toMatchObject({ code: 'CARD_RISK_CONFIRMATION_STALE' });
+    await write({ count: 0, markedDisabledInLock: true }, '/' + batch.id + '/returns');
+    expect((await create(data)).rooms[0]!.stayId).not.toBeNull();
+  }
+});
+
+it('STAY-02 同批多房确认只对所选房间有效，换房也不能绕过', async () => {
+  const batch = await create(input(await room(), await room()));
+  const first = batch.rooms[0]!, second = batch.rooms[1]!;
+  const base = 'reservations/' + first.reservationId + '/stays/';
+  const versions = await stayVersions(first.stayId!);
+  const move = await post(base + first.stayId + '/move', {
+    ...versions, scope: 'ROOM', occurrence: { kind: 'NOW' }, reason: '合成换房',
+    targetStayId: randomUUID(), targetRoomId: (await room()).roomId, targetRoomVersion: 1,
+    allocationMode: 'EXCLUSIVE', targetManualCards: [],
+  });
+  expect(move.json()).toMatchObject({ code: 'CARD_RETURN_REQUIRED' });
+  const departure = {
+    expectedVersion: versions.expectedVersion, occurrence: { kind: 'NOW' },
+    selections: batch.rooms.map((r,i) => ({
+      stayId: r.stayId, expectedStayVersion: versions.expectedStayVersion, scope: 'ROOM',
+      returnCardIds: [], capacityDisposition: 'RELEASE', ...(i === 0 ? { confirmRoomCardsCleared: true } : {}),
+    })),
+  };
+  expect((await post(base + 'check-out', departure)).json()).toMatchObject({
+    code: 'CARD_RETURN_REQUIRED', details: { batches: [{ roomId: second.roomId }] },
+  });
+  expect((await write({ count: batch.cardCount }, '/' + batch.id + '/returns')).statusCode).toBe(200);
+  const result = await post(base + 'check-out', departure);
+  expect(result.statusCode, result.body).toBe(200);
+});
+
+async function oldCard(roomId: string, number: string, state: 'ISSUED' | 'LOST' = 'LOST') {
+  const id = randomUUID(), reservationId = randomUUID(), stayId = randomUUID();
+  const day = (n: number) => businessDateAt(new Date(Date.now() + n * 86400000));
+  const during = '[' + day(-4) + ',' + day(-2) + ')';
+  await app.runtime.db.transaction().execute(async db => {
+    await db.insertInto('reservation').values({ id: reservationId, reference: reservationId, source: 'FRONT_DESK', mode: 'ROOM_BLOCK', during }).execute();
+    await db.insertInto('room_stay').values({ id: stayId, reservation_id: reservationId, room_id: roomId, during,
+      exclusive: true, gender_key: 'MALE', status: 'CHECKED_OUT',
+      actual_check_in_at: new Date(Date.now() - 4 * 86400000), actual_check_out_at: new Date(Date.now() - 2 * 86400000) }).execute();
+    await db.insertInto('key_card').values({ id, room_stay_id: stayId, room_id: roomId, source: 'MANUAL', issue_kind: 'NEW',
+      state, printed_card_number: 'NO.' + number, valid: '[' + day(-4) + 'T00:00:00+08:00,' + day(2) + 'T12:00:00+08:00)' }).execute();
+  });
+  return id;
+}
+
+it.each(['create', 'add'])('KEY-09 INV-G %s 逐卡风险同键确认只生成一段且保留快照', async action => {
+  const target = await room();
+  const id = await oldCard(target.roomId, action === 'create' ? '968011' : '968012');
+  const path = action === 'create' ? '' : '/' + (await create(input())).id + '/rooms';
+  const payload = path ? { action: 'add', rooms: [target] } : input(target);
+  const key = randomUUID();
+  const warning = await write(payload, path, key);
+  expect(warning.json()).toMatchObject({ code: 'CARD_RISK_CONFIRMATION_REQUIRED',
+    details: { cardRisk: { rooms: [{ cards: [{ id }] }] } } });
+  const snapshot = warning.json<{details:{cardRisk:{snapshot:string}}}>().details.cardRisk.snapshot;
+  const confirmed = { ...payload, confirmCardRisk: { snapshot, confirmed: true } };
+  expect((await write({ ...confirmed, manualFallback: true }, path, key)).json()).toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+  const results = await Promise.all([write(confirmed, path, key), write(confirmed, path, key)]);
+  expect(results[0].statusCode, results[0].body).toBe(path ? 200 : 201);
+  expect(results[1].json()).toEqual(results[0].json());
+  const batch = CardBatchResponseSchema.parse(results[0].json()).batch;
+  const db = app.runtime.db;
+  expect(await db.selectFrom('room_stay').select('id').where('room_id', '=', target.roomId)
+    .where('active', '=', true).execute()).toEqual([{ id: batch.rooms[0]!.stayId }]);
+  const events = await db.selectFrom('audit_event').select('before_after').where('entity_id', '=', batch.id).execute();
+  expect(events.filter(e => JSON.stringify(e.before_after).includes(snapshot))).toHaveLength(1);
+});
+
+it('KEY-02 并发跨批次查重，分次收回后仍占用卡面号，收齐允许重用', async () => {
+  const a = await room(), b = await room();
+  const results = await Promise.all([
+    write({ ...input(a), cardNumbers: ['968021'] }),
+    write({ ...input(b), cardNumbers: ['NO.968021'] }, '', randomUUID(), admin),
+  ]);
+  expect(results.map(r => r.statusCode).sort()).toEqual([201,409]);
+  const batch = CardBatchResponseSchema.parse(results.find(r => r.statusCode === 201)!.json()).batch;
+  expect(results.find(r => r.statusCode === 409)!.json()).toMatchObject({ code: 'CARD_IDENTITY_CONFLICT',
+    details: { batchId: batch.id, rooms: [{ roomId: batch.rooms[0]!.roomId }] } });
+  const path = '/' + batch.id + '/returns', next = { ...input(), cardNumbers: ['968021'] };
+  await write({ count: 1 }, path);
+  expect((await write(next)).statusCode).toBe(409);
+  await write({ count: 2 }, path);
+  expect((await write(next)).statusCode).toBe(201);
+});
+
+it.each(['ISSUED', 'LOST'] as const)('KEY-02 台账拒绝已在逐卡表 %s 的号码', async state => {
+  const target = await room(), number = state === 'ISSUED' ? '968022' : '968023';
+  const cardId = await oldCard(target.roomId, number, state);
+  const duplicate = await write({ ...input(await room()), cardNumbers: [number] });
+  expect(duplicate.json()).toMatchObject({ code: 'CARD_IDENTITY_CONFLICT',
+    details: { cardId, roomId: target.roomId, roomNumber: syntheticLabel(target.roomId) } });
+});
+
+it('KEY-02 逐卡登记也拒绝其他批次未收完的卡面号', async () => {
+  const owner = await create({ ...input(await room()), cardNumbers: ['968024'] });
+  const batch = await create(input(await room()));
+  const { stayId, reservationId } = batch.rooms[0]!;
+  const result = await post('reservations/' + reservationId + '/stays/' + stayId + '/manual-cards', {
+    ...await stayVersions(stayId!), occurrence: { kind: 'NOW' }, cards: [{
+      printedCardNumber: '968024', issueKind: 'NEW', confirmedPrepared: true, replacesCardId: null,
+      validFrom: new Date().toISOString(), validUntil: new Date(Date.now() + 3600000).toISOString(),
+    }],
+  });
+  expect(result.json()).toMatchObject({ code: 'CARD_IDENTITY_CONFLICT', details: { batchId: owner.id } });
+});
+
