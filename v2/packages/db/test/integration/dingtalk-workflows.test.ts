@@ -9,7 +9,7 @@ const envelope={algorithm:'AES-256-GCM',keyVersion:'test',nonce:'a'.repeat(16),c
 async function staff(c:PoolClient){const id=randomUUID();await c.query("INSERT INTO staff(id,name) VALUES($1,'合成钉钉员工')",[id]);return id;}
 async function inbox(c:PoolClient){const id=randomUUID(),scope=randomUUID(),instance=randomUUID();await c.query("INSERT INTO approval_inbox(id,scope_id,instance_id,template_id) VALUES($1,$2,$3,'synthetic-template')",[id,scope,instance]);return{id,scope,instance};}
 async function outbox(c:PoolClient){const id=randomUUID();await c.query("INSERT INTO outbox(id,topic,payload) VALUES($1,'synthetic', '{}')",[id]);return id;}
-describe('IAM APR NTF M6 durable database boundaries',()=>{
+describe('IAM APR NTF durable database boundaries',()=>{
  it('IAM-01 corporate identity cannot be rebound or duplicated',()=>isolated(async c=>{
   const a=await staff(c),b=await staff(c),id=randomUUID();await c.query("INSERT INTO dingtalk_identity(id,corp_id,user_id,staff_id) VALUES($1,'synthetic-corp','synthetic-user',$2)",[id,a]);
   await c.query('SAVEPOINT attempt');await expect(c.query('UPDATE dingtalk_identity SET staff_id=$2 WHERE id=$1',[id,b])).rejects.toThrow('DINGTALK_IDENTITY_IMMUTABLE');await c.query('ROLLBACK TO SAVEPOINT attempt');
@@ -52,7 +52,7 @@ describe('IAM APR NTF M6 durable database boundaries',()=>{
  }));
 });
 
-describe('M6 immutable cross-resource facts and notification coverage',()=>{
+describe('immutable cross-resource facts and notification coverage',()=>{
  it('IAM-01 N1 consumed challenge and completed failed attempt cannot be reused',()=>isolated(async c=>{
   const challenge=randomUUID(),attempt=randomUUID();await c.query("INSERT INTO dingtalk_login_challenge(id,scope_id,flow,state_hash,browser_hash,expires_at,consumed_at) VALUES($1,'test','PC_OAUTH',$2,$3,clock_timestamp()+interval '1 hour',clock_timestamp())",[challenge,hash(),hash()]);
   await c.query("INSERT INTO dingtalk_login_attempt(id,challenge_id,code_hmac,state,failure_code,completed_at) VALUES($1,$2,$3,'FAILED','DINGTALK_CODE_INVALID',clock_timestamp())",[attempt,challenge,hash()]);
@@ -88,7 +88,7 @@ describe('M6 immutable cross-resource facts and notification coverage',()=>{
  }));
 });
 
-describe('M6 two-connection business identity contention',()=>{
+describe('two-connection business identity contention',()=>{
  it('IAM-01 concurrent first identity creation retains one employee mapping',async()=>{
   const scope=randomUUID(),a=await handle.pool.connect(),b=await handle.pool.connect();
   try{

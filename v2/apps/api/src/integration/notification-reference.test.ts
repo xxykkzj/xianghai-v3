@@ -33,7 +33,7 @@ const cases: { topic: NotificationTopic; eventTopic: string; kind: 'RESERVATION'
   { topic: 'APPROVAL_ATTENTION', eventTopic: 'approval.attention', kind: 'APPROVAL' },
 ];
 for (const { topic, eventTopic, kind } of cases) {
-it(`NTF-01 NTF-03 M7-R1 ${topic}: fixed UUID survives database facts, provider delivery and real HTTP list/detail`, async () => {
+it(`NTF-01 NTF-03 ${topic}: fixed UUID survives database facts, provider delivery and real HTTP list/detail`, async () => {
   const id = randomUUID();
   const payload = kind === 'RESERVATION' ? { entityType: 'reservation', entityId: reservationId }
     : kind === 'TASK' ? { taskId } : { approvalId, instanceReference: reference };

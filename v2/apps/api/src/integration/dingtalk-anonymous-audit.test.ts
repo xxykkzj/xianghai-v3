@@ -22,7 +22,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await handle?.close(); });
 
-it('M0-N2 IAM-04: anonymous invalid-code denials share one bounded audit budget while all failed attempts remain durable', async () => {
+it('IAM-04: anonymous invalid-code denials share one bounded audit budget while all failed attempts remain durable', async () => {
   const requestIds: string[] = [], attemptIds: string[] = [], challengeRequestIds: string[] = [];
   for (let index = 0; index < 30; index++) {
     const challenge = await handle.app.inject({

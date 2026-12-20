@@ -253,7 +253,7 @@ test('TEAM-02 STAY-09：预检丢响应刷新按 UUID 恢复，迟到旧预检�
 });
 
 for (const mode of ['PERSON', 'ROOM_BLOCK'] as const) {
-  test(`RES-03 M4-R1：${mode} 首次入住前整单改期释放待入住段，曾入住后锁定`, async ({ page }) => {
+  test(`RES-03：${mode} 首次入住前整单改期释放待入住段，曾入住后锁定`, async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width: 360, height: 780 });
     await login(page);
@@ -291,7 +291,7 @@ for (const mode of ['PERSON', 'ROOM_BLOCK'] as const) {
   });
 }
 
-test('RES-03 M4-R1：团队住宿历史读取失败时日期保持锁定', async ({ page }) => {
+test('RES-03：团队住宿历史读取失败时日期保持锁定', async ({ page }) => {
   await login(page);
   const reservation = await apiTeam(page, 'ROOM_BLOCK', 1);
   await page.route(`**/api/reservations/${reservation.id}`, async route => {
@@ -307,7 +307,7 @@ test('RES-03 M4-R1：团队住宿历史读取失败时日期保持锁定', async
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('RES-03 RES-07 M4-R1：最新历史读取不覆盖旧草稿订单版本', async ({ page }) => {
+test('RES-03 RES-07：最新历史读取不覆盖旧草稿订单版本', async ({ page }) => {
   await login(page);
   const reservation = await apiTeam(page, 'ROOM_BLOCK', 1);
   await page.getByRole('button', { name: '修改团队名单', exact: true }).click();

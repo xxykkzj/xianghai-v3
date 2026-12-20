@@ -24,7 +24,7 @@ async function inbox(){
  const accepted=await acceptApprovalEvent(app.runtime,{scopeId,eventId:randomUUID(),messageId:randomUUID(),instanceId:form.instanceId,templateId:form.templateId,action:'AGREE',occurredAt:new Date().toISOString(),raw:{synthetic:true}});await processApprovalInbox(app.runtime,accepted.inboxId);
  return {id:accepted.inboxId,number};
 }
-describe('IDC-04 APR-03 APR-04 M9 known identity text API projection',()=>{
+describe('IDC-04 APR-03 APR-04 known identity text API projection',()=>{
  it('old normalized referrer and row text use one safe projection without rewriting protected evidence',async()=>{
   const f=await inbox();let revisionId='';
   await app.runtime.db.transaction().execute(async db=>{const row=await db.selectFrom('approval_inbox').selectAll().where('id','=',f.id).forUpdate().executeTakeFirstOrThrow(),payload=await loadApprovalPayload(db,app.runtime,row,row.normalized_revision_id!);payload.referrer='旧推荐人 '+f.number;payload.rows[0]!.name='旧姓名 '+f.number;

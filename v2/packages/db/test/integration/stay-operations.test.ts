@@ -53,7 +53,7 @@ async function close(c: PoolClient, f: Awaited<ReturnType<typeof fixture>>) {
 async function checkoutEvent(c: PoolClient, f: Awaited<ReturnType<typeof fixture>>) {
   const event = randomUUID(); await c.query("INSERT INTO stay_event(id,room_stay_id,occupant_id,type,actor_id) VALUES($1,$2,$3,'CHECKED_OUT',$4)", [event, f.stay, f.occupants[0]!.id, f.actor]); return event;
 }
-describe('STAY-01–08 INV-F M3 PostgreSQL lifecycle constraints', () => {
+describe('STAY-01–08 INV-F PostgreSQL lifecycle constraints', () => {
   it('INV-F STAY-06 keeps immutable original dates and an anchored same-day empty interval', async () => isolated(async (c) => {
     const f = await fixture(c, false, 1); await checkIn(c, f);
     await c.query("UPDATE room_stay_occupant SET active=false,during='empty',empty_on='2099-01-01',actual_check_out_at='2099-01-01T03:00:00Z',release_kind='CHECKED_OUT' WHERE room_stay_id=$1", [f.stay]);
@@ -204,7 +204,7 @@ async function committedFixture() {
   try { await c.query('BEGIN'); const f = await fixture(c); await c.query('COMMIT'); return f; }
   catch (error) { await c.query('ROLLBACK'); throw error; } finally { c.release(); }
 }
-describe('HK-01 INV-G M3 independent PostgreSQL connections', () => {
+describe('HK-01 INV-G independent PostgreSQL connections', () => {
   it('HK-01 INV-G five independent connections create exactly one unfinished cleaning task', async () => {
     const f = await committedFixture(); const connections = await Promise.all(Array.from({ length: 5 }, () => handle.pool.connect()));
     try {

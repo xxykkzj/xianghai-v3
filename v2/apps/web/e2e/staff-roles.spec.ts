@@ -51,7 +51,7 @@ test('IAM-02 IAM-05：360px 合成登录、服务器会话和寺院框架', asyn
   await expect(page.getByText('合成数据 · 本机开发')).toBeVisible();
   const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(hasOverflow).toBe(false);
-  await test.info().attach('M0-合成数据-360px工作台', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+  await test.info().attach('合成数据-360px工作台', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
   await page.reload();
   await expect(page.getByRole('heading', { name: '合成管理员，您好' })).toBeVisible();
 });
@@ -115,7 +115,7 @@ test('INV-G INV-H：提交成功但响应丢失显示未知，同键核对后才
     }, { times: 1 });
     await row.getByRole('button', { name: '保存岗位' }).click();
     await expect(page.getByRole('alert')).toContainText('结果待核对');
-    await test.info().attach('M0-合成数据-未知结果', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+    await test.info().attach('合成数据-未知结果', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     await expect(page.getByText('岗位已保存。', { exact: true })).toHaveCount(0);
     await page.reload();
     await expect(page.getByRole('alert')).toContainText('结果待核对');

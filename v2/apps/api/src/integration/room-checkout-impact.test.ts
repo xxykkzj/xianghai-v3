@@ -135,7 +135,7 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
  });
 });
 
-describe('KEY-09 M8-R1 whole-room checkout impact confirmation',()=>{
+describe('KEY-09 whole-room checkout impact confirmation',()=>{
  it('departure and room previews expose later stay cards and unbound physical facts',async()=>{const f=await arrived();await laterBooking(f);const d=await device(f.building);await unbound(f,d);const p=await departure(f);expect(p.impact).toMatchObject({otherStayCardCount:1,unboundCardCount:1,snapshot:expect.stringMatching(/^[a-f0-9]{64}$/)});await leave(f);const room=await read(`/rooms/${f.room}/lock-checkout-preview`);expect(room.json<{impact:Impact}>().impact).toEqual(p.impact);});
  it('automatic dispatch without explicit affected-card confirmation rejects before departure',async()=>{const f=await arrived();await laterBooking(f);const d=await device(f.building),p=await departure(f);const r=await write(`/reservations/${f.id}/stays/check-out`,{...p.body,deviceCheckouts:[{roomId:f.room,deskId:d.desk.id}]});expect(r.statusCode,r.body).toBe(409);expect(r.json()).toMatchObject({code:'ROOM_CHECKOUT_CONFIRMATION_REQUIRED'});expect((await handle.db.selectFrom('room_stay').select('actual_check_out_at').where('id','=',f.stay).executeTakeFirstOrThrow()).actual_check_out_at).toBeNull();expect(await intents(f.room)).toEqual([]);});
  it('explicit confirmation permits real claim/result and records every affected card as ROOM_CHECKOUT',async()=>{const f=await arrived(),b=await laterBooking(f),d=await device(f.building),physical=await unbound(f,d),p=await departure(f);const r=await write(`/reservations/${f.id}/stays/check-out`,{...p.body,deviceCheckouts:[{roomId:f.room,deskId:d.desk.id,impactConfirmation:confirmation(p.impact)}]});expect(r.statusCode,r.body).toBe(200);const intent=(await intents(f.room))[0]!;expect((await claimCommandOnce(handle.db,d.authorization,randomUUID(),true)).command?.id).toBe(intent.commandId);await recordDeviceCommandResult(handle.db,d.authorization,intent.commandId!,randomUUID(),{kind:'CHECKOUT',outcome:'SUCCESS',errorCode:null});await applyDeviceCommandResult(handle.db,intent.commandId!);expect((await handle.db.selectFrom('key_card').select('state').where('id','=',b.card).executeTakeFirstOrThrow()).state).toBe('REVOKED');expect(await handle.db.selectFrom('key_card_event').select('id').where('key_card_id','=',b.card).where('type','=','ROOM_CHECKOUT').execute()).toHaveLength(1);expect((await handle.db.selectFrom('device_command_card').select('voided_checkout_intent_id').where('command_id','=',physical).executeTakeFirstOrThrow()).voided_checkout_intent_id).toBe(intent.id);});
@@ -159,7 +159,7 @@ async function sameRoomStay(f:Awaited<ReturnType<typeof arrived>>){
   await db.insertInto('key_card').values({id:card,room_stay_id:stay,room_id:f.room,lock_code_snapshot:f.room,source:'DEVICE',issue_kind:'COPY',chip_serial:randomUUID(),valid:`[${day(-1)}T00:00:00+08:00,${day(3)}T12:00:00+08:00)`,issued_by:actor}).execute();
  });return {stay,card};
 }
-describe('KEY-09 M8-R1 departure scope and upgrade compatibility',()=>{
+describe('KEY-09 departure scope and upgrade compatibility',()=>{
  it('one same-room batch excludes both actual departing stays but never the future order',async()=>{
   const f=await arrived(),second=await sameRoomStay(f),b=await laterBooking(f),d=await device(f.building);
   const r=ReservationResponseSchema.parse((await read(`/reservations/${f.id}`)).json()).reservation,selections=r.stays.map(stay=>({scope:'ROOM',stayId:stay.id,expectedStayVersion:stay.version})),occurrence={kind:'NOW'};
@@ -207,7 +207,7 @@ describe('KEY-09 M8-R1 departure scope and upgrade compatibility',()=>{
  });
 });
 
-describe('KEY-09 M8-R1 explicit recovery after pre-execution impact cancellation',()=>{
+describe('KEY-09 explicit recovery after pre-execution impact cancellation',()=>{
  it('creates a new confirmed intent and command while retaining the cancelled ancestor and idempotent receipt',async()=>{
   const f=await arrived(),b=await laterBooking(f),d=await device(f.building),p=await departure(f);
   expect((await write(`/reservations/${f.id}/stays/check-out`,{...p.body,deviceCheckouts:[{roomId:f.room,deskId:d.desk.id,impactConfirmation:confirmation(p.impact)}]})).statusCode).toBe(200);
@@ -227,7 +227,7 @@ describe('KEY-09 M8-R1 explicit recovery after pre-execution impact cancellation
  });
 });
 
-describe('KEY-09 M8-R1 completed successor closes old dispatch authority',()=>{
+describe('KEY-09 completed successor closes old dispatch authority',()=>{
  it('a manual room completion supersedes the cancelled device intent and prevents later redispatch',async()=>{
   const f=await arrived(),b=await laterBooking(f),d=await device(f.building),p=await departure(f);
   expect((await write(`/reservations/${f.id}/stays/check-out`,{...p.body,deviceCheckouts:[{roomId:f.room,deskId:d.desk.id,impactConfirmation:confirmation(p.impact)}]})).statusCode).toBe(200);
@@ -240,7 +240,7 @@ describe('KEY-09 M8-R1 completed successor closes old dispatch authority',()=>{
  });
 });
 
-describe('KEY-09 M8-R1 zero-impact recovery still requires new authorization',()=>{
+describe('KEY-09 zero-impact recovery still requires new authorization',()=>{
  it('cannot redispatch a cancelled intent without a new confirmation after the other card is returned',async()=>{
   const f=await arrived(),b=await laterBooking(f),d=await device(f.building),p=await departure(f);
   expect((await write(`/reservations/${f.id}/stays/check-out`,{...p.body,deviceCheckouts:[{roomId:f.room,deskId:d.desk.id,impactConfirmation:confirmation(p.impact)}]})).statusCode).toBe(200);
@@ -254,7 +254,7 @@ describe('KEY-09 M8-R1 zero-impact recovery still requires new authorization',()
  });
 });
 
-describe('KEY-09 M8-R1 pre-upgrade operation receipt compatibility',()=>{
+describe('KEY-09 pre-upgrade operation receipt compatibility',()=>{
  it('reads and replays an exact legacy successful DTO without granting new retry authority or executing again',async()=>{
   const f=await arrived();await leave(f);const preview=RoomCheckoutPreviewSchema.parse((await read(`/rooms/${f.room}/lock-checkout-preview`)).json()),key=randomUUID(),path=`/rooms/${f.room}/confirm-lock-checkout`,body={snapshot:preview.snapshot,confirmedPerformed:true,reason:'合成升级前已完成整房注销'};
   const done=await write(path,body,key);expect(done.statusCode,done.body).toBe(200);

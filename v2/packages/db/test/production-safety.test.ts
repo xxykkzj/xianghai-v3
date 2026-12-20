@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assertDatabaseName, inspectDatabaseUrl, type DatabasePurpose } from '../src/safety.js';
 
-describe('OPS-02 M0-N3 explicit production database purpose',()=>{
+describe('OPS-02 explicit production database purpose',()=>{
  const production='production' as DatabasePurpose;
  it('accepts a dedicated production name only under explicit production purpose',()=>{
   expect(inspectDatabaseUrl('postgres://operator:synthetic@localhost/hms_prod_main',production)).toEqual({database:'hms_prod_main'});

@@ -3,7 +3,7 @@ import * as contracts from '../src/index.js';
 const id = '00000000-0000-4000-8000-000000000001';
 const other = '00000000-0000-4000-8000-000000000002';
 const occurrence = { kind: 'NOW' };
-describe('M3 stay contracts', () => {
+describe('stay contracts', () => {
   it('STAY-01 explicit selections reject empty or duplicate IDs', () => {
     expect(contracts.CheckInSchema).toBeDefined();
     const row = { scope: 'PEOPLE', stayId: id, expectedStayVersion: 1, occupantIds: [other] };

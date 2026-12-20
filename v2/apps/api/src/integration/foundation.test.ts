@@ -28,7 +28,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await handle?.close(); });
 
-describe('M0 real PostgreSQL HTTP boundary', () => {
+describe('real PostgreSQL HTTP boundary', () => {
   it('IAM-02 IAM-04: anonymous denied; pending and housekeeping cannot read staff; cookies are httpOnly and no-store', async () => {
     expect((await handle.app.inject('/api/staff')).statusCode).toBe(401);
     for (const id of [ids.pending, ids.cleaner]) {

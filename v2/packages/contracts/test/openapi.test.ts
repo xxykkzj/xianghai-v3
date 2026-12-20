@@ -113,7 +113,7 @@ describe('INV-01 INV-02 INV-03 INV-04 INV-05 production inventory OpenAPI', () =
 });
 
 
-describe('RES-01 RES-06 RES-07 ALLOC-01 IDC-04 M2 OpenAPI', () => {
+describe('RES-01 RES-06 RES-07 ALLOC-01 IDC-04 OpenAPI', () => {
   it('exports the exact request/view schemas and keeps the raw protected payload out of documentation', () => {
     expect(openApiDocument.components.schemas.SaveReservationDraft).toEqual(jsonSchema(SaveReservationDraftSchema));
     expect(openApiDocument.components.schemas.DraftResponse).toEqual(jsonSchema(DraftResponseSchema));
@@ -132,7 +132,7 @@ describe('RES-01 RES-06 RES-07 ALLOC-01 IDC-04 M2 OpenAPI', () => {
   });
 });
 
-describe('STAY-01 STAY-02 STAY-04 STAY-09 KEY-03 M3 contracts', () => {
+describe('STAY-01 STAY-02 STAY-04 STAY-09 KEY-03 contracts', () => {
   it('reuses exact strict request/response schemas and current capability checks', () => {
     expect(openApiDocument.components.schemas.CheckIn).toEqual(jsonSchema(CheckInSchema));
     expect(openApiDocument.components.schemas.CheckOut).toEqual(jsonSchema(CheckOutSchema));

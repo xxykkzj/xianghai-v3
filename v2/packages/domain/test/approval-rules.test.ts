@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { approvalStayRange, checkDeclaredDuration, cnIdentityGender, reduceApprovalFacts } from '../src/approvals.js';
 import { renderNotificationTemplate, aggregateNotificationState, canRetryNotification } from '../src/notification-template.js';
-describe('M6 approval pure rules',()=>{
+describe('approval pure rules',()=>{
  it('[APR-03] last night is inclusive while inventory end is exclusive, including leap days and year rollover',()=>{
   expect(approvalStayRange('2026-10-01','2026-10-02')).toEqual({during:{from:'2026-10-01',to:'2026-10-03'},nights:2});
   expect(approvalStayRange('2024-02-28','2024-02-29')).toEqual({during:{from:'2024-02-28',to:'2024-03-01'},nights:2});
@@ -27,7 +27,7 @@ describe('M6 approval pure rules',()=>{
   expect(created).toMatchObject({processingState:'CREATED',reservationId:'known-order',source:{state:'REVOKED'}});
  });
 });
-describe('M6 safe work notifications',()=>{
+describe('safe work notifications',()=>{
  it('[NTF-01][IDC-04] templates use fixed safe variables and reject raw identity, phone and external URLs',()=>{
   expect(renderNotificationTemplate('订单{{reservationReference}}：{{status}}',{reservationReference:'SYNTH-1',status:'待处理'})).toBe('订单SYNTH-1：待处理');
   expect(()=>renderNotificationTemplate('{{document}}',{})).toThrow();

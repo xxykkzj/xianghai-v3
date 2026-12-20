@@ -29,7 +29,7 @@ describe('APR-01 APR-03 worker creation shares the normal reservation core',()=>
  });
 });
 
-it('M1-N5 APR-05 INV-01: DingTalk recommendation resolves a reused room number to the active UUID and rejects the archived UUID',async()=>{
+it('APR-05 INV-01: DingTalk recommendation resolves a reused room number to the active UUID and rejects the archived UUID',async()=>{
  const suffix=syntheticLabel();
  const br=await f.write('/buildings',{name:'合成审批房号'+suffix,keyMode:'NONE'},f.admin);expect(br.statusCode,br.body).toBe(201);const buildingId=br.json<{building:{id:string}}>().building.id;
  const fr=await f.write('/floors',{buildingId,name:'合成一层',sortOrder:1},f.admin);expect(fr.statusCode,fr.body).toBe(201);const floorId=fr.json<{floor:{id:string}}>().floor.id;

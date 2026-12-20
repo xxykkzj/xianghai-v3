@@ -12,7 +12,7 @@ async function order(phone:string|null,name?:string) {
 async function current(id:string){const result=await f.read('/reservations/'+id);expect(result.statusCode,result.body).toBe(200);return ReservationResponseSchema.parse(result.json()).reservation;}
 function clearance(r:Reservation){const m=r.members[0]!;return {expectedVersion:r.version,expectedPersonVersion:m.blacklistPersonVersion,expectedMatches:m.blacklistMatches.map(({id,version,kind})=>({id,version,kind})),reason:'合成格式核对记录'};}
 async function hit(r:Reservation,phone:string|null,name=r.members[0]!.name){const id=randomUUID();await f.app.runtime.db.insertInto('blacklist_entry').values({id,name,phone,reason:'合成逐人风险核对'}).execute();return id;}
-describe('IDC-03 PPL-03 M9-R1 S1 equivalent match formatting keeps Q13 authorization',()=>{
+describe('IDC-03 PPL-03 S1 equivalent match formatting keeps Q13 authorization',()=>{
  it.each([
   ['13800000000','138-0000-0000'],['13800000000','138 0000 0000'],['13800000000','+86 13800000000'],
   ['0086 13800000000','13800000000'],['86 13800000000','(138)00000000'],['13800000000','13800000000'],

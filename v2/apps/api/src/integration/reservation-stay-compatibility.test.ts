@@ -62,7 +62,7 @@ async function extraPerson(f: Awaited<ReturnType<typeof fixture>>, state: 'PENDI
  });return {person,member,occupant};
 }
 const placement=(row:Awaited<ReturnType<typeof fixture>>['rows'][number],exclusive=false):AllocationPlacement=>({clientId:randomUUID(),stayId:row.stay,mode:'PERSON',roomId:row.room,roomVersion:1,during:{from:'2099-06-01',to:'2099-06-03'},allocationMode:exclusive?'EXCLUSIVE':'SHARED',memberIds:[row.member]});
-describe('M3 compatibility with M2 allocation and cancellation',()=>{
+describe('stay lifecycle compatibility with legacy allocation and cancellation',()=>{
  it('RES-03 ALLOC-05 A1 unchanged reserved stay keeps its issued card and exact occupant identities',async()=>{
   const f=await fixture('PERSON',['RESERVED','RESERVED']);const first=f.rows[0]!,second=f.rows[1]!;const card=await putCard(first.stay,first.room);
   const before=await handle.db.selectFrom('bed_hold').select('id').where('room_stay_id','=',first.stay).execute();
@@ -150,7 +150,7 @@ it('RES-03 RES-04 STAY-02 retained capacity survives complete-plan omission and 
  expect(await handle.db.selectFrom('room_stay_occupant').select('id').where('room_stay_id','=',row.stay).where('active','=',true).execute()).toHaveLength(0);
  expect(await handle.db.selectFrom('bed_hold').select('id').where('room_stay_id','=',row.stay).where('active','=',true).execute()).toHaveLength(2);
 });
-it('RES-05 reads an exact legacy M2 cancellation batch whose new occupant release column is null',async()=>{
+it('RES-05 reads an exact legacy cancellation batch whose new occupant release column is null',async()=>{
  const f=await fixture('PERSON',['RESERVED']),row=f.rows[0]!;const cancelled=await command(db=>cancelReservation(db,{personalData},f.id,actor,{expectedVersion:1,reason:'合成M2批次'}));
  await handle.db.updateTable('room_stay_occupant').set({release_kind:null,release_reason:null}).where('id','=',row.occupant).execute();
  const restored=await command(db=>restoreReservation(db,f.id,actor,{expectedVersion:cancelled.version,cancellationEventId:cancelled.lastCancellationEventId!}));
@@ -270,7 +270,7 @@ async function withActualDeviceCards(f:Awaited<ReturnType<typeof fixture>>,rows:
 async function deviceRowSnapshot(stayId:string,commandId:string){
  return {stay:await handle.db.selectFrom('room_stay').selectAll().where('id','=',stayId).executeTakeFirstOrThrow(),occupants:await handle.db.selectFrom('room_stay_occupant').selectAll().where('room_stay_id','=',stayId).orderBy('id').execute(),beds:await handle.db.selectFrom('bed_hold').selectAll().where('room_stay_id','=',stayId).orderBy('id').execute(),personHolds:await handle.db.selectFrom('person_hold').selectAll().where('occupant_id','in',handle.db.selectFrom('room_stay_occupant').select('id').where('room_stay_id','=',stayId)).orderBy('id').execute(),cards:await handle.db.selectFrom('key_card').selectAll().where('room_stay_id','=',stayId).orderBy('id').execute(),command:await handle.db.selectFrom('device_command').selectAll().where('id','=',commandId).executeTakeFirstOrThrow(),physical:await handle.db.selectFrom('device_command_card').selectAll().where('command_id','=',commandId).orderBy('ordinal').execute(),result:await handle.db.selectFrom('device_command_result').selectAll().where('command_id','=',commandId).executeTakeFirstOrThrow()};
 }
-describe('M8 KEY-02 RES-03 ALLOC-05 M2 A1 real DEVICE compatibility',()=>{
+describe('KEY-02 RES-03 ALLOC-05 A1 real DEVICE compatibility with legacy allocations',()=>{
  it('changing another allocation preserves the exact DEVICE stay, occupant, bed, card and physical command facts',async()=>{
   const f=await fixture('PERSON',['RESERVED','RESERVED']),first=f.rows[0]!,second=f.rows[1]!;await withActualDeviceCards(f,[first],async ids=>{const before=await deviceRowSnapshot(first.stay,ids[0]!),version=(await handle.db.selectFrom('reservation').select('version').where('id','=',f.id).executeTakeFirstOrThrow()).version;const result=await command(db=>commitAllocation(db,f.id,version,[placement(first),placement(second,true)],actor));expect(result.stays.find(s=>s.id===first.stay)?.status).toBe('RESERVED');expect(await handle.db.selectFrom('room_stay').select('exclusive').where('reservation_id','=',f.id).where('room_id','=',second.room).where('status','=','RESERVED').where('active','=',true).execute()).toEqual([{exclusive:true}]);expect(await deviceRowSnapshot(first.stay,ids[0]!)).toEqual(before);});
  });

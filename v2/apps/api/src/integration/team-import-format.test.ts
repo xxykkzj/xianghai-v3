@@ -14,7 +14,7 @@ async function preview(name:string,phone:string|null) {
  return initial;
 }
 async function entry(name:string,phone:string|null,active=true) {const id=randomUUID();await f.app.runtime.db.insertInto('blacklist_entry').values({id,name,phone,active,reason:'合成格式预检核对'}).execute();return id;}
-describe('TEAM-02 PPL-03 IDC-03 M9-S2 preflight uses the approved blacklist comparison rules',()=>{
+describe('TEAM-02 PPL-03 IDC-03 preflight uses the approved blacklist comparison rules',()=>{
  it.each(['138-0000-0000','138 0000 0000','+86 13800000000','0086-138-0000-0000','86 (138)00000000'])('equivalent phone %s produces the same exact admin warning on create and refresh',async phone=>{
   const name='合成格式预检'+randomUUID().slice(0,8),id=await entry(name,phone),view=await preview(name,'13800000000');
   expect(view.canCommit).toBe(true);expect(view.warnings.filter(w=>w.kind.startsWith('BLACKLIST_'))).toEqual([expect.objectContaining({rowNumber:2,kind:'BLACKLIST_EXACT',matchIds:[id]})]);

@@ -12,8 +12,8 @@ import { createWechatSimulator, createApprovalSimulator, createWorkNotificationS
 import { createDevelopmentApplication } from '../apps/api/src/dev-application.js';
 import { startApprovalWorker } from '../apps/api/src/approval-backfills.js';
 
-import { prepareM6Fixtures, m6ApprovalScope } from './fixtures/m6.js';
-import { prepareM8CardFixtures } from './fixtures/m8-cards.js';
+import { prepareDingTalkFixtures, e2eApprovalScope } from './fixtures/dingtalk-workflows.js';
+import { prepareCardOperationsFixtures } from './fixtures/card-operations.js';
 
 // This runner owns a freshly verified TEST database. It never clears an existing database.
 let database: Awaited<ReturnType<typeof prepareTestDatabase>> | undefined;
@@ -62,7 +62,7 @@ try {
     uatPasswords: { version: 1, accounts: [{ username: 'synthetic-password-admin', staffId: '00000000-0000-4000-8000-000000000001', expiresAt: new Date(Date.now() + 86400_000).toISOString(), ...await hashUatPassword('synthetic-browser-password') }] },
     developmentKey: randomBytes(32).toString('hex'),
     wechat: { appId: wechatProvider.appId, hmacKey: Buffer.alloc(32, 81), provider: wechatProvider },
-    approvals: {scopeId:m6ApprovalScope,provider:approvalProvider,activeKeyVersion:'synthetic-v1',encryptionKeys:{'synthetic-v1':Buffer.alloc(32,24)},fingerprintKey:Buffer.alloc(32,25)},
+    approvals: {scopeId:e2eApprovalScope,provider:approvalProvider,activeKeyVersion:'synthetic-v1',encryptionKeys:{'synthetic-v1':Buffer.alloc(32,24)},fingerprintKey:Buffer.alloc(32,25)},
     notifications: {scopeId:'synthetic-e2e-notifications',corpId:'hms-synthetic-corp',agentId:'synthetic-agent',provider:notificationProvider},
     personalData: {
       activeKeyVersion: 'synthetic-v1',
@@ -82,8 +82,8 @@ try {
   }
   if (process.env['V2_TEST_FORMAL_ACCOUNTS'] !== 'true') {
     await prepareSyntheticBindings(application, wechatProvider);
-    await prepareM8CardFixtures(application);
-    await prepareM6Fixtures(application, approvalProvider, notificationProvider);
+    await prepareCardOperationsFixtures(application);
+    await prepareDingTalkFixtures(application, approvalProvider, notificationProvider);
     await startApprovalWorker(application.runtime);
     await settleInitialApprovalJobs(application);
     if (shutdownRequested) { await stop(0); return; }
