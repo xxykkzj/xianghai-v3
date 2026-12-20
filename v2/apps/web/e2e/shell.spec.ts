@@ -14,18 +14,19 @@ const stay = [
 const rooms = [['房态', '/rooms'], ['清扫与维修', '/tasks']] as const;
 const people = [['客档', '/people'], ['黑名单', '/blacklists']] as const;
 const reports = [['住宿统计', '/reports']] as const;
+const ledgerImport = ['导入旧房卡汇总', '/card-ledger/import'] as const;
 const management = [
     ['房源维护', '/inventory'], ['团队类别', '/team-categories'], ['住宿规则', '/stay-settings'],
     ['员工与岗位', '/staff'], ['微信绑定', '/wechat-bindings'],
     ['通知中心', '/notifications'], ['通知设置', '/notification-settings'],
     ['审批设置', '/approval-settings'], ['客档设置', '/people/settings'],
-    ['操作审计', '/audit'], ['运行与恢复', '/operations'],
+    ['操作审计', '/audit'], ['运行与恢复', '/operations'], ledgerImport,
 ] as const;
 const roles = [
     {
         name: '合成管理员', file: 'admin', groups: ['住宿', '房态与保洁', '客档', '管理'],
         links: [...today, ...stay, ...rooms, ...people, ...reports, ...management],
-        mobile: ['今日', '住宿', '房态', '统计', '更多'], more: '员工与岗位', morePath: '/staff',
+        mobile: ['今日', '住宿', '房态', '统计', '更多'], more: ledgerImport[0], morePath: ledgerImport[1],
     },
     {
         name: '合成前台', file: 'front', groups: ['住宿', '房态与保洁'],
@@ -97,6 +98,10 @@ for (const role of roles) {
         for (const [label, path] of role.links) {
             await expect(nav.getByRole('link', { name: label, exact: true })).toHaveAttribute('href', path);
         }
+        if (role.file === 'admin') {
+            const managementMore = nav.getByRole('region', { name: '管理', exact: true }).getByRole('region', { name: '更多', exact: true });
+            await expect(managementMore.getByRole('link', { name: ledgerImport[0], exact: true })).toHaveAttribute('href', ledgerImport[1]);
+        }
         await expect(page.getByRole('navigation', { name: '手机导航', exact: true })).toBeHidden();
         await expect(nav.getByRole('link', { name: '今日', exact: true })).toHaveAttribute('aria-current', 'page');
         await expect(page.getByRole('heading', { name: `${role.name}，您好`, exact: true })).toBeVisible();
@@ -151,6 +156,7 @@ for (const role of roles) {
         await expect(nav).toBeVisible();
         await expect(workNav(page)).toBeHidden();
         await expect(nav.locator('a, button')).toHaveText([...role.mobile]);
+        await expect(nav.getByRole('link', { name: ledgerImport[0], exact: true })).toHaveCount(0);
         await expect(nav.getByRole('link', { name: '今日', exact: true })).toHaveAttribute('aria-current', 'page');
         if (role.file !== 'housekeeping') {
             await expect(page.getByTestId('today-summary').locator('.kpi-item')).toHaveCount(6);
