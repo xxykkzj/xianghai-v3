@@ -9,7 +9,9 @@ function missing(error: unknown): boolean { return error instanceof Error && 'co
 function object(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 async function snapshot(path: string): Promise<{ contents: string; identity: string } | null> {
   let info; try { info = await lstat(path); } catch (error) { if (missing(error)) return null; throw error; }
-  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || (info.mode & 0o022) !== 0 || info.size > 65536 || (process.getuid && info.uid !== process.getuid())) throw new Error('MINI_UAT_PRIVATE_CONFIG_REJECTED');
+  // Windows ACLs cannot be inferred from Node's group/world mode bits.
+  const writableByOthers = process.platform !== 'win32' && (info.mode & 0o022) !== 0;
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || writableByOthers || info.size > 65536 || (process.getuid && info.uid !== process.getuid())) throw new Error('MINI_UAT_PRIVATE_CONFIG_REJECTED');
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const opened = await file.stat();

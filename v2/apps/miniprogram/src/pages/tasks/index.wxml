@@ -1,1 +1,33 @@
-<view class="shell"><view wx:if="{{syntheticUat}}" class="uat-banner">合成数据 · 本机 UAT · 模拟登录</view><view class="eyebrow">香海禅寺 · {{name}}</view><view class="title">保洁任务</view><view class="filters"><picker range="{{buildings}}" range-key="name" value="{{buildingIndex}}" bindchange="building"><view class="input">{{buildings[buildingIndex].name}} ▾</view></picker><picker range="{{floors}}" range-key="name" value="{{floorIndex}}" bindchange="floor"><view class="input">{{floors[floorIndex].name}} ▾</view></picker></view><button bindtap="refresh" loading="{{loading}}" disabled="{{loading}}">刷新任务</button><view wx:if="{{error}}" class="error">{{error}}</view><view wx:if="{{!loading && !error && !tasks.length}}" class="panel">当前筛选下没有未完成任务。</view><view wx:for="{{tasks}}" wx:key="id" class="panel"><view class="row"><text class="subtitle">{{item.room.number}}</text><text class="badge">{{item.typeLabel}} · {{item.statusLabel}}</text></view><text>{{item.room.buildingName}} · {{item.room.floorName}}</text><view class="description">{{item.description || '退房后清扫'}}</view><view class="muted">{{item.assignee ? '由 '+item.assignee.name+' 负责' : '尚未领取'}}</view><view wx:for="{{item.blockedReasons}}" wx:for-item="reason" wx:key="code" class="note">{{reason.message}}</view><button data-id="{{item.id}}" bindtap="detail">查看任务</button></view><button wx:if="{{more}}" disabled="{{loading}}" bindtap="more">加载更多任务</button><button bindtap="logout">退出登录</button></view>
+<view class="shell">
+  <view wx:if="{{syntheticUat}}" class="uat-banner">合成数据 · 本机 UAT · 模拟登录</view>
+  <view class="eyebrow">香海禅寺 · {{name}}</view>
+  <view class="title">保洁任务</view>
+  <view class="filters">
+    <picker range="{{buildings}}" range-key="name" value="{{buildingIndex}}" bindchange="building">
+      <view class="input">{{buildings[buildingIndex].name}} ▾</view>
+    </picker>
+    <picker range="{{floors}}" range-key="name" value="{{floorIndex}}" bindchange="floor">
+      <view class="input">{{floors[floorIndex].name}} ▾</view>
+    </picker>
+  </view>
+  <button bindtap="refresh" loading="{{loading}}" disabled="{{loading}}">刷新任务</button>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+  <view wx:if="{{completionError}}" class="error">{{completionError}}</view>
+  <view wx:if="{{completionSuccess}}" class="success">{{completionSuccess}}</view>
+  <button wx:if="{{completionPending}}" disabled="{{completionBusy}}" bindtap="reconcile">用原请求核对</button>
+  <view wx:if="{{!loading && !error && !tasks.length}}" class="panel">当前筛选下没有未完成任务。</view>
+  <view wx:for="{{tasks}}" wx:key="id" class="panel">
+    <view class="row">
+      <text class="subtitle">{{item.room.number}}</text>
+      <text class="badge">{{item.typeLabel}} · {{item.statusLabel}}</text>
+    </view>
+    <text>{{item.room.buildingName}} · {{item.room.floorName}}</text>
+    <view class="description">{{item.description || '退房后清扫'}}</view>
+    <view class="muted">{{item.assignee ? '由 '+item.assignee.name+' 负责' : '尚未领取'}}</view>
+    <view wx:for="{{item.blockedReasons}}" wx:for-item="reason" wx:key="code" class="note">{{reason.message}}</view>
+    <button wx:if="{{item.type === 'CLEANING' && item.canComplete}}" type="primary" disabled="{{completionBlocked}}" data-id="{{item.id}}" bindtap="complete">完成</button>
+    <button disabled="{{completionBusy}}" data-id="{{item.id}}" bindtap="detail">查看任务</button>
+  </view>
+  <button wx:if="{{more}}" disabled="{{loading}}" bindtap="more">加载更多任务</button>
+  <button bindtap="logout">退出登录</button>
+</view>
