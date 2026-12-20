@@ -96,7 +96,9 @@ export const AllocationRecommendationSchema = z.strictObject({
   allocationMode: AllocationModeSchema.optional(), preferredRoomTypeId: IdSchema.nullable(), preferredTags: z.array(z.string().min(1).max(30)).max(20),
 }).refine((request) => request.strategy !== 'GROUP_SIZE' || request.groupSize !== undefined, { message: '请填写每间安排人数。', path: ['groupSize'] });
 export const RoomStaySchema = z.strictObject({
-  id: IdSchema, version: VersionSchema, roomId: IdSchema, roomNumber: z.string().min(1).max(40), buildingName: z.string().min(1).max(100), during: StayHistoryRangeSchema,
+  id: IdSchema, version: VersionSchema, roomId: IdSchema, roomNumber: z.string().min(1).max(40),
+  // 旧幂等回执保留当时的住宿段，可能没有楼栋名。
+  buildingName: z.string().min(1).max(100).optional(), during: StayHistoryRangeSchema,
   status: StayStatusSchema, allocationMode: AllocationModeSchema, gender: PersonGenderSchema,
   memberIds: z.array(IdSchema).max(100), bedAssignments: z.array(BedAssignmentSchema).max(100), heldBedIds: z.array(IdSchema).max(100),
   actualCheckInAt: z.iso.datetime({ offset: true }).nullable(), actualCheckOutAt: z.iso.datetime({ offset: true }).nullable(),
