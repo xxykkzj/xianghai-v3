@@ -4,6 +4,9 @@ import type { OptionalTimestamp } from './inventory-types.js';
 
 export interface CardBatchTable {
   id: string;
+  approval_inbox_id: Generated<string | null>;
+  arrival_on: Generated<string | null>;
+  departure_on: Generated<string | null>;
   recipient_name: string;
   headcount: number | null;
   card_count: number;

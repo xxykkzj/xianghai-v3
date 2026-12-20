@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ApprovalMappingInput } from '@hms/contracts';
 import { ProviderApprovalFormSchema, ProtectedApprovalPayloadSchema } from '@hms/contracts/server';
-import { parseApprovalPayload, toReservationPayload, toSafeApprovalProjection } from '../src/server/approval-parser.js';
+import { parseApprovalPayload, toSafeApprovalProjection } from '../src/server/approval-parser.js';
 import { syntheticApprovalForm, syntheticApprovalMapping } from './helpers/approval-form.js';
 
 const rangeMapping={...syntheticApprovalMapping,fields:{dateRange:{key:'lodging'},table:{key:'people'}}} satisfies ApprovalMappingInput;
@@ -12,11 +12,11 @@ function fixture(value:unknown=['2025-10-09','2025-10-10','2']){
 }
 function parse(value?:unknown){const sample=fixture(value);return parseApprovalPayload(sample.form,rangeMapping,sample.identities);}
 describe('APR-05 structured date-range parsing',()=>{
- it('[APR-03][APR-05] one range creates the same protected reservation as separately mapped dates with an inclusive last night',()=>{
+ it('[APR-03][APR-05] one range parses the same dates as separately mapped dates with an inclusive last night',()=>{
   const result=parse();
   expect(result).toMatchObject({startDate:'2025-10-09',lastNight:'2025-10-10',declaredDuration:2,computedNights:2,during:{from:'2025-10-09',to:'2025-10-11'},canCreate:true,issues:[]});
   const old=syntheticApprovalForm();old.form.fields[0]!.value='2025-10-09';old.form.fields[1]!.value='2025-10-10';
-  expect(toReservationPayload(result)).toEqual(toReservationPayload(parseApprovalPayload(old.form,syntheticApprovalMapping,old.identities)));
+  expect(result.during).toEqual(parseApprovalPayload(old.form,syntheticApprovalMapping,old.identities).during);
   const byLabel={...rangeMapping,fields:{dateRange:{label:'入住区间'},table:{key:'people'}}};
   const sample=fixture();expect(parseApprovalPayload(sample.form,byLabel,sample.identities)).toEqual(result);
  });
@@ -50,7 +50,7 @@ describe('APR-05 structured date-range parsing',()=>{
   {value:['9999-12-31','9999-12-31','1'],field:'lastNight',code:'APPROVAL_DATE_OVERFLOW'},
   {value:'["2025-10-09","2025-10-10","2"]',field:'startDate',code:'APPROVAL_DATE_INVALID'},
  ])('[APR-04][APR-05] malformed dates produce safe field diagnostics: $code $field',({value,field,code})=>{
-  const result=parse(value);expect(result.canCreate).toBe(false);expect(result.issues).toContainEqual(expect.objectContaining({code,field,blocks:'CREATE'}));expect(()=>toReservationPayload(result)).toThrow();
+  const result=parse(value);expect(result.canCreate).toBe(false);expect(result.issues).toContainEqual(expect.objectContaining({code,field,blocks:'CREATE'}));
  });
  it('[APR-04][APR-05] ambiguous range and a range selected as roster remain actionable without creating fabricated rows',()=>{
   const sample=fixture();sample.form.fields.push({...sample.form.fields[0]!});
@@ -65,7 +65,7 @@ describe('APR-05 structured date-range parsing',()=>{
   const sample=fixture();sample.form.fields[1]=original.form.fields[3]!;
   for(const finalAction of ['START','OTHER','REFUSE'] as const){
    const result=parseApprovalPayload({...sample.form,finalAction},rangeMapping,original.identities);
-   expect(result.rows[0]?.documentStatus).toBe('VALID');expect(result.canCreate).toBe(false);expect(result.issues).toEqual([]);expect(()=>toReservationPayload(result)).toThrow();
+   expect(result.rows[0]?.documentStatus).toBe('VALID');expect(result.canCreate).toBe(false);expect(result.issues).toEqual([]);
   }
   const agreed=parseApprovalPayload(sample.form,rangeMapping,original.identities);
   expect(agreed.issues).toContainEqual(expect.objectContaining({code:'APPROVAL_DOCUMENT_GENDER_MISMATCH',originalRowNumber:1}));
@@ -84,6 +84,6 @@ it.each([
  expect(historical.issues).toEqual([expect.objectContaining({code,message})]);
  expect(ProtectedApprovalPayloadSchema.parse(historical)).toEqual(historical);
  expect(toSafeApprovalProjection(historical)).toEqual(toSafeApprovalProjection(current));
- expect(toReservationPayload(historical).during).toEqual({from:'2025-10-09',to:'2025-10-11'});
+ expect(historical.during).toEqual({from:'2025-10-09',to:'2025-10-11'});
  expect(historical.issues[0]?.message).toBe(message);
 });

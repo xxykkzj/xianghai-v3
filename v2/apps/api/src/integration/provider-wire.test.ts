@@ -1,4 +1,4 @@
-import {ApprovalMappingResponseSchema,ApprovalResponseSchema,ApprovalCorrectionResponseSchema,ReservationResponseSchema} from '@hms/contracts';
+import {ApprovalMappingResponseSchema,ApprovalResponseSchema,ApprovalCorrectionResponseSchema} from '@hms/contracts';
 import {randomUUID} from 'node:crypto';
 import {beforeAll,afterAll,it,expect,inject,vi} from 'vitest';
 import {createDingTalkProviders,decodeApprovalEvent,type ProviderFetch,type StreamSocket} from '@hms/providers';
@@ -55,9 +55,9 @@ it.each([false,true])('APR-01 APR-08 IDC-04 raw Stream unknown/disabled=%s persi
   expect(await app.runtime.db.selectFrom('outbox').select('id').where('topic','=','approval.attention').where('payload','@>',asJson({approvalId:inbox.id})).execute()).toHaveLength(0);expect(JSON.stringify(inbox)).not.toContain('SYNTHETIC-PRIVATE-RAW');
  }finally{connectEvent=undefined;await runner.stop();}
 });
-it('APR-03 APR-05 raw HTTP arrays enter unchanged core: last-night plus one, original source key, one unallocated order',async()=>{
- const f=fixture();await mapping(f.templateId);const {inboxId}=await acceptApprovalEvent(app.runtime,f.event);await processApprovalInbox(app.runtime,inboxId);const inbox=await box(inboxId);expect(inbox.processing_state).toBe('CREATED');expect(inbox.reservation_id).not.toBeNull();
- const response=await app.app.inject({url:'/api/reservations/'+inbox.reservation_id,headers:{cookie}});expect(response.statusCode).toBe(200);expect(response.json()).toMatchObject({reservation:{during:{from:'2060-10-01',to:'2060-10-03'},referrer:'合成推荐员工',stays:[],members:[{name:'合成协议访客'}]}});
+it('APR-03 APR-05 raw HTTP arrays enter unchanged core: last-night plus one, original source key, no order',async()=>{
+ const f=fixture();await mapping(f.templateId);const {inboxId}=await acceptApprovalEvent(app.runtime,f.event);await processApprovalInbox(app.runtime,inboxId);const inbox=await box(inboxId);expect(inbox.processing_state).toBe('NEEDS_ACTION');expect(inbox.reservation_id).toBeNull();
+ const response=await app.app.inject({url:'/api/approvals/'+inboxId,headers:{cookie}});expect(response.statusCode).toBe(200);expect(response.json()).toMatchObject({approval:{parsed:{during:{from:'2060-10-01',to:'2060-10-03'},referrer:'合成推荐员工'},reservation:null,rows:[{name:'合成协议访客'}]}});
  expect(await app.runtime.db.selectFrom('approval_row_map').select(['source_row_key','original_row_number']).where('inbox_id','=',inboxId).execute()).toEqual([{source_row_key:'raw-row-B',original_row_number:1}]);await acceptApprovalEvent(app.runtime,f.event);await processApprovalInbox(app.runtime,inboxId);expect((await box(inboxId)).reservation_id).toBe(inbox.reservation_id);
 });
 it('APR-01 APR-03 intermediate countersign AGREE creates no reservation or success notification',async()=>{const f=fixture('RUNNING');await mapping(f.templateId);const {inboxId}=await acceptApprovalEvent(app.runtime,f.event);await processApprovalInbox(app.runtime,inboxId);expect((await box(inboxId)).reservation_id).toBeNull();expect(await app.runtime.db.selectFrom('outbox').select('id').where('topic','=','reservation.created.from_approval').where('payload','@>',asJson({approvalId:inboxId})).execute()).toHaveLength(0);});
@@ -78,15 +78,14 @@ async function subjectMapping(templateId:string,selector:{key:string}|{label:str
 }
 it.each([{key:'represented-name'},{label:'被代提人姓名'}])('APR-06 raw wire explicit represented-name selector %j survives HTTP mapping and creates the intended referrer and bound source link',async selector=>{
  const f=fixture();f.raw.result.formComponentValues.push({id:'represented-name',name:'被代提人姓名',componentType:'TextField',value:'合成被代提法师'});await subjectMapping(f.templateId,selector);
- const {inboxId}=await acceptApprovalEvent(app.runtime,f.event);await processApprovalInbox(app.runtime,inboxId);const inbox=await box(inboxId);expect(inbox.processing_state).toBe('CREATED');
- const response=await app.app.inject({url:'/api/reservations/'+inbox.reservation_id,headers:{cookie}});expect(response.statusCode).toBe(200);expect(ReservationResponseSchema.parse(response.json()).reservation.referrer).toBe('合成被代提法师');
- const detail=await app.app.inject({url:'/api/approvals/'+inboxId,headers:{cookie}});expect(detail.statusCode).toBe(200);const url=new URL(ApprovalResponseSchema.parse(detail.json()).approval.parsed!.approvalLink!);expect(url.origin+url.pathname).toBe('https://aflow.dingtalk.com/dingtalk/mobile/homepage.htm');expect([...url.searchParams]).toEqual([['corpid',corpId],['procInstId',f.instanceId]]);expect(url.hash).toBe('#approval');
+ const {inboxId}=await acceptApprovalEvent(app.runtime,f.event);await processApprovalInbox(app.runtime,inboxId);const inbox=await box(inboxId);expect(inbox.processing_state).toBe('NEEDS_ACTION');
+ const detail=await app.app.inject({url:'/api/approvals/'+inboxId,headers:{cookie}});expect(detail.statusCode).toBe(200);expect(ApprovalResponseSchema.parse(detail.json()).approval.parsed?.referrer).toBe('合成被代提法师');const url=new URL(ApprovalResponseSchema.parse(detail.json()).approval.parsed!.approvalLink!);expect(url.origin+url.pathname).toBe('https://aflow.dingtalk.com/dingtalk/mobile/homepage.htm');expect([...url.searchParams]).toEqual([['corpid',corpId],['procInstId',f.instanceId]]);expect(url.hash).toBe('#approval');
 });
-it('APR-06 missing represented-name fact blocks creation, safe correction keeps the official link and creates once',async()=>{
+it('APR-06 missing represented-name fact allows safe draft correction without creating orders',async()=>{
  const f=fixture();await subjectMapping(f.templateId,{key:'missing-subject'});const {inboxId}=await acceptApprovalEvent(app.runtime,f.event);await processApprovalInbox(app.runtime,inboxId);const inbox=await box(inboxId);
  expect(inbox.processing_state).toBe('NEEDS_ACTION');expect(inbox.reservation_id).toBeNull();expect(inbox.issues).toContainEqual(expect.objectContaining({code:'APPROVAL_FIELD_MISSING',field:'referrer',blocks:'CREATE'}));
  const draftId=randomUUID(),created=await write('/approvals/'+inboxId+'/correction-drafts',{draftId,expectedInboxVersion:inbox.version});expect(created.statusCode).toBe(201);const draft=ApprovalCorrectionResponseSchema.parse(created.json()).draft;
  const saved=await app.app.inject({method:'PUT',url:'/api/approval-correction-drafts/'+draftId,headers:{origin,cookie,'x-csrf-token':csrf,'idempotency-key':randomUUID()},payload:{expectedInboxVersion:inbox.version,expectedDraftVersion:draft.version,payload:{...draft.payload,referrer:'合成人工确认推荐人',rows:draft.payload.rows.map(row=>({rowId:row.rowId,name:row.name,gender:row.gender,phone:row.phone,document:{action:'KEEP'}}))}}});expect(saved.statusCode).toBe(200);const correction=ApprovalCorrectionResponseSchema.parse(saved.json());expect(correction.canCreate).toBe(true);
- const made=await write('/approvals/'+inboxId+'/create-reservation',{draftId,draftVersion:correction.draft.version,expectedInboxVersion:inbox.version});expect(made.statusCode).toBe(201);const approval=ApprovalResponseSchema.parse(made.json()).approval;expect(approval.parsed?.referrer).toBe('合成人工确认推荐人');expect(approval.parsed?.approvalLink).toContain('procInstId='+f.instanceId);expect(approval.reservation).not.toBeNull();
- await acceptApprovalEvent(app.runtime,f.event);await processApprovalInbox(app.runtime,inboxId);expect((await box(inboxId)).reservation_id).toBe(approval.reservation?.id);
+ expect(correction.draft.payload.referrer).toBe('合成人工确认推荐人');
+ await acceptApprovalEvent(app.runtime,f.event);await processApprovalInbox(app.runtime,inboxId);expect((await box(inboxId)).reservation_id).toBeNull();
 });

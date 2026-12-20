@@ -1,12 +1,23 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import type { CreateCardBatch } from '@hms/contracts';
+import type { ApprovalDetail, CreateCardBatch } from '@hms/contracts';
 import { batchTimeBounds, newBatchForm, parseBatchForm, purposeLabels } from '../../ledger/form';
 import CardBatchRooms from './CardBatchRooms.vue';
 
-const props = defineProps<{ team: boolean; disabled: boolean; canRegisterOnly: boolean; allowManualFallback: boolean }>();
+const props = defineProps<{ approval: ApprovalDetail | null; team: boolean; disabled: boolean; canRegisterOnly: boolean; allowManualFallback: boolean }>();
 const emit = defineEmits<{ save: [input: CreateCardBatch]; edited: [] }>();
 const fields = reactive(newBatchForm(props.team));
+const initial = props.approval?.registration;
+const arrivalOn = ref(initial?.arrivalOn ?? '');
+const departureOn = ref(initial?.departureOn ?? '');
+if (props.approval) {
+  const remaining = props.approval.progress?.remaining;
+  fields.recipientName = initial?.recipientName ?? '';
+  fields.teamName = initial?.teamName ?? '';
+  fields.headcount = remaining ? String(remaining) : '';
+  fields.remarks = '审批编号：' + props.approval.instanceReference;
+  fields.expiresOn = initial?.expiresOn ?? '';
+}
 const selection = ref<{ rooms: CreateCardBatch['rooms']; ready: boolean }>({ rooms: [], ready: true });
 const error = ref('');
 const manualFallback = ref(false);
@@ -26,12 +37,29 @@ function submit(registerOnly = false) {
   const result = parseBatchForm(fields, selection.value.rooms, props.team, registerOnly,
     props.allowManualFallback && manualFallback.value, showTime.value ? actualTime.value : undefined);
   error.value = result.error ?? '';
-  if (result.input) emit('save', result.input);
+  if (!result.input) return;
+  if (arrivalOn.value && departureOn.value && arrivalOn.value >= departureOn.value) {
+    error.value = '离开日期须晚于到达日期。';
+    return;
+  }
+  emit('save', {
+    ...result.input, ...(props.approval ? { approvalInboxId: props.approval.id } : {}),
+    ...(arrivalOn.value ? { arrivalOn: arrivalOn.value } : {}),
+    ...(departureOn.value ? { departureOn: departureOn.value } : {}),
+  });
 }
 </script>
 
 <template>
   <form class="ledger-fields" novalidate @input="emit('edited')" @submit.prevent="submit()">
+    <template v-if="approval">
+      <p>审批编号：{{ approval.instanceReference }}</p>
+      <div class="ledger-field-pair">
+        <label>到达日期<input v-model="arrivalOn" type="date" :disabled="disabled" /></label>
+        <label>离开日期<input v-model="departureOn" type="date" :disabled="disabled" /></label>
+      </div>
+      <p class="muted">计划日期仅作记录。选房后从实际制卡日占房，含到期日。</p>
+    </template>
     <label>领卡人<input v-model="fields.recipientName" autocomplete="off" maxlength="100" :disabled="disabled" required /></label>
     <div class="ledger-field-pair">
       <label>卡数<input v-model="fields.cardCount" inputmode="numeric" :disabled="disabled" required /></label>

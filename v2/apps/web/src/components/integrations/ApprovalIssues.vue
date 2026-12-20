@@ -9,7 +9,7 @@ const fields: Record<string, string> = {
     document: '证件',
     gender: '性别',
     phone: '电话',
-    referrer: '推荐人',
+    referrer: '领卡人来源',
     template: '审批模板',
 };
 </script>
@@ -19,7 +19,7 @@ const fields: Record<string, string> = {
             <strong v-if="issue.originalRowNumber">原第 {{ issue.originalRowNumber }} 行 · </strong
             ><span v-if="issue.field">{{ fields[issue.field] }}：</span>{{ issue.message
             }}<span v-if="issue.blocks === 'ASSIGN_MEMBER'">（只阻止此人分房）</span
-            ><span v-else-if="issue.blocks === 'CREATE'">（建单前需处理）</span>
+            ><span v-else-if="issue.blocks === 'CREATE'">（请核对）</span>
         </li>
     </ul>
 </template>
