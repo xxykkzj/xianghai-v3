@@ -45,10 +45,16 @@ export const CreateCardBatchSchema = z.strictObject({
     return new Set(numbers).size === numbers.length;
   }, { path: ['cardNumbers'], message: '卡面号重复。' });
 
-export const ReturnCardsSchema = z.union([
-  z.strictObject({ count, markedDisabledInLock: z.boolean().optional() }),
-  z.strictObject({ count: z.literal(0), markedDisabledInLock: z.literal(true) }),
-]);
+export const ReturnCardsSchema = z.strictObject({
+  count: z.int32().nonnegative(),
+  markedDisabledInLock: z.boolean().optional(),
+  confirmDeparture: z.boolean().optional().describe('确认离店，未指定房间时结束本批次全部在住段。'),
+  departureLinkIds: z.array(IdSchema.toLowerCase()).min(1).max(500)
+    .refine(ids => new Set(ids).size === ids.length, '同一房间关联只能选择一次。').optional(),
+}).refine(input => input.count > 0 || input.markedDisabledInLock || input.confirmDeparture,
+  { path: ['count'], message: '请登记收回张数、注销或确认离店。' })
+  .refine(input => input.departureLinkIds === undefined || input.confirmDeparture === true,
+    { path: ['departureLinkIds'], message: '选择离店房间时须确认离店。' });
 export const EditCardBatchRoomsSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('add'), rooms: rooms.min(1), ...occupancy }),
   z.strictObject({ action: z.literal('remove'), confirmRoomCardsCleared: ConfirmRoomCardsClearedSchema, linkId: IdSchema.toLowerCase(), reason: personalText(500).min(1) }),
@@ -82,7 +88,10 @@ export const CardBatchSchema = z.strictObject({
     stayId: IdSchema.nullable(), reservationId: IdSchema.nullable(), gender: PersonGenderSchema.nullable(),
   })),
 });
-export const CardBatchResponseSchema = z.strictObject({ batch: CardBatchSchema });
+export const CardBatchResponseSchema = z.strictObject({
+  batch: CardBatchSchema,
+  departedRooms: z.array(z.strictObject({ linkId: IdSchema, roomId: IdSchema, stayId: IdSchema })).optional(),
+});
 export const CardBatchListSchema = z.strictObject({
   items: z.array(CardBatchSchema), total: z.int().nonnegative(), page: count, pageSize: count,
 });
