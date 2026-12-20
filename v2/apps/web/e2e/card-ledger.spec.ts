@@ -32,8 +32,9 @@ async function createBatch(page: Page, name: string, data: object = {}) {
 }
 
 async function findBatch(page: Page, name: string) {
-  await ledger(page).getByLabel('领卡人、团队或房号').fill(name);
-  await ledger(page).getByRole('button', { name: '筛选', exact: true }).click();
+  const search = ledger(page).getByLabel('领卡人、团队或房号');
+  await search.fill(name);
+  await search.press('Enter');
   await expect(ledger(page).getByText(name, { exact: true })).toBeVisible();
 }
 
@@ -143,10 +144,11 @@ test('LED-01/04 360px 登记无房混合用途团队 37 张，部分收回再两
   await page.screenshot({ path: test.info().outputPath('shots', 'card-return.png') });
   await collect.getByRole('button', { name: '确认收回' }).click();
   await expect(row).toContainText('部分收回');
-  await expect(row).toContainText('30 / 37');
+  await expect(row).toContainText('未收 30 / 共 37 张');
   await row.getByRole('button', { name: '收回', exact: true }).click();
   await collect.getByRole('button', { name: '确认收回' }).click();
   await expect(row).toHaveCount(0);
+  await ledger(page).getByRole('button', { name: '筛选', exact: true }).click();
   await ledger(page).getByRole('combobox', { name: '状态', exact: true }).selectOption('returned');
   await expect(row).toContainText('已收齐');
   expect((await batches(page, name))[0]).toMatchObject({ returnedCount: 37, markedDisabledInLock: false, rooms: [] });
@@ -158,6 +160,55 @@ test('LED-01/04 360px 登记无房混合用途团队 37 张，部分收回再两
   await expect(record).toBeHidden();
   expect((await batches(page, name))[0]).toMatchObject({ returnedCount: 37, markedDisabledInLock: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('T27 360px 首屏完整显示至少六批，整行开详情且筛选默认收起', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await reportLogin(page, '合成前台');
+  const marker = unique('紧凑台账');
+  const names = Array.from({ length: 8 }, (_, index) => '领卡人' + (index + 1));
+  await Promise.all(names.map(recipient => createBatch(page, recipient, { teamName: marker })));
+  await page.reload();
+
+  const panel = ledger(page);
+  const search = panel.getByLabel('领卡人、团队或房号');
+  const filters = panel.getByRole('button', { name: '筛选', exact: true });
+  const status = panel.getByRole('combobox', { name: '状态', exact: true });
+  await expect(filters).toHaveAttribute('aria-expanded', 'false');
+  await expect(status).toBeHidden();
+  await expect(panel.getByText('更多筛选', { exact: true })).toBeHidden();
+  const rows = panel.getByTestId(/^ledger-batch-/);
+  await expect.poll(() => rows.evaluateAll(elements => {
+    const navigation = document.querySelector('.mobile-tab-bar')?.getBoundingClientRect();
+    const bottom = Math.min(window.innerHeight, navigation?.top ?? window.innerHeight);
+    return elements.filter(element => {
+      const row = element.getBoundingClientRect();
+      return row.height > 0 && row.top >= 0 && row.bottom <= bottom && row.left >= 0 && row.right <= window.innerWidth;
+    }).length;
+  })).toBeGreaterThanOrEqual(6);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.screenshot({ path: test.info().outputPath('shots', 'card-ledger-360.png') });
+
+  await search.fill(marker);
+  await search.press('Enter');
+  await expect(rows).toHaveCount(names.length);
+  const first = rows.first();
+  await expect(first).toContainText(marker);
+  await expect(first).not.toContainText('未登记');
+  await expect(first.getByRole('button', { name: '详情', exact: true })).toHaveCount(0);
+  await first.click({ position: { x: 12, y: 33 } });
+  const detail = page.getByRole('dialog', { name: '批次详情' });
+  await expect(detail).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(detail).toBeHidden();
+  await first.getByRole('button', { name: /^查看批次详情/ }).press('Enter');
+  await expect(detail).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(detail).toBeHidden();
+  await filters.click();
+  await expect(filters).toHaveAttribute('aria-expanded', 'true');
+  await expect(status).toHaveValue('in_use');
+  await expect(panel.getByText('更多筛选', { exact: true })).toBeVisible();
 });
 
 test('LED-04 收卡并选择一间离店，所选房间生成一条清扫任务', async ({ page }) => {

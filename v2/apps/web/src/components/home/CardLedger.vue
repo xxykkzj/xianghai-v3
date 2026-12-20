@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import {
   AllocationConflictDetailsSchema, CardBatchListSchema, CardBatchQuerySchema, CardBatchResponseSchema, StayIssueSchema,
   type CardBatch, type CardBatchQuery,
@@ -21,6 +21,7 @@ import type { DataTableColumn } from '../ui/data-table';
 import CardBatchForm from './CardBatchForm.vue';
 import CardReturnForm from './CardReturnForm.vue';
 import CardBatchDetail from './CardBatchDetail.vue';
+import { CardLedgerRow } from './CardLedgerRow';
 import CardRiskConfirmationPanel from '../stays/CardRiskConfirmationPanel.vue';
 
 const columns: DataTableColumn[] = [
@@ -37,11 +38,19 @@ const states: Record<CardBatchQuery['status'], string> = {
   in_use: '在用（含逾期）', overdue: '逾期未收', returned: '已收齐', all: '全部',
 };
 const pageSize = 20;
+const mobile = ref(false);
+const filtersOpen = ref(false);
+let mobileScreen: MediaQueryList | undefined;
+function updateMobileScreen() {
+  mobile.value = mobileScreen?.matches ?? false;
+  filtersOpen.value = false;
+}
 const filters = reactive({ q: '', purpose: '' as CardBatch['purpose'] | '', expiresFrom: '', expiresTo: '' });
 const query = shallowRef<CardBatchQuery>({ status: 'in_use', page: 1, pageSize });
 const filterError = ref('');
 const reader = useLatestRead(CardBatchListSchema);
 const rows = computed(() => reader.value.value?.items ?? []);
+const emptyText = computed(() => reader.failure.value ? '暂时无法读取房卡批次。' : '当前条件下没有房卡批次。');
 const lastPage = computed(() => Math.max(1, Math.ceil((reader.value.value?.total ?? 0) / pageSize)));
 const session = useSession();
 const denied = ref(false);
@@ -186,9 +195,13 @@ async function reload() {
   if (await refresh()) denied.value = false;
 }
 onMounted(async () => {
+  mobileScreen = window.matchMedia('(max-width: 767px)');
+  updateMobileScreen();
+  mobileScreen.addEventListener('change', updateMobileScreen);
   await reload();
   await risk.noticeOperation.reconcileOnOpen();
 });
+onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileScreen));
 </script>
 
 <template>
@@ -203,15 +216,22 @@ onMounted(async () => {
     <ProtectedOperationNotice v-if="!drawerOpen" :operation="risk.noticeOperation" />
     <OutcomeNotice v-if="reader.failure.value" :failure="reader.failure.value" />
     <form class="ledger-filters" @submit.prevent="applyFilters">
-      <label class="ledger-search">领卡人、团队或房号<input v-model="filters.q" maxlength="200" /></label>
-      <label>状态<select :value="query.status" @change="changeStatus">
+      <label class="ledger-search">
+        <span v-if="!mobile">领卡人、团队或房号</span>
+        <input v-model="filters.q" maxlength="200" :aria-label="mobile ? '领卡人、团队或房号' : undefined"
+          :placeholder="mobile ? '领卡人、团队或房号' : undefined" :enterkeyhint="mobile ? 'search' : undefined" />
+      </label>
+      <el-button v-if="mobile" class="ledger-filter-toggle" native-type="button" :aria-expanded="filtersOpen"
+        aria-controls="ledger-status-filter ledger-filter-actions ledger-advanced-filter"
+        @click="filtersOpen = !filtersOpen">筛选</el-button>
+      <label v-show="!mobile || filtersOpen" id="ledger-status-filter">状态<select :value="query.status" @change="changeStatus">
         <option v-for="(label, value) in states" :key="value" :value="value">{{ label }}</option>
       </select></label>
-      <div class="ledger-actions">
-        <el-button native-type="submit">筛选</el-button>
+      <div v-show="!mobile || filtersOpen" id="ledger-filter-actions" class="ledger-actions">
+        <el-button native-type="submit">{{ mobile ? '应用筛选' : '筛选' }}</el-button>
         <el-button :loading="reader.loading.value" @click="reload">刷新台账</el-button>
       </div>
-      <details class="ledger-advanced">
+      <details v-show="!mobile || filtersOpen" id="ledger-advanced-filter" class="ledger-advanced">
         <summary>更多筛选</summary>
         <div class="ledger-filters">
           <label>用途<select v-model="filters.purpose">
@@ -224,10 +244,18 @@ onMounted(async () => {
       </details>
     </form>
     <p v-if="filterError" class="verification-note" role="alert">{{ filterError }}</p>
-    <DataTable :columns="columns" :rows="rows" :row-key="batch => batch.id"
+    <section v-if="mobile" aria-label="房卡批次" :aria-busy="reader.loading.value">
+      <p v-if="reader.loading.value" role="status">正在读取…</p>
+      <ul v-else-if="rows.length" class="ledger-rows" role="list">
+        <CardLedgerRow v-for="batch in rows" :key="batch.id" :batch="batch" :can-manage="canManage"
+          :write-blocked="writeBlocked" @detail="openDrawer('detail', batch)" @collect="openDrawer('return', batch)" />
+      </ul>
+      <p v-else>{{ emptyText }}</p>
+    </section>
+    <DataTable v-else :columns="columns" :rows="rows" :row-key="batch => batch.id"
       :row-attrs="batch => ({ 'data-testid': `ledger-batch-${batch.id}` })"
       :loading="reader.loading.value" aria-label="房卡批次" :actions-width="130">
-      <template #empty>{{ reader.failure.value ? '暂时无法读取房卡批次。' : '当前条件下没有房卡批次。' }}</template>
+      <template #empty>{{ emptyText }}</template>
       <template #cell="{ row: batch, column }">
         <template v-if="column.key === 'recipientName'">{{ batch.recipientName }}</template>
         <template v-else-if="column.key === 'teamName'">{{ batch.teamName || '—' }}</template>
@@ -276,3 +304,81 @@ onMounted(async () => {
     </DetailDrawer>
   </section>
 </template>
+
+<style scoped>
+@media (max-width: 767px) {
+  .card-ledger { gap: var(--space-2); }
+  .ledger-heading .el-button { min-height: 36px; padding-inline: 8px; }
+  form.ledger-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  form.ledger-filters > :not(.ledger-search, .ledger-filter-toggle) { grid-column: 1 / -1; }
+  .ledger-filter-toggle { min-height: 42px; }
+  .ledger-rows { margin: 0; padding: 0; list-style: none; }
+  .ledger-rows :deep(.ledger-row) {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--temple-line);
+  }
+  .ledger-rows :deep(.ledger-row-detail) {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 14px;
+    line-height: 20px;
+    text-align: left;
+    cursor: pointer;
+  }
+  /* Expand the native detail button's hit area without nesting the return button. */
+  .ledger-rows :deep(.ledger-row-detail::after) { content: ''; position: absolute; inset: 0; }
+  .ledger-rows :deep(.ledger-row-detail:focus-visible) { outline: none; }
+  .ledger-rows :deep(.ledger-row-detail:focus-visible::after) { outline: 2px solid var(--temple-blue); outline-offset: -2px; }
+  .ledger-rows :deep(.ledger-row-recipient),
+  .ledger-rows :deep(.ledger-row-context) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ledger-rows :deep(.ledger-row-recipient), .ledger-rows :deep(.ledger-row-badges) {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+  }
+  .ledger-rows :deep(.ledger-row-recipient strong) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .ledger-rows :deep(.ledger-row-recipient strong:not(:last-child)) { flex-shrink: 0; max-width: 55%; }
+  .ledger-rows :deep(.ledger-row-badges) { margin-left: auto; flex-shrink: 0; }
+  .ledger-rows :deep(.ledger-row-badge) {
+    padding: 0 3px;
+    border-radius: var(--radius);
+    font-size: 11px;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .ledger-rows :deep(.ledger-row-summary) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    color: var(--temple-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .ledger-rows :deep(.ledger-row-summary time) { white-space: nowrap; }
+  .ledger-rows :deep(.ledger-row-collect) {
+    position: relative;
+    z-index: 1;
+    min-height: 28px;
+    padding: 0 8px;
+  }
+}
+</style>
