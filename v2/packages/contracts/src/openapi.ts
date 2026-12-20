@@ -1,4 +1,5 @@
 import * as ledger from './ledger.js';
+import * as ledgerImport from './ledger-import.js';
 import { accountPaths, accountSchemas } from './openapi-accounts.js';
 import { UatPasswordConfigSchema, UatPasswordLoginSchema } from './uat-password.js';
 import { peoplePaths, peopleSchemas } from './openapi-people.js';
@@ -353,6 +354,14 @@ export const openApiDocument = {
       patch: { ...reservationWrite('editCardBatchRooms', reservationManageCapability, 'EditCardBatchRooms', 'CardBatchResponse'),
         tags: ['LED-02'], description: '加房按制卡相同规则占房，确认旧卡风险沿用原幂等键。移除仅用于未使用的房间，按关联编号操作并说明原因。' },
     },
+    '/api/card-batches/imports/preview': {
+      post: { ...reservationWrite('previewCardLedgerImport', manage, 'UploadFile', 'LedgerImportPreview', '200', []),
+        tags: ['LED-07'], 'x-allowed-roles': ['ADMIN'], description: '按 Excel 行号返回错误和房号候选，预览有效 30 分钟。' },
+    },
+    '/api/card-batches/imports/{id}/commit': {
+      post: { ...reservationWrite('commitCardLedgerImport', manage, 'LedgerImportCommit', 'LedgerImportResult'),
+        tags: ['LED-07'], 'x-allowed-roles': ['ADMIN'], description: '按行确认历史批次及房间关联，写入时按行去重。' },
+    },
     ...accountPaths,
     ...inventoryPaths,
     ...reservationPaths,
@@ -411,6 +420,9 @@ export const openApiDocument = {
       EditCardBatchRooms: jsonSchema(ledger.EditCardBatchRoomsSchema, 'input'),
       CardBatchResponse: jsonSchema(ledger.CardBatchResponseSchema),
       CardBatchList: jsonSchema(ledger.CardBatchListSchema),
+      LedgerImportPreview: jsonSchema(ledgerImport.LedgerImportPreviewSchema),
+      LedgerImportCommit: jsonSchema(ledgerImport.LedgerImportCommitSchema, 'input'),
+      LedgerImportResult: jsonSchema(ledgerImport.LedgerImportResultSchema),
       ...accountSchemas,
       ...m6Schemas,
       ...peopleSchemas,

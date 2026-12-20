@@ -14,9 +14,10 @@ it('管理员的六组包含全部现有导航地址，管理子组保留指南�
   expect(groups.flatMap(itemsForGroup).map(item => item.path)).toEqual([
     '/', '/reservations', '/approvals', '/key-cards', '/devices', '/rooms', '/tasks', '/people', '/blacklists', '/reports',
     '/inventory', '/team-categories', '/stay-settings', '/staff', '/accounts', '/wechat-bindings', '/notifications', '/notification-settings', '/approval-settings', '/people/settings', '/audit', '/operations',
+    '/card-ledger/import',
   ]);
-  expect(groups.flatMap(itemsForGroup)).toHaveLength(22);
-  expect(groups.at(-1)?.subgroups?.map(subgroup => subgroup.label)).toEqual(['房源', '人员', '通知与审批', '系统']);
+  expect(groups.flatMap(itemsForGroup)).toHaveLength(23);
+  expect(groups.at(-1)?.subgroups?.map(subgroup => subgroup.label)).toEqual(['房源', '人员', '通知与审批', '系统', '更多']);
 });
 
 it('前台只有五组九个入口，保洁只有今日和房态保洁，无岗位只留今日', () => {
@@ -40,7 +41,7 @@ it('导航只依当前能力筛选，空管理子组被移除且原始导航不�
 it('正式账号配置未启用时隐藏账号管理，配置启用仍要求 canVisit 能力', () => {
   const capabilities = capabilitiesForRoles(['ADMIN']);
   const unconfigured = visibleGroups(capability => capabilities.includes(capability), { accountsAvailable: false });
-  expect(unconfigured.flatMap(itemsForGroup)).toHaveLength(21);
+  expect(unconfigured.flatMap(itemsForGroup)).toHaveLength(22);
   expect(unconfigured.flatMap(itemsForGroup).map(item => item.path)).not.toContain('/accounts');
   expect(visibleGroups(capability => capability === 'staff.read', { accountsAvailable: false }).at(-1)?.subgroups)
     .toEqual([{ label: '人员', items: [{ label: '员工与岗位', path: '/staff' }] }]);

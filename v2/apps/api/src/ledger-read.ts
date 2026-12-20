@@ -35,9 +35,10 @@ async function hydrate(db: ReservationTransaction, rows: BatchRow[], today: stri
   return rows.map(row => ({
     id: row.id, recipientName: row.recipient_name, headcount: row.headcount, cardCount: row.card_count,
     expiresOn: row.expires_on, purpose: row.purpose, teamName: row.team_name, remarks: row.remarks,
-    issuedBy: row.issued_by, issuedByName: row.issuer, issuedAt: row.issued_at.toISOString(),
+    issuedBy: row.issued_by, issuedByName: row.imported_issuer_name ?? row.issuer, issuedAt: row.issued_at.toISOString(),
     returnedCount: row.returned_count, markedDisabledInLock: row.marked_disabled_in_lock,
     manualFallback: row.manual_fallback, needsReview: row.needs_review, source: row.source,
+    ...(row.source === 'IMPORT' ? { withdrawnRoomTokens: row.imported_withdrawn_rooms } : {}),
     status: ledgerStatus(row.card_count, row.returned_count, row.expires_on, today),
     rooms: roomsByBatch.get(row.id)!,
     cardNumbers: cardsByBatch.get(row.id)!,

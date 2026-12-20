@@ -32,7 +32,8 @@ import { FoundationController } from './controllers.js';
 import { AccessGuard } from './guard.js';
 import { ApiErrorFilter } from './error-filter.js';
 import { assertControllerPolicies } from './policy.js';
-export const productionControllers = [AccountController,UatPasswordController, PeopleController,BlacklistController,DeviceMoveController,RoomCheckoutController, DeviceCommandController, DeviceController, BridgeController, ReportController, ApprovalController, NotificationController, DingTalkController, HousekeepingController, MiniHousekeepingController, WechatController, MiniIdentityController, TeamController, FoundationController, InventoryController, InventoryImportController, LedgerController, ReservationController, StayController];
+import { LedgerImportController } from './ledger-import-controller.js';
+export const productionControllers = [AccountController,UatPasswordController, PeopleController,BlacklistController,DeviceMoveController,RoomCheckoutController, DeviceCommandController, DeviceController, BridgeController, ReportController, ApprovalController, NotificationController, DingTalkController, HousekeepingController, MiniHousekeepingController, WechatController, MiniIdentityController, TeamController, FoundationController, InventoryController, InventoryImportController, LedgerController, LedgerImportController, ReservationController, StayController];
 export interface ApplicationOptions extends RuntimeOptions { inventoryFacts?: InventoryFactsSource; controllers?: Type<unknown>[]; providers?: Provider[] }
 export async function createApplication(options: ApplicationOptions) {
   const controllers = [...productionControllers, ...(options.controllers ?? [])];

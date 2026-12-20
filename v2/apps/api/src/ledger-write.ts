@@ -80,6 +80,7 @@ export async function editBatchRooms(db: ReservationTransaction, runtime: Runtim
   const now = await stayClock(db);
   const today = businessDateAt(now);
   const before = await loadBatch(db, id, today);
+  if (before.source === 'IMPORT') throw new ApiFailure(409, 'RESERVATION_STATE_CONFLICT', { reason: '历史批次的房间关联在导入时确认。' });
   let proof = null;
   let removal;
   if (input.action === 'add') {

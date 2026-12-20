@@ -85,6 +85,7 @@ export const router = createRouter({
     { path: '/reservations/drafts/:draftId', component: ReservationDraftView },
     { path: '/reservations/:id', component: ReservationDetailView },
     { path: '/key-cards', component: KeyCardsView },
+    { path: '/card-ledger/import', component: () => import('./views/LedgerImportView.vue') },
     { path: '/stay-settings', component: StaySettingsView },
     { path: '/team-categories', component: TeamCategoriesView },
     { path: '/tasks', component: TasksView },
