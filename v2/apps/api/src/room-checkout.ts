@@ -4,7 +4,7 @@ import { sql, type Kysely, type Selectable, type Transaction } from 'kysely';
 import { z } from 'zod';
 import type { Database, DeviceCommandTable, RoomCheckoutIntentTable } from '@hms/db';
 import { DeviceCommandPayloadSchema, DeviceCommandResultSchema, RoomCheckoutPreviewSchema, RoomCheckoutResponseSchema, RoomCheckoutsResponseSchema, type ConfirmRoomCheckout, type DispatchRoomCheckout, type RoomCheckoutDeskSelection, type RoomCheckoutImpactConfirmation } from '@hms/contracts';
-import { redactSensitiveText } from '@hms/domain';
+import { businessDateAt, redactSensitiveText } from '@hms/domain';
 import { protectDeviceReason } from './device-reasons.js';
 import type { PersonalDataServices } from './personal-data.js';
 import { requireRoomDeviceFence } from './card-risk.js';
@@ -36,7 +36,16 @@ export async function roomCheckoutImpact(db:Db,roomId:string,departingStayIds:re
  const facts=await currentFacts(db,roomId),now=await clock(db),scope=[...new Set(departingStayIds)].sort();
  const cards=facts.cards.filter(c=>!scope.includes(c.room_stay_id)&&c.valid_until>now).map(c=>({id:c.id,stayId:c.room_stay_id,version:c.version,state:c.state,validFrom:c.valid_from.toISOString(),validUntil:c.valid_until.toISOString()}));
  const physical=facts.physical.filter(c=>c.valid_until>now).map(c=>({commandId:c.commandId,ordinal:c.ordinal,chipSerial:c.chip_serial,validFrom:c.valid_from.toISOString(),validUntil:c.valid_until.toISOString()}));
- return {snapshot:requestHash({roomId,departingStayIds:scope,cards,physical}),otherStayCardCount:cards.length,unboundCardCount:physical.length};
+ const batches = await db.selectFrom('card_batch_room as l').innerJoin('card_batch as b', 'b.id', 'l.batch_id')
+   .select(['l.id as linkId', 'b.id as batchId', 'b.card_count', 'b.returned_count', 'b.expires_on'])
+   .where('l.room_id', '=', roomId).where('l.removed_at', 'is', null)
+   .where('b.marked_disabled_in_lock', '=', false)
+   .whereRef('b.returned_count', '<', 'b.card_count').where('b.expires_on', '>=', businessDateAt(now))
+   .orderBy('b.id').execute();
+ // 一批可跨房，未收的卡无法逐张归到某个离店段，按可能受影响的上限提示。
+ const outstanding = batches.reduce((sum, batch) => sum + batch.card_count - batch.returned_count, 0);
+ const snapshot = requestHash({roomId,departingStayIds:scope,cards,physical,...(batches.length ? { batches } : {})});
+ return {snapshot,otherStayCardCount:cards.length,unboundCardCount:physical.length + outstanding};
 }
 function requireImpactConfirmation(roomId:string,impact:Awaited<ReturnType<typeof roomCheckoutImpact>>,confirmation?:RoomCheckoutImpactConfirmation){
  if(confirmation){if(confirmation.snapshot!==impact.snapshot)throw new ApiFailure(409,'ROOM_CHECKOUT_CONFIRMATION_STALE',{roomId,impact});}

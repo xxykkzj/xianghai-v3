@@ -35,6 +35,9 @@ const occupancy = {
 export const CreateCardBatchSchema = z.strictObject({
   ...occupancy,
   ...fields,
+  occurredAt: z.iso.datetime({ local: true, offset: true })
+    .transform(value => /(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : value + '+08:00')
+    .optional().describe('实际制卡时间，未带时区按北京时间，限最近 7 天。'),
   headcount: fields.headcount.default(null),
   teamName: fields.teamName.default(''),
   remarks: fields.remarks.default(''),

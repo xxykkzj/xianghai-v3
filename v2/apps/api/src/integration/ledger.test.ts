@@ -1,11 +1,15 @@
 import type { EncryptedDraftPayload } from '@hms/domain/server';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, expect, inject, it } from 'vitest';
+import { afterAll, beforeAll, expect, inject, it, vi } from 'vitest';
+import { sql } from 'kysely';
 import { CardBatchListSchema, CardBatchResponseSchema, OperationReceiptSchema } from '@hms/contracts';
 import { businessDateAt, ledgerStayRange } from '@hms/domain';
 import { syntheticLabel } from '../../../../test/fixtures/synthetic-label.js';
 import { createDevelopmentApplication } from '../dev-application.js';
 import { syncStayHolds } from '../stay-common.js';
+import { returnCards } from '../ledger-write.js';
+import { commitAllocation } from '../reservation-allocation.js';
+import { lockReservationRooms } from '../reservation-locks.js';
 import { integrationPersonalDataConfig } from './personal-data-test-config.js';
 
 const origin = 'http://127.0.0.1:5173';
@@ -80,6 +84,64 @@ it('LED-01 LED-02 一批多间，空名单整房占床，支持按房搜索，�
     expect(await db.selectFrom('key_card').select('id').where('room_stay_id','=',stay.id).execute()).toEqual([]);
     expect((await list({ q: link.roomNumber })).items).toContainEqual(batch);
   }
+});
+
+it('LED-01 LED-02 LED-05 补登记按北京零点后的实际时刻制卡、占床和查询入住历史', async () => {
+  const target = await room(), data = input(target);
+  const from = businessDateAt(new Date(Date.now() - 2 * 86_400_000));
+  const occurredAt = from + 'T00:15';
+  const at = new Date(occurredAt + ':00+08:00');
+  const batch = await create({ ...data, occurredAt });
+  expect(batch.issuedAt).toBe(at.toISOString());
+  const stayId = batch.rooms[0]!.stayId!;
+  const range = ledgerStayRange(from, data.expiresOn)!;
+  const db = app.runtime.db;
+  const holds = await db.selectFrom('bed_hold').select('during').where('room_stay_id', '=', stayId)
+    .where('active', '=', true).execute();
+  expect(holds).toHaveLength(2);
+  for (const hold of holds) expect(hold.during).toBe('[' + from + ',' + range.to + ')');
+  expect(await db.selectFrom('stay_event').select('occurred_at').where('room_stay_id', '=', stayId)
+    .where('type', '=', 'CHECKED_IN').execute()).toEqual([{ occurred_at: at }]);
+  const history = await post('people/stay-history/search', { roomId: target.roomId, from, to: from });
+  expect(history.json()).toMatchObject({ items: [{ kind: 'stay', actualCheckInAt: batch.issuedAt,
+    batch: { issuedAt: batch.issuedAt }, stay: { id: stayId, during: range } }] });
+});
+
+it.each([-8, 1])('LED-01 实际制卡时间偏移 %i 天超出补登记范围，整批拒绝', async offset => {
+  const data = input();
+  const result = await write({ ...data, occurredAt: new Date(Date.now() + offset * 86_400_000).toISOString() });
+  expect(result.statusCode).toBe(400);
+  expect(result.json()).toMatchObject({ code: 'VALIDATION_ERROR', details: { fields: [{ field: 'occurredAt' }] } });
+  expect((await list({ q: data.recipientName, status: 'all' })).total).toBe(0);
+});
+
+it('LED-02 LED-05 已过期批次补登记及加房只记领卡历史', async () => {
+  const first = await room(), second = await room();
+  const expiresOn = businessDateAt(new Date(Date.now() - 86_400_000));
+  const occurredAt = businessDateAt(new Date(Date.now() - 3 * 86_400_000)) + 'T23:30:00+08:00';
+  const batch = await create({ ...input(first), expiresOn, occurredAt });
+  expect(batch).toMatchObject({ status: 'overdue', needsReview: true, rooms: [{ stayId: null }] });
+  const add = await write({ action: 'add', rooms: [second] }, '/' + batch.id + '/rooms');
+  expect(add.json()).toMatchObject({ batch: { needsReview: true, rooms: [{ stayId: null }, { stayId: null }] } });
+  expect(await app.runtime.db.selectFrom('room_stay').select('id').where('room_id', 'in', [first.roomId, second.roomId])
+    .execute()).toEqual([]);
+  const history = await post('people/stay-history/search', { roomId: first.roomId });
+  expect(history.json()).toMatchObject({ items: [{ kind: 'card_only', actualCheckInAt: null,
+    batch: { issuedAt: new Date(occurredAt).toISOString() } }] });
+});
+
+it('LED-02 补登记覆盖过去的停用日时拒绝占房，仍可按实际时间只登记', async () => {
+  const target = await room();
+  const from = businessDateAt(new Date(Date.now() - 3 * 86_400_000));
+  const to = businessDateAt(new Date(Date.now() - 2 * 86_400_000));
+  await app.runtime.db.insertInto('room_closure').values({
+    id: randomUUID(), room_id: target.roomId, during: '[' + from + ',' + to + ')',
+    type: 'MAINTENANCE', reason: '合成维修', created_by: null,
+  }).execute();
+  const data = { ...input(target), occurredAt: from + 'T08:00:00+08:00' };
+  expect((await write(data)).json()).toMatchObject({ code: 'ALLOCATION_CLOSED' });
+  const saved = await create({ ...data, registerOnly: true });
+  expect(saved).toMatchObject({ issuedAt: new Date(data.occurredAt).toISOString(), needsReview: true, rooms: [{ stayId: null }] });
 });
 
 it('LED-02 到期日仍受停用检查，报出房号和停用原因', async () => {
@@ -227,6 +289,52 @@ it('LED-04 可部分离店，收齐后仍可零张确认剩余房间', async () 
     .where('type', '=', 'CLEANING').where('status', '=', 'PENDING').execute()).toHaveLength(2);
   expect((await write({ count: 0, confirmDeparture: true }, path)).statusCode).toBe(409);
 });
+
+it('LED-04 跨订单离店等待普通分房锁，订单与房间顺序相反也能完成', async () => {
+  const db = app.runtime.db;
+  const batch = await create({ ...input(await room(), await room()), registerOnly: true });
+  const links = batch.rooms.sort((a, b) => a.roomId.localeCompare(b.roomId));
+  const ids = [randomUUID(), randomUUID()].sort().reverse();
+  const day = (offset: number) => businessDateAt(new Date(Date.now() + offset * 86_400_000));
+  const during = '[' + day(-1) + ',' + day(2) + ')';
+  // 固定订单和房间的反序关系，避免随机 UUID 让旧实现偶尔通过。
+  await db.transaction().execute(async tx => {
+    for (const [index, link] of links.entries()) {
+      const id = ids[index]!, stayId = randomUUID();
+      await tx.insertInto('reservation').values({ id, reference: id, mode: 'ROOM_BLOCK', source: 'FRONT_DESK', during }).execute();
+      await tx.insertInto('room_stay').values({ id: stayId, reservation_id: id, room_id: link.roomId, during,
+        exclusive: true, gender_key: 'MALE', status: 'IN_HOUSE', actual_check_in_at: new Date(batch.issuedAt) }).execute();
+      await syncStayHolds(tx, stayId);
+      await tx.updateTable('card_batch_room').set({ stay_id: stayId }).where('id', '=', link.linkId).execute();
+    }
+    await tx.updateTable('card_batch').set({ needs_review: false }).where('id', '=', batch.id).execute();
+  });
+
+  let departure!: Promise<unknown>;
+  await db.transaction().execute(async tx => {
+    await lockReservationRooms(tx, [links[0]!.roomId]);
+    let pid: number | undefined;
+    departure = db.transaction().execute(async other => {
+      pid = (await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(other)).rows[0]!.pid;
+      return returnCards(other, batch.issuedBy, batch.id, { count: 3, confirmDeparture: true });
+    }).catch((error: unknown) => error);
+    await vi.waitFor(async () => {
+      if (!pid) throw new Error('等待离店事务启动');
+      const locks = await sql<{ blocked: boolean }>`select pg_backend_pid() = any(pg_blocking_pids(${pid}::int)) as blocked`.execute(tx);
+      expect(locks.rows[0]?.blocked).toBe(true);
+    }, { timeout: 5000, interval: 10 });
+
+    const id = randomUUID(), future = { from: day(4), to: day(5) };
+    await tx.insertInto('reservation').values({ id, reference: id, mode: 'ROOM_BLOCK', source: 'FRONT_DESK',
+      during: '[' + future.from + ',' + future.to + ')' }).execute();
+    const allocation = await commitAllocation(tx, id, 1, links.map(({ roomId }) => ({
+      clientId: randomUUID(), roomId, roomVersion: 1, during: future, mode: 'ROOM_BLOCK', allocationMode: 'EXCLUSIVE', gender: 'MALE',
+    })), batch.issuedBy);
+    expect(allocation.status).toBe(200);
+  });
+  expect(await departure).toMatchObject({ status: 200, body: { departedRooms: expect.arrayContaining(
+    links.map(link => expect.objectContaining({ roomId: link.roomId }))) } });
+}, 15_000);
 
 it('LED-02 台账包房在住时拒绝同房另一段在住，即使计划日期不重叠', async () => {
   const target = await room();

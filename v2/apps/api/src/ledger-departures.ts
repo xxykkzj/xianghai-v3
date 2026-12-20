@@ -1,6 +1,7 @@
 import type { CardBatch, CheckOutInput } from '@hms/contracts';
 import { ApiFailure } from './errors.js';
 import type { ReservationTransaction } from './reservation-common.js';
+import { lockReservationRooms } from './reservation-locks.js';
 import { stayClock } from './stay-common.js';
 import { checkOutStays } from './stay-operations.js';
 
@@ -42,6 +43,13 @@ export async function departBatchRooms(db: ReservationTransaction, actor: string
     checkouts.set(stay.reservation_id, checkout);
   }
 
+  // 普通退房会锁订单的全部房间，包括本次未选中的住宿段。跨订单也要与普通分房同序。
+  const orderRooms = db.selectFrom('room_stay').select('room_id')
+    .where('reservation_id', 'in', [...checkouts.keys()]).distinct();
+  const roomIds = (await orderRooms.execute()).map(room => room.room_id);
+  await lockReservationRooms(db, roomIds);
+  // 等锁期间若订单加了房，继续逐单补锁会再次打乱顺序。
+  if (await orderRooms.where('room_id', 'not in', roomIds).executeTakeFirst()) throw new ApiFailure(409, 'STALE_VERSION');
   const now = await stayClock(db);
   // 确认离店只允许本批次继续追收，不能视作所选房间的卡已收齐或在必达注销。
   for (const [reservationId, checkout] of checkouts) {

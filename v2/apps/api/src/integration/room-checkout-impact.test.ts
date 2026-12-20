@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { sql } from 'kysely';
 import { businessDateAt } from '@hms/domain';
-import { ReservationResponseSchema, RoomCheckoutsResponseSchema, RoomCheckoutPreviewSchema, RoomCheckoutResponseSchema, DeskResponseSchema } from '@hms/contracts';
+import { CardBatchResponseSchema, ReservationResponseSchema, RoomCheckoutsResponseSchema, RoomCheckoutPreviewSchema, RoomCheckoutResponseSchema, DeskResponseSchema } from '@hms/contracts';
 import { createDevelopmentApplication } from '../dev-application.js';
 import { createDesk, heartbeatDevice, pairDevice } from '../device-control.js';
 import { claimCommandOnce, recordDeviceCommandResult } from '../device-command-broker.js';
@@ -38,6 +38,67 @@ type Impact={snapshot:string;otherStayCardCount:number;unboundCardCount:number};
 async function departure(f:Awaited<ReturnType<typeof arrived>>){const before=ReservationResponseSchema.parse((await read(`/reservations/${f.id}`)).json()).reservation;const body={expectedVersion:before.version,selections:[{stayId:f.stay,expectedStayVersion:before.stays.find(s=>s.id===f.stay)!.version,returnCardIds:[],scope:'ROOM',capacityDisposition:'RELEASE'}],occurrence:{kind:'NOW'}};const r=await write(`/reservations/${f.id}/departure-device-preview`,{...body,selections:body.selections.map(({stayId,expectedStayVersion,scope})=>({stayId,expectedStayVersion,scope})),operation:'CHECK_OUT'});expect(r.statusCode,r.body).toBe(200);return {body,impact:r.json<{rooms:{impact:Impact}[]}>().rooms[0]!.impact};}
 const confirmation=(impact:Impact)=>({snapshot:impact.snapshot,confirmed:true});
 async function unbound(f:Awaited<ReturnType<typeof arrived>>,d:Awaited<ReturnType<typeof device>>){const id=randomUUID();await handle.db.insertInto('device_command').values({id,desk_id:d.desk.id,target_device_id:d.device.id,actor_id:actor,room_id:f.room,room_stay_id:f.stay,key_card_id:null,kind:'ISSUE',state:'UNKNOWN',claimed_at:sql<Date>`statement_timestamp()`,unknown_after:sql<Date>`statement_timestamp()+interval '360 seconds'`,payload:{kind:'ISSUE',lockCode:f.room,amount:1,issueKind:'COPY',validFrom:`${day(-1)}T00:00:00+08:00`,validUntil:`${day(3)}T12:00:00+08:00`},context:{}}).execute();await recordDeviceCommandResult(handle.db,d.authorization,id,randomUUID(),{kind:'ISSUE',outcome:'UNKNOWN',errorCode:'NETWORK_TIMEOUT',cards:[{chipSerial:randomUUID(),validFrom:`${day(-1)}T00:00:00+08:00`,validUntil:`${day(3)}T12:00:00+08:00`}]});return id;}
+describe('LED-02 KEY-09 台账与整房注销', () => {
+ const batch = { recipientName: '合成领卡人', cardCount: 3, purpose: 'GUEST', expiresOn: day(1) };
+ async function register(roomId: string, action: 'create' | 'add') {
+  const input = { rooms: [{ roomId }], registerOnly: true, manualFallback: true };
+  if (action === 'create') return write('/card-batches', { ...batch, ...input });
+  const created = CardBatchResponseSchema.parse((await write('/card-batches', batch)).json()).batch;
+  return app.app.inject({ method: 'PATCH', url: '/api/card-batches/' + created.id + '/rooms',
+   headers: { origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() },
+   payload: { action, ...input } });
+ }
+
+ it.each(['create', 'add'] as const)('%s 只登记取消未领取的整房注销', async action => {
+  const f = await arrived(), d = await device(f.building);
+  await leave(f, undefined, d.desk.id);
+  const queued = (await intents(f.room))[0]!;
+  expect(queued.state).toBe('PENDING');
+  const result = await register(f.room, action);
+  expect(result.statusCode, result.body).toBe(action === 'create' ? 201 : 200);
+  expect(result.json()).toMatchObject({ batch: { needsReview: true, rooms: [{ stayId: null }] } });
+  expect((await intents(f.room))[0]).toMatchObject({ id: queued.id, state: 'CANCELLED' });
+  expect((await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command).toBeNull();
+  expect(await handle.db.selectFrom('device_command').select(['state', 'business_error'])
+   .where('id', '=', queued.commandId!).executeTakeFirst()).toEqual({ state: 'FAILED', business_error: 'COMMAND_TARGET_CHANGED' });
+ });
+
+ it.each(['create', 'add'] as const)('%s 只登记不能绕过已领取的整房注销', async action => {
+  const f = await arrived(), d = await device(f.building);
+  await leave(f, undefined, d.desk.id);
+  expect((await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command?.id)
+   .toBe((await intents(f.room))[0]!.commandId);
+  const result = await register(f.room, action);
+  expect(result.statusCode).toBe(409);
+  expect(result.json()).toMatchObject({ code: 'ROOM_DEVICE_EXECUTION_BLOCKED' });
+  expect(await handle.db.selectFrom('card_batch_room').select('id').where('room_id', '=', f.room).execute()).toEqual([]);
+ });
+
+ it('未收批次需确认，部分收回后领取命令时重新核对，已注销不再提示', async () => {
+  const f = await arrived(), d = await device(f.building);
+  const saved = CardBatchResponseSchema.parse((await register(f.room, 'create')).json()).batch;
+  const p = await departure(f);
+  expect(p.impact.unboundCardCount).toBe(3);
+  const path = '/reservations/' + f.id + '/stays/check-out';
+  const desk = { roomId: f.room, deskId: d.desk.id };
+  expect((await write(path, { ...p.body, deviceCheckouts: [desk] })).json())
+   .toMatchObject({ code: 'ROOM_CHECKOUT_CONFIRMATION_REQUIRED' });
+  const sent = await write(path, { ...p.body, deviceCheckouts: [{ ...desk, impactConfirmation: confirmation(p.impact) }] });
+  expect(sent.statusCode, sent.body).toBe(200);
+  const queued = (await intents(f.room))[0]!;
+  expect(queued.state).toBe('PENDING');
+  const returns = '/card-batches/' + saved.id + '/returns';
+  expect((await write(returns, { count: 1 })).statusCode).toBe(200);
+  expect((await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command).toBeNull();
+  expect(await handle.db.selectFrom('device_command').select('business_error').where('id', '=', queued.commandId!)
+   .executeTakeFirst()).toEqual({ business_error: 'ROOM_CHECKOUT_CONFIRMATION_STALE' });
+  const preview = async () => RoomCheckoutPreviewSchema.parse((await read('/rooms/' + f.room + '/lock-checkout-preview')).json());
+  expect((await preview()).impact.unboundCardCount).toBe(2);
+  expect((await write(returns, { count: 0, markedDisabledInLock: true })).statusCode).toBe(200);
+  expect((await preview()).impact.unboundCardCount).toBe(0);
+ });
+});
+
 describe('KEY-09 M8-R1 whole-room checkout impact confirmation',()=>{
  it('departure and room previews expose later stay cards and unbound physical facts',async()=>{const f=await arrived();await laterBooking(f);const d=await device(f.building);await unbound(f,d);const p=await departure(f);expect(p.impact).toMatchObject({otherStayCardCount:1,unboundCardCount:1,snapshot:expect.stringMatching(/^[a-f0-9]{64}$/)});await leave(f);const room=await read(`/rooms/${f.room}/lock-checkout-preview`);expect(room.json<{impact:Impact}>().impact).toEqual(p.impact);});
  it('automatic dispatch without explicit affected-card confirmation rejects before departure',async()=>{const f=await arrived();await laterBooking(f);const d=await device(f.building),p=await departure(f);const r=await write(`/reservations/${f.id}/stays/check-out`,{...p.body,deviceCheckouts:[{roomId:f.room,deskId:d.desk.id}]});expect(r.statusCode,r.body).toBe(409);expect(r.json()).toMatchObject({code:'ROOM_CHECKOUT_CONFIRMATION_REQUIRED'});expect((await handle.db.selectFrom('room_stay').select('actual_check_out_at').where('id','=',f.stay).executeTakeFirstOrThrow()).actual_check_out_at).toBeNull();expect(await intents(f.room)).toEqual([]);});
