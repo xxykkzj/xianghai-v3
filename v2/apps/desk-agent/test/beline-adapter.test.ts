@@ -33,8 +33,57 @@ describe('DEV-03 KEY-04 KEY-05 KEY-08 authoritative Beline wire adapter',()=>{
  it('documented blank READ begin_time preserves chip, door and end without inventing a complete interval',async()=>{const f=make({code:0,message:'synthetic',data:{...guest(),begin_time:''}});expect(await f.adapter.execute({kind:'READ'},signal())).toEqual({kind:'READ',outcome:'UNKNOWN',errorCode:'UNKNOWN',card:null,observations:[{chipSerial:'0000aB-合成',lockCode:issue.lockCode,validFrom:null,validUntil:issue.validUntil,guestCard:true}]});});
  it('READ alias conflicts retain both safe observations and code2 with a chip remains an observed card, never empty',async()=>{const conflict=make({code:0,message:'synthetic',data:{...guest('A'),begin_time:''},detail:{...guest('B'),begin_time:''}});expect(await conflict.adapter.execute({kind:'READ'},signal())).toMatchObject({outcome:'UNKNOWN',errorCode:'VENDOR_PROTOCOL_INVALID',card:null,observations:[{chipSerial:'A',validFrom:null},{chipSerial:'B',validFrom:null}]});const noCard=make({code:2,message:'synthetic',data:{card_id:'still-observed'}});expect(await noCard.adapter.execute({kind:'READ'},signal())).toEqual({kind:'READ',outcome:'FAILED',errorCode:'NO_CARD',card:null,observations:[{chipSerial:'still-observed',lockCode:null,validFrom:null,validUntil:null,guestCard:null}]});});
  it('READ invalid individual fields do not erase the remaining safe fields or copy any guest text',async()=>{const f=make({code:0,message:'synthetic',data:{...guest(),card_id:123,begin_time:'2026-02-31 10:00'}});const result=await f.adapter.execute({kind:'READ'},signal());expect(result).toMatchObject({outcome:'UNKNOWN',errorCode:'VENDOR_PROTOCOL_INVALID',observations:[{chipSerial:null,lockCode:issue.lockCode,validFrom:null,validUntil:issue.validUntil,guestCard:true}]});expect(JSON.stringify(result)).not.toContain('PRIVATE');});
- it('DISABLE uses the response chip, never a backfilled request chip, and rejects a different physical card',async()=>{const request={kind:'DISABLE' as const,chipSerial:'expected'};for(const [data,outcome,errorCode,chipSerial] of [[{card_id:'expected'},'SUCCESS',null,'expected'],[{card_id:'different'},'UNKNOWN','CARD_MISMATCH','different'],[{},'UNKNOWN','VENDOR_PROTOCOL_INVALID',null]] as const){const f=make({code:0,message:'synthetic',data});expect(await f.adapter.execute(request,signal())).toEqual({kind:'DISABLE',outcome,errorCode,chipSerial});expect(f.calls[0]!.fields).toEqual({can_alarm:'0'});}});
- it('DISABLE malformed siblings and empty aliases preserve the sole observed chip, while two distinct chips cannot be guessed',async()=>{const request={kind:'DISABLE' as const,chipSerial:'expected'};for(const envelope of [{data:[{card_id:'expected'},null]},{data:{card_id:'expected'},detail:{}},{data:{card_id:'observed-other'},detail:{card_id:42}}]){const f=make({code:0,message:'synthetic',...envelope});expect(await f.adapter.execute(request,signal())).toMatchObject({outcome:'UNKNOWN',errorCode:'VENDOR_PROTOCOL_INVALID',chipSerial:envelope.data instanceof Array?'expected':envelope.data.card_id});}const conflict=make({code:0,message:'synthetic',data:{card_id:'A'},detail:{card_id:'B'}});expect(await conflict.adapter.execute(request,signal())).toEqual({kind:'DISABLE',outcome:'UNKNOWN',errorCode:'VENDOR_PROTOCOL_INVALID',chipSerial:null});});
+ const disable={kind:'DISABLE' as const,chipSerial:'000aB'};
+ const matching={code:0,message:'synthetic',data:guest(disable.chipSerial)};
+ const afterRead=(body?:unknown)=>{
+  const wire=rawBelineSimulator([{body:matching},...(body?[{body}]:[])]);
+  return {...wire,adapter:new BelineAdapter(new BelineHttpTransport(wire.fetcher),'Asia/Shanghai')};
+ };
+ it.each([
+  ['different chip', {...matching,data:guest('other')}],
+  ['different case', {...matching,data:guest('000AB')}],
+  ['missing zeros', {...matching,data:guest('aB')}],
+  ['missing chip', {...matching,data:{...matching.data,card_id:undefined}}],
+  ['partial read', {...matching,data:{...matching.data,begin_time:''}}],
+  ['ambiguous aliases', {...matching,detail:guest('other')}],
+  ['multiple cards', {...matching,data:[matching.data,matching.data]}],
+ ] as const)('DISABLE stops before writing on %s',async(_reason,body)=>{
+  const f=make(body),result=await f.adapter.execute(disable,signal());
+  expect(normalizeResult(lease(disable),result)).toEqual({kind:'DISABLE',outcome:'FAILED',errorCode:'CARD_MISMATCH',chipSerial:null});
+  expect(f.calls.map(call=>call.url.split('/').at(-1))).toEqual(['check']);
+ });
+ it.each([
+  ['no card',{code:2,message:'synthetic'},200,'NO_CARD'],
+  ['offline',{code:22,message:'synthetic'},200,'ENCODER_OFFLINE'],
+  ['vendor error',{code:16,message:'synthetic'},200,'VENDOR_ERROR'],
+  ['invalid envelope',{},200,'VENDOR_PROTOCOL_INVALID'],
+  ['HTTP failure',matching,503,'VENDOR_PROTOCOL_INVALID'],
+ ] as const)('DISABLE retains the pre-read failure on %s',async(_reason,body,status,errorCode)=>{
+  const f=make(body,status);
+  expect(await f.adapter.execute(disable,signal())).toEqual({kind:'DISABLE',outcome:'FAILED',errorCode,chipSerial:null});
+  expect(f.calls.map(call=>call.url.split('/').at(-1))).toEqual(['check']);
+ });
+ it('DISABLE still verifies the response after a matching read and never retries an uncertain write',async()=>{
+  for(const [data,outcome,errorCode,chipSerial] of [
+   [physical(disable.chipSerial),'SUCCESS',null,disable.chipSerial],
+   [physical('different'),'UNKNOWN','CARD_MISMATCH','different'],
+   [{},'UNKNOWN','VENDOR_PROTOCOL_INVALID',null],
+   [undefined,'UNKNOWN','VENDOR_PROTOCOL_INVALID',null],
+  ] as const){
+   const f=afterRead(data?{code:0,message:'synthetic',data}:undefined);
+   expect(await f.adapter.execute(disable,signal())).toEqual({kind:'DISABLE',outcome,errorCode,chipSerial});
+   expect(f.calls.map(call=>call.url.split('/').at(-1))).toEqual(['check','disable']);
+   expect(f.calls.map(call=>call.fields)).toEqual([{can_alarm:'0'},{can_alarm:'0'}]);
+  }
+ });
+ it('DISABLE preserves a sole observed chip on malformed replies but never guesses between two chips',async()=>{
+  for(const envelope of [{data:[{card_id:'expected'},null]},{data:{card_id:'expected'},detail:{}},{data:{card_id:'observed-other'},detail:{card_id:42}}]){
+   const f=afterRead({code:0,message:'synthetic',...envelope});
+   expect(await f.adapter.execute(disable,signal())).toMatchObject({outcome:'UNKNOWN',errorCode:'VENDOR_PROTOCOL_INVALID',chipSerial:envelope.data instanceof Array?'expected':envelope.data.card_id});
+  }
+  const conflict=afterRead({code:0,message:'synthetic',data:{card_id:'A'},detail:{card_id:'B'}});
+  expect(await conflict.adapter.execute(disable,signal())).toEqual({kind:'DISABLE',outcome:'UNKNOWN',errorCode:'VENDOR_PROTOCOL_INVALID',chipSerial:null});
+ });
  it('CHECKOUT accepts documented code/message only and does not send room_no alongside door_id',async()=>{const f=make({code:0,message:'synthetic'});expect(await f.adapter.execute({kind:'CHECKOUT',lockCode:issue.lockCode},signal())).toEqual({kind:'CHECKOUT',outcome:'SUCCESS',errorCode:null});expect(f.calls[0]!.fields).toEqual({door_id:issue.lockCode});});
  it('non-minute server times and overlong door IDs are refused before any vendor request',async()=>{for(const payload of [{...issue,validFrom:'2026-10-03T16:00:00.001Z'},{...issue,validUntil:'2026-10-07T04:00:01Z'},{...issue,lockCode:'12345678901'},{kind:'CHECKOUT' as const,lockCode:'12345678901'}]){const f=make({code:0,message:'synthetic'});expect(await f.adapter.execute(payload,signal())).toMatchObject({outcome:'FAILED',errorCode:'VENDOR_PROTOCOL_INVALID'});expect(f.calls).toEqual([]);}});
  it('Asia/Shanghai is explicit, host-independent and round-trips only exact valid minute facts',()=>{expect(belineMinute(issue.validFrom)).toBe('2026-10-04 00:00');expect(belineInstant('2026-10-04 00:00')).toBe(issue.validFrom);expect(()=>belineInstant('2026-02-31 12:00')).toThrow('PROTOCOL_INVALID');expect(()=>belineMinute('2026-10-03T16:00:30Z')).toThrow('PROTOCOL_INVALID');});

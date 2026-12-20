@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DeviceCommandResultSchema, type DeviceCommandLease, type DeviceCommandPayload, type DeviceCommandResult } from '@hms/contracts';
+import { DeviceCommandPayloadSchema, DeviceCommandResultSchema, type DeviceCommandLease, type DeviceCommandPayload, type DeviceCommandResult } from '@hms/contracts';
 import { BridgeError } from './safety.js';
 import { unknownResult } from './storage.js';
 
@@ -13,20 +13,58 @@ export const disabledAdapter: DeviceAdapter = {
   label: 'DISABLED', state: () => 'OFFLINE',
   execute: async () => { throw new BridgeError('CONFIG_INVALID'); },
 };
+export function withDisableCheck<T>(send: (payload: DeviceCommandPayload, signal: AbortSignal) => Promise<T>) {
+  return async (input: DeviceCommandPayload, signal: AbortSignal): Promise<T | DeviceCommandResult> => {
+    const parsed = DeviceCommandPayloadSchema.safeParse(input);
+    if (!parsed.success) throw new BridgeError('PROTOCOL_INVALID');
+    const payload = parsed.data;
+    if (payload.kind === 'DISABLE') {
+      // The encoder acts on whichever card is present. A probe or a previous READ cannot authorize this write.
+      const failed = (errorCode: NonNullable<DeviceCommandResult['errorCode']>) =>
+        ({ kind: 'DISABLE', outcome: 'FAILED', errorCode, chipSerial: null } as const);
+      if (signal.aborted) return failed('SERVICE_STOPPED');
+      try {
+        const read = DeviceCommandResultSchema.parse(await send({ kind: 'READ' }, signal));
+        if (signal.aborted) return failed('SERVICE_STOPPED');
+        if (read.kind !== 'READ') return failed('VENDOR_PROTOCOL_INVALID');
+        if (read.outcome !== 'SUCCESS') {
+          if (read.errorCode === 'UNKNOWN' || (read.errorCode === 'VENDOR_PROTOCOL_INVALID' && read.observations?.length)) return failed('CARD_MISMATCH');
+          return failed(read.errorCode ?? 'VENDOR_PROTOCOL_INVALID');
+        }
+        if (read.card?.chipSerial !== payload.chipSerial) return failed('CARD_MISMATCH');
+      } catch (error) {
+        if (signal.aborted || (error instanceof BridgeError && error.code === 'STOPPED')) return failed('SERVICE_STOPPED');
+        if (error instanceof BridgeError && error.code === 'TRANSPORT_TIMEOUT') return failed('NETWORK_TIMEOUT');
+        return failed('VENDOR_PROTOCOL_INVALID');
+      }
+    }
+    return send(payload, signal);
+  };
+}
 /** Internal normalized contract only. It does not emulate/claim a Beline wire format. */
 export function normalizedSimulator(testMode: boolean, script?: (payload: DeviceCommandPayload, signal: AbortSignal) => Promise<unknown>): DeviceAdapter {
   if (!testMode) throw new BridgeError('CONFIG_INVALID');
+  let card: Extract<DeviceCommandResult, { kind: 'READ' }>['card'] = null;
   return {
     label: 'NORMALIZED_SIMULATOR', state: () => 'READY',
-    execute: script ?? (async (payload, signal): Promise<DeviceCommandResult> => {
+    execute: withDisableCheck(script ?? (async (payload, signal): Promise<DeviceCommandResult> => {
       if (signal.aborted) throw new BridgeError('STOPPED');
       switch (payload.kind) {
-        case 'ISSUE': return { kind: 'ISSUE', outcome: 'SUCCESS', errorCode: null, cards: Array.from({ length: payload.amount }, () => ({ chipSerial: `SYNTHETIC-${randomUUID()}`, validFrom: payload.validFrom, validUntil: payload.validUntil })) };
-        case 'READ': return { kind: 'READ', outcome: 'FAILED', errorCode: 'NO_CARD', card: null };
-        case 'DISABLE': return { kind: 'DISABLE', outcome: 'SUCCESS', errorCode: null, chipSerial: payload.chipSerial };
+        case 'ISSUE': {
+          const cards = Array.from({ length: payload.amount }, () => ({ chipSerial: `SYNTHETIC-${randomUUID()}`, validFrom: payload.validFrom, validUntil: payload.validUntil }));
+          card = { ...cards.at(-1)!, lockCode: payload.lockCode };
+          return { kind: 'ISSUE', outcome: 'SUCCESS', errorCode: null, cards };
+        }
+        case 'READ': return card ? { kind: 'READ', outcome: 'SUCCESS', errorCode: null, card } : { kind: 'READ', outcome: 'FAILED', errorCode: 'NO_CARD', card: null };
+        case 'DISABLE': {
+          if (card?.chipSerial !== payload.chipSerial) return { kind: 'DISABLE', outcome: 'FAILED', errorCode: 'CARD_MISMATCH', chipSerial: null };
+          const { chipSerial } = card;
+          card = null;
+          return { kind: 'DISABLE', outcome: 'SUCCESS', errorCode: null, chipSerial };
+        }
         case 'CHECKOUT': return { kind: 'CHECKOUT', outcome: 'SUCCESS', errorCode: null };
       }
-    }),
+    })),
   };
 }
 export function normalizeResult(lease: DeviceCommandLease, raw: unknown): DeviceCommandResult {
