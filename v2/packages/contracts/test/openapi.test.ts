@@ -14,7 +14,7 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
       '/api/card-batches', '/api/card-batches/{id}/returns', '/api/card-batches/{id}/rooms',
       '/api/auth/password/config', '/api/auth/password/login', '/api/account', '/api/account/name', '/api/account/password', '/api/account/sessions', '/api/account/logout-all', '/api/accounts', '/api/accounts/{id}/name', '/api/accounts/{id}/password',
       '/api/auth/uat-password/config', '/api/auth/uat-password/login',
-      '/api/people','/api/people/search','/api/people/{id}','/api/people/{id}/archive','/api/people/{id}/restore','/api/people/{id}/visits','/api/people/{id}/identity',
+      '/api/people','/api/people/search','/api/people/stay-history/search','/api/people/{id}','/api/people/{id}/archive','/api/people/{id}/restore','/api/people/{id}/visits','/api/people/{id}/identity',
       '/api/people/operations/{key}','/api/people/exports','/api/people/exports/{key}/file','/api/people/settings','/api/people/identity-rotation',
       '/api/blacklist-entries','/api/blacklist-entries/search','/api/blacklist-entries/{id}','/api/blacklist-operations/{key}','/api/blacklist-template.xlsx','/api/blacklist-imports/{id}','/api/blacklist-imports/{id}/commit',
       '/api/reservations/{id}/departure-device-preview',
