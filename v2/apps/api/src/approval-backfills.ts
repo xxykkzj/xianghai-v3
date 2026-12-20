@@ -7,7 +7,7 @@ import type { EncryptedApprovalPayload } from '@hms/domain/server';
 import type { Runtime } from './runtime.js';
 import { ApiFailure } from './errors.js';
 import { asJson } from './inventory-common.js';
-import { approvalWrite, requireApprovals, type ApprovalDatabase } from './approval-common.js';
+import { approvalWrite, loadApprovalPayload, requireApprovals, type ApprovalDatabase } from './approval-common.js';
 import { acceptApprovalEvent, processApprovalInbox } from './approval-processing.js';
 export async function backfillResponse(db:ApprovalDatabase,runtime:Runtime,id:string){const row=await db.selectFrom('approval_backfill').selectAll().where('id','=',id).where('scope_id','=',requireApprovals(runtime).scopeId).executeTakeFirst();if(!row)throw new ApiFailure(404,'NOT_FOUND');return ApprovalBackfillResponseSchema.parse({backfill:{id:row.id,from:row.from_at.toISOString(),to:row.to_at.toISOString(),state:row.state,scanned:row.scanned_count,accepted:row.received_count,safeCode:row.safe_error_code,createdAt:row.created_at.toISOString(),completedAt:row.completed_at?.toISOString()??null}});}
 export async function createBackfill(runtime:Runtime,request:FastifyRequest,input:CreateApprovalBackfill){return approvalWrite(runtime,request,'approval.backfill.created',input,'approval.backfill.manage',async(db,actorId)=>{
@@ -39,6 +39,41 @@ export async function processApprovalBackfill(runtime:Runtime,id:string):Promise
   await runtime.db.updateTable('approval_backfill').set({state:'FAILED',safe_error_code:'APPROVAL_DETAILS_UNAVAILABLE',updated_at:sql`clock_timestamp()`}).where('id','=',id).where('scope_id','=',config.scopeId).where('state','!=','COMPLETED').execute();throw new Error('APPROVAL_BACKFILL_RETRY');
  }finally{try{if(locked)await connection.query('SELECT pg_advisory_unlock(hashtextextended($1,7))',[id]);}finally{connection.release();}}
 }
+export async function backfillApprovalTotals(runtime: Runtime) {
+ const { scopeId } = requireApprovals(runtime);
+ let cursor: string | undefined;
+ for (;;) {
+  const after = cursor;
+  const ids: string[] = await runtime.db.transaction().execute(async db => {
+   let query = db.selectFrom('approval_inbox as i').select(['i.id','i.scope_id'])
+    .where('i.scope_id', '=', scopeId).where('i.effective_total', 'is', null)
+    .where('i.normalized_revision_id', 'is not', null);
+   if (after) query = query.where('i.id', '>', after);
+   const rows = await query.select(sql<string>`coalesce((
+    select d.payload_revision_id from approval_correction_draft d
+    join approval_mapping m on m.id=i.mapping_id and m.enabled and m.version=d.mapping_version
+    where d.inbox_id=i.id and d.inbox_version=i.version and d.source_revision_id=i.source_revision_id
+     and d.mapping_version=i.mapping_version and d.consumed_at is null and d.version > 1
+    order by d.updated_at desc,d.id desc limit 1
+   ),i.normalized_revision_id)`.as('revisionId')).orderBy('i.id').limit(50).forUpdate().execute();
+   for (const row of rows) {
+    let total: number;
+    try {
+     total = (await loadApprovalPayload(db, runtime, row, row.revisionId)).rows.length;
+    } catch (error) {
+     if (!(error instanceof ApiFailure) || error.code !== 'APPROVAL_DETAILS_UNAVAILABLE') throw error;
+     // 无法解密的修订保留未知人数，下次启动可用恢复后的密钥重试。
+     continue;
+    }
+    await db.updateTable('approval_inbox').set({effective_total: total}).where('id', '=', row.id).execute();
+   }
+   return rows.map(row => row.id);
+  });
+  if (ids.length < 50) return;
+  cursor = ids.at(-1);
+ }
+}
+
 export async function startApprovalWorker(runtime: Runtime) {
  await runtime.boss.work<{inboxId?:string;phase?:string;backfillId?:string},void>(
   runtime.approvalQueue, { transactional:false, pollingIntervalSeconds:0.5 }, async jobs => {

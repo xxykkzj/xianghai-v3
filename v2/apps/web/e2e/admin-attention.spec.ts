@@ -95,7 +95,7 @@ test('严格运维schema与恢复和投递失败判断（明确的读取渲染�
         operations: { ...original.operations, backup: checkpoint, restore: checkpoint, alerts: [], recoveryRequired: false },
         outbox: [{ state: 'PENDING', count: 1 }],
     });
-    await page.route(`**${approvalUrl}`, route => route.fulfill({ json: { approvals: [], nextCursor: null } }));
+    await page.route(`**${approvalUrl}`, route => route.fulfill({ json: { approvals: [], pendingCount: 0, nextCursor: null } }));
     await page.route(`**${notificationUrl}`, route => route.fulfill({ json: { notifications: [], nextCursor: null } }));
     let current: unknown = healthy;
     await page.route(`**${healthUrl}`, route => route.fulfill({ json: current }));
