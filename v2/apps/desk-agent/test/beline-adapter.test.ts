@@ -43,16 +43,24 @@ describe('DEV-03 KEY-04 KEY-05 KEY-08 authoritative Beline wire adapter',()=>{
   ['different chip', {...matching,data:guest('other')}],
   ['different case', {...matching,data:guest('000AB')}],
   ['missing zeros', {...matching,data:guest('aB')}],
-  ['no card', {code:2,message:'synthetic'}],
   ['missing chip', {...matching,data:{...matching.data,card_id:undefined}}],
   ['partial read', {...matching,data:{...matching.data,begin_time:''}}],
   ['ambiguous aliases', {...matching,detail:guest('other')}],
   ['multiple cards', {...matching,data:[matching.data,matching.data]}],
-  ['invalid envelope', {}],
-  ['HTTP failure', matching,503],
- ] as const)('DISABLE stops before writing on %s',async(_reason,body,status?:number)=>{
-  const f=make(body,status),result=await f.adapter.execute(disable,signal());
+ ] as const)('DISABLE stops before writing on %s',async(_reason,body)=>{
+  const f=make(body),result=await f.adapter.execute(disable,signal());
   expect(normalizeResult(lease(disable),result)).toEqual({kind:'DISABLE',outcome:'FAILED',errorCode:'CARD_MISMATCH',chipSerial:null});
+  expect(f.calls.map(call=>call.url.split('/').at(-1))).toEqual(['check']);
+ });
+ it.each([
+  ['no card',{code:2,message:'synthetic'},200,'NO_CARD'],
+  ['offline',{code:22,message:'synthetic'},200,'ENCODER_OFFLINE'],
+  ['vendor error',{code:16,message:'synthetic'},200,'VENDOR_ERROR'],
+  ['invalid envelope',{},200,'VENDOR_PROTOCOL_INVALID'],
+  ['HTTP failure',matching,503,'VENDOR_PROTOCOL_INVALID'],
+ ] as const)('DISABLE retains the pre-read failure on %s',async(_reason,body,status,errorCode)=>{
+  const f=make(body,status);
+  expect(await f.adapter.execute(disable,signal())).toEqual({kind:'DISABLE',outcome:'FAILED',errorCode,chipSerial:null});
   expect(f.calls.map(call=>call.url.split('/').at(-1))).toEqual(['check']);
  });
  it('DISABLE still verifies the response after a matching read and never retries an uncertain write',async()=>{

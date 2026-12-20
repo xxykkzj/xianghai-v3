@@ -7,7 +7,7 @@ import { authenticate } from './authentication.js';
 import { lockCardIdentities, requireCardIdentityAvailable } from './card-identity.js';
 import { requireRoomDeviceFence } from './card-risk.js';
 import { requireDeskCommandAccess } from './device-control.js';
-import { authorizeOwnDeviceCommand, deviceCommandView } from './device-command-business.js';
+import { authorizeOwnDeviceCommand, currentReissue, deviceCommandView } from './device-command-business.js';
 import { ApiFailure } from './errors.js';
 import { asJson, requireVersion } from './inventory-common.js';
 import { idempotent } from './mutations.js';
@@ -80,11 +80,11 @@ export async function reconcileDeviceCommand(db:Tx,actorId:string,commandId:stri
   if(facts.some(f=>!f.key_card_id&&!f.voided_at))fail('COMMAND_RESULT_CONFLICT');
   if(observation.card&&!cards.some(c=>c.chip_serial===observation.card!.chipSerial&&confirmed.has(c.id)))fail('COMMAND_RESULT_CONFLICT');
   if(value.acknowledgedUnverifiedCount!==Math.max(0,payload.amount-confirmed.size))fail();
-  if(reconciled.some(r=>r.decision==='ALLOW_REISSUE'))fail('COMMAND_RESULT_CONFLICT');
+  if(await currentReissue(db).where('r.command_id','=',commandId).executeTakeFirst())fail('COMMAND_RESULT_CONFLICT');
  }
  if(!previousRead)await db.insertInto('device_command_read_reconciliation').values({read_command_id:read.id,command_id:commandId}).execute();
  if(reconciled.length>=201)fail('COMMAND_RESULT_CONFLICT');
- const id=randomUUID();await db.insertInto('device_command_reconciliation').values({id,command_id:commandId,read_command_id:read.id,actor_id:actorId,decision:value.decision,key_card_id:keyCardId,confirmed_count:confirmed.size,unverified_count:Math.max(0,payload.amount-confirmed.size),request_hash:hash,reason:protectedReason.reference,created_at:now}).execute();
+ const id=randomUUID();await db.insertInto('device_command_reconciliation').values({id,command_id:commandId,read_command_id:read.id,actor_id:actorId,decision:value.decision,key_card_id:keyCardId,confirmed_count:confirmed.size,unverified_count:Math.max(0,payload.amount-confirmed.size),request_hash:hash,reason:protectedReason.reference,after_report:command.finished_at!==null,created_at:sql<Date>`clock_timestamp()`}).execute();
  await db.insertInto('audit_event').values({id:protectedReason.eventId,actor_id:actorId,action:'device-command.reconciled',entity_type:'device_command',entity_id:commandId,before_after:{readCommandId:read.id,decision:value.decision,keyCardId,confirmedCount:confirmed.size,unverifiedCount:Math.max(0,payload.amount-confirmed.size),...protectedReason.metadata},request_id:requestId}).execute();
  return deviceCommandView(db,command);
 }

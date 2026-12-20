@@ -20,13 +20,22 @@ export function withDisableCheck<T>(send: (payload: DeviceCommandPayload, signal
     const payload = parsed.data;
     if (payload.kind === 'DISABLE') {
       // The encoder acts on whichever card is present. A probe or a previous READ cannot authorize this write.
-      const mismatch = { kind: 'DISABLE', outcome: 'FAILED', errorCode: 'CARD_MISMATCH', chipSerial: null } as const;
-      if (signal.aborted) return mismatch;
+      const failed = (errorCode: NonNullable<DeviceCommandResult['errorCode']>) =>
+        ({ kind: 'DISABLE', outcome: 'FAILED', errorCode, chipSerial: null } as const);
+      if (signal.aborted) return failed('SERVICE_STOPPED');
       try {
         const read = DeviceCommandResultSchema.parse(await send({ kind: 'READ' }, signal));
-        if (signal.aborted || read.kind !== 'READ' || read.outcome !== 'SUCCESS' || read.card?.chipSerial !== payload.chipSerial) return mismatch;
-      } catch {
-        return mismatch;
+        if (signal.aborted) return failed('SERVICE_STOPPED');
+        if (read.kind !== 'READ') return failed('VENDOR_PROTOCOL_INVALID');
+        if (read.outcome !== 'SUCCESS') {
+          if (read.errorCode === 'UNKNOWN' || (read.errorCode === 'VENDOR_PROTOCOL_INVALID' && read.observations?.length)) return failed('CARD_MISMATCH');
+          return failed(read.errorCode ?? 'VENDOR_PROTOCOL_INVALID');
+        }
+        if (read.card?.chipSerial !== payload.chipSerial) return failed('CARD_MISMATCH');
+      } catch (error) {
+        if (signal.aborted || (error instanceof BridgeError && error.code === 'STOPPED')) return failed('SERVICE_STOPPED');
+        if (error instanceof BridgeError && error.code === 'TRANSPORT_TIMEOUT') return failed('NETWORK_TIMEOUT');
+        return failed('VENDOR_PROTOCOL_INVALID');
       }
     }
     return send(payload, signal);

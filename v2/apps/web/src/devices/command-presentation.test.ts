@@ -1,6 +1,14 @@
 import {expect,it} from 'vitest';
 import {StaffDeviceCommandSchema} from '@hms/contracts';
 import {commandErrorText,issueSummary,physicalCardState,needsDeviceReconciliation,deviceErrorLabels,isConfirmedNoCard,readObservationFacts} from './command-presentation';
+it.each([
+ ['ENCODER_OFFLINE','发卡器离线'],['NETWORK_TIMEOUT','通信超时'],['SERVICE_STOPPED','服务中断'],
+ ['VENDOR_PROTOCOL_INVALID','通信异常'],['VENDOR_ERROR','必达服务报错'],['NO_CARD','未检测到卡'],
+] as const)('KEY-08 注销预读 %s 提示具体原因', (errorCode,reason)=>{
+ const text=commandErrorText({kind:'DISABLE',outcome:'FAILED',errorCode,chipSerial:null});
+ expect(text).toContain(reason);
+ expect(text).not.toContain('卡不符');
+});
 it('KEY-08 注销前卡不符提示核对记录，注销后芯片不符保留结果未知',()=>{
  const mismatch={kind:'DISABLE',errorCode:'CARD_MISMATCH',chipSerial:null} as const;
  expect(commandErrorText({...mismatch,outcome:'FAILED'})).toContain('卡不符或读卡不清，注销未完成');

@@ -15,12 +15,12 @@ it('KEY-08: the simulator refuses a missing or different card without disabling 
   const adapter = normalizedSimulator(true), signal = new AbortController().signal;
   const disable = (chipSerial: string) => adapter.execute({ kind: 'DISABLE', chipSerial }, signal);
   const mismatch = { kind: 'DISABLE', outcome: 'FAILED', errorCode: 'CARD_MISMATCH', chipSerial: null };
-  expect(await disable('SYNTHETIC-A')).toEqual(mismatch);
+  expect(await disable('SYNTHETIC-A')).toEqual({ ...mismatch, errorCode: 'NO_CARD' });
   const issued = await adapter.execute(lease().payload, signal) as Extract<DeviceCommandResult, { kind: 'ISSUE' }>;
   const chipSerial = issued.cards.at(-1)!.chipSerial;
   expect(await disable('SYNTHETIC-A')).toEqual(mismatch);
   expect(await disable(chipSerial)).toEqual({ kind: 'DISABLE', outcome: 'SUCCESS', errorCode: null, chipSerial });
-  expect(await disable(chipSerial)).toEqual(mismatch);
+  expect(await disable(chipSerial)).toEqual({ ...mismatch, errorCode: 'NO_CARD' });
 });
 it('KEY-08: a read interrupted before disable never authorizes the write', async () => {
   const stop = new AbortController(), operations: string[] = [];
@@ -31,7 +31,17 @@ it('KEY-08: a read interrupted before disable never authorizes the write', async
       chipSerial: 'SYNTHETIC-A', lockCode: 'A', validFrom: '2099-01-01T00:00:00Z', validUntil: '2099-01-02T00:00:00Z',
     } };
   });
-  expect(await adapter.execute({ kind: 'DISABLE', chipSerial: 'SYNTHETIC-A' }, stop.signal)).toMatchObject({ outcome: 'FAILED', errorCode: 'CARD_MISMATCH' });
+  expect(await adapter.execute({ kind: 'DISABLE', chipSerial: 'SYNTHETIC-A' }, stop.signal)).toMatchObject({ outcome: 'FAILED', errorCode: 'SERVICE_STOPPED' });
+  expect(operations).toEqual(['READ']);
+});
+it.each(['ENCODER_OFFLINE','NETWORK_TIMEOUT','SERVICE_STOPPED','VENDOR_PROTOCOL_INVALID'] as const)('KEY-08: a failed pre-read preserves %s and never sends DISABLE', async errorCode => {
+  const operations: string[] = [];
+  const adapter = normalizedSimulator(true, async payload => {
+    operations.push(payload.kind);
+    return { kind: 'READ', outcome: 'UNKNOWN', errorCode, card: null };
+  });
+  expect(await adapter.execute({ kind: 'DISABLE', chipSerial: 'SYNTHETIC-A' }, new AbortController().signal))
+    .toEqual({ kind: 'DISABLE', outcome: 'FAILED', errorCode, chipSerial: null });
   expect(operations).toEqual(['READ']);
 });
 afterEach(() => { for (const value of directories.splice(0)) rmSync(value, { recursive: true, force: true }); });
