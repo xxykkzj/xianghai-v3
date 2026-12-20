@@ -58,7 +58,7 @@ test('KEY-09 Q11 STAY-01：按房批量入住逐项核对旧卡，未确认保�
   await login(page); const printed = syntheticPrintedCardNumber(test.info(), 9002), f = await riskSetup(page, printed), order = await riskOrder(page);
   const placed = ReservationResponseSchema.parse(await acknowledgeSetupRisk(page, '/reservations/' + order.id + '/allocation/commit', await riskPlacement(page, order, f.rooms[0]!.id))).reservation;
   await page.goto('/reservations/' + order.id); await page.getByText('按房间批量办理', { exact: true }).click();
-  await page.getByLabel('选择 合成旧卡房 批量办理', { exact: true }).check(); await page.getByRole('button', { name: '确认所选房间入住', exact: true }).click();
+  await page.getByLabel('选择 ' + placed.stays[0]!.buildingName + '/合成旧卡房 批量办理', { exact: true }).check(); await page.getByRole('button', { name: '确认所选房间入住', exact: true }).click();
   await review(page, '办理入住', printed); expect((await riskLatest(page, order.id)).stays[0]!.status).toBe('RESERVED');
   await confirm(page, '办理入住'); await expect(page.getByTestId('stay-' + placed.stays[0]!.id)).toContainText('在住 1 人');
   expect(await riskCards(page, f.old.id)).toEqual([f.card]);

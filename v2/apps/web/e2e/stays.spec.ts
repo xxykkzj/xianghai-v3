@@ -36,7 +36,7 @@ async function setup(page: Page, keyMode: 'NONE' | 'MANUAL' = 'NONE', shared = f
   ] })).reservation;
   await page.goto(`/reservations/${reservation.id}`);
   await expect(page.getByRole('heading', { name: '住宿办理', exact: true })).toBeVisible();
-  return { reservation: placed, rooms, members };
+  return { reservation: placed, rooms, members, building };
 }
 
 test.describe.configure({ mode: 'default' });
@@ -286,8 +286,8 @@ test('STAY-04 KEY-08 KEY-09：换房提示原卡仍有效，逐卡收回与人�
 test('STAY-02 STAY-05：按房批量入住，已入住未用不清扫，已退后更正保留实际退房', async ({ page }) => {
   await login(page);const fixture=await setup(page);
   await page.getByText('按房间批量办理',{exact:true}).click();
-  await page.getByLabel('选择 合成甲房 批量办理',{exact:true}).check();
-  await page.getByLabel('选择 合成乙房 批量办理',{exact:true}).check();
+  await page.getByLabel('选择 ' + fixture.building.name + '/合成甲房 批量办理',{exact:true}).check();
+  await page.getByLabel('选择 ' + fixture.building.name + '/合成乙房 批量办理',{exact:true}).check();
   await page.getByRole('button',{name:'确认所选房间入住',exact:true}).click();
   const first=fixture.reservation.stays.find(row=>row.roomId===fixture.rooms[0]!.id)!;
   const second=fixture.reservation.stays.find(row=>row.roomId===fixture.rooms[1]!.id)!;

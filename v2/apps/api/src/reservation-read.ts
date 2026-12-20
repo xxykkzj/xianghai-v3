@@ -22,7 +22,8 @@ export async function memberFacts(db: ReservationDatabase, reservationId: string
   return db.selectFrom('reservation_member').innerJoin('person','person.id','reservation_member.person_id').selectAll('reservation_member').select('person.version as current_person_version').where('reservation_id', '=', reservationId).orderBy('reservation_member.created_at').orderBy('reservation_member.id').execute();
 }
 export async function stayFacts(db: ReservationDatabase, reservationId: string) {
-  const stays = await db.selectFrom('room_stay').innerJoin('room', 'room.id', 'room_stay.room_id').selectAll('room_stay').select('room.number as room_number').where('room_stay.reservation_id', '=', reservationId).orderBy('room_stay.created_at').orderBy('room_stay.id').execute();
+  const stays = await db.selectFrom('room_stay').innerJoin('room', 'room.id', 'room_stay.room_id').innerJoin('building', 'building.id', 'room.building_id')
+    .selectAll('room_stay').select(['room.number as room_number', 'building.name as buildingName', 'building.key_mode']).where('room_stay.reservation_id', '=', reservationId).orderBy('room_stay.created_at').orderBy('room_stay.id').execute();
   const ids = stays.map((s) => s.id);
   const [occupants, beds] = ids.length ? await Promise.all([
     db.selectFrom('room_stay_occupant').selectAll().where('room_stay_id', 'in', ids).orderBy('id').execute(),
@@ -81,10 +82,9 @@ export async function reservationView(db: ReservationDatabase, reservationId: st
     const possible = possiblePeople.find((p) => p.id !== member.person_id && (p.name === member.name_snapshot || (member.phone_snapshot !== null && member.phone_snapshot !== '' && p.phone === member.phone_snapshot)));
     if (possible) { const id = `duplicate:${member.id}:${possible.id}`; warnings.push({ id, kind: 'POSSIBLE_DUPLICATE', memberId: member.id, personId: possible.id, reservationId: null, reservationReference: null, during: null, message: '有姓名或联系电话相同的客档，请核对；系统未自动合并。', acknowledged: acknowledgedIds.includes(id) }); }
   }
-  const stayIds=stays.map(s=>s.id);const roomIds=[...new Set(stays.map(s=>s.room_id))];
-  const [cardRows,keyModes,settings]=await Promise.all([
+  const stayIds=stays.map(s=>s.id);
+  const [cardRows,settings]=await Promise.all([
     stayIds.length?db.selectFrom('key_card').selectAll().select([sql<Date>`lower(valid)`.as('valid_from'),sql<Date>`upper(valid)`.as('valid_until')]).where('room_stay_id','in',stayIds).execute():[],
-    roomIds.length?db.selectFrom('room as room').innerJoin('building as b','b.id','room.building_id').select(['room.id','b.key_mode']).where('room.id','in',roomIds).execute():[],
     db.selectFrom('stay_settings').select('card_expiry_local_time').where('singleton','=',true).executeTakeFirstOrThrow(),
   ]);
   const cardFacts=cardRows.map(c=>({stayId:c.room_stay_id,state:c.state,source:c.source,validFrom:c.valid_from.toISOString(),validUntil:c.valid_until.toISOString()}));
@@ -97,11 +97,11 @@ export async function reservationView(db: ReservationDatabase, reservationId: st
     members: members.map((m) => { const assessment=matches.get(m.id)!;const matched=assessment.matches; return { id: m.id, personId: m.person_id, name: m.name_snapshot, gender: m.gender_snapshot, phone: m.phone_snapshot,
       document: m.document_type_snapshot !== null && m.document_masked_snapshot !== null ? { protected: true, type: m.document_type_snapshot, masked: m.document_masked_snapshot } : noDocument,
       status: m.status, blacklistMatches: matched, blacklistMatchCount:assessment.count,blacklistMatchesComplete:assessment.complete,blacklistPersonVersion:m.current_person_version,blacklistClearanceRequirement:assessment.count?(!assessment.complete||matched.some(x=>x.kind==='EXACT')?'ADMIN':'STAFF'):'NONE',blacklistCleared:assessment.complete&&isBlacklistCleared(m,matched,m.current_person_version) }; }),
-    stays: stays.map((s) => ({ id: s.id, version: s.version, roomId: s.room_id, roomNumber: s.room_number, during: s.during === 'empty' ? { from: s.empty_on!, to: s.empty_on! } : dateInterval(s.during), status: s.status,
+    stays: stays.map((s) => ({ id: s.id, version: s.version, roomId: s.room_id, roomNumber: s.room_number, buildingName: s.buildingName, during: s.during === 'empty' ? { from: s.empty_on!, to: s.empty_on! } : dateInterval(s.during), status: s.status,
       allocationMode: s.exclusive ? 'EXCLUSIVE' : 'SHARED', gender: s.gender_key, memberIds: occupants.filter((o) => o.room_stay_id === s.id).map((o) => o.member_id),
       bedAssignments: occupants.filter((o) => o.room_stay_id === s.id).map((o) => ({ memberId: o.member_id, personId: o.person_id, bedId: o.bed_id })), heldBedIds: [...new Set(beds.filter((b) => b.room_stay_id === s.id && (!s.active || b.active)).map((b) => b.bed_id))],
       actualCheckInAt: s.actual_check_in_at?.toISOString() ?? null, actualCheckOutAt: s.actual_check_out_at?.toISOString() ?? null, cancellationEventId: s.cancellation_event_id,
-      cardSafety:{keyMode:keyModes.find(r=>r.id===s.room_id)!.key_mode,ready:s.active&&isStayCardReady({id:s.id,during:dateInterval(s.during)},keyModes.find(r=>r.id===s.room_id)!.key_mode,cardFacts,settings.card_expiry_local_time?.slice(0,5)??null,now),outstandingCardIds:cardRows.filter(c=>c.room_stay_id===s.id&&['ISSUED','LOST'].includes(c.state)).map(c=>c.id),pendingReturnCardIds:cardRows.filter(c=>c.room_stay_id===s.id&&['ISSUED','LOST'].includes(c.state)&&c.return_required_at!==null).map(c=>c.id)},
+      cardSafety:{keyMode:s.key_mode,ready:s.active&&isStayCardReady({id:s.id,during:dateInterval(s.during)},s.key_mode,cardFacts,settings.card_expiry_local_time?.slice(0,5)??null,now),outstandingCardIds:cardRows.filter(c=>c.room_stay_id===s.id&&['ISSUED','LOST'].includes(c.state)).map(c=>c.id),pendingReturnCardIds:cardRows.filter(c=>c.room_stay_id===s.id&&['ISSUED','LOST'].includes(c.state)&&c.return_required_at!==null).map(c=>c.id)},
       originalDuring: s.original_during ? dateInterval(s.original_during) : null, emptyOn: s.empty_on,
       previousStayId: s.previous_stay_id, nextStayIds: stays.filter(next => next.previous_stay_id === s.id).map(next => next.id), capacityRetained: s.capacity_retained,
       occupants: occupants.filter(o => o.room_stay_id === s.id).map(o => ({id:o.id,version:o.version,memberId:o.member_id,personId:o.person_id,bedId:o.bed_id,

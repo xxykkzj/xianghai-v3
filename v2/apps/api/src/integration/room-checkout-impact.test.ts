@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { sql } from 'kysely';
 import { businessDateAt } from '@hms/domain';
-import { CardBatchResponseSchema, ReservationResponseSchema, RoomCheckoutsResponseSchema, RoomCheckoutPreviewSchema, RoomCheckoutResponseSchema, DeskResponseSchema } from '@hms/contracts';
+import { CardBatchResponseSchema, KeyCardsResponseSchema, ReservationResponseSchema, RoomCheckoutsResponseSchema, RoomCheckoutPreviewSchema, RoomCheckoutResponseSchema, DeskResponseSchema } from '@hms/contracts';
 import { createDevelopmentApplication } from '../dev-application.js';
 import { createDesk, heartbeatDevice, pairDevice } from '../device-control.js';
 import { claimCommandOnce, recordDeviceCommandResult } from '../device-command-broker.js';
@@ -50,6 +50,17 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
    payload: { action, ...input } });
  }
 
+ it('R05-3 住宿、原卡和整房注销预览返回同一楼栋房号', async () => {
+  const f = await arrived();
+  const room = { roomId: f.room, roomNumber: '合成住宿操作', buildingName: syntheticLabel(f.building) };
+  const order = ReservationResponseSchema.parse((await read('/reservations/' + f.id)).json()).reservation;
+  expect(order.stays).toMatchObject([{ ...room, id: f.stay }]);
+  const cards = KeyCardsResponseSchema.parse((await read('/key-cards?stayId=' + f.stay)).json()).cards;
+  expect(cards).toMatchObject([{ ...room, id: f.card }]);
+  const preview = RoomCheckoutPreviewSchema.parse((await read('/rooms/' + f.room + '/lock-checkout-preview')).json());
+  expect(preview).toMatchObject(room);
+ });
+
  it.each(['create', 'add'] as const)('%s 只登记不取消排队注销，领取时仍核对有效人工卡', async action => {
   const f = await arrived(), d = await device(f.building);
   await leave(f, undefined, d.desk.id);
@@ -90,7 +101,9 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
   const input = { ...batch, manualFallback: true, rooms: [{ roomId: f.room, gender: 'MALE' }] };
   const key = randomUUID();
   const risk = await write('/card-batches', input, key);
-  expect(risk.json()).toMatchObject({ code: 'CARD_RISK_CONFIRMATION_REQUIRED' });
+  expect(risk.json()).toMatchObject({ code: 'CARD_RISK_CONFIRMATION_REQUIRED',
+   details: { cardRisk: { rooms: [{ roomId: f.room, buildingName: syntheticLabel(f.building), roomNumber: '合成住宿操作' }] } },
+  });
   const snapshot = risk.json<{ details: { cardRisk: { snapshot: string } } }>().details.cardRisk.snapshot;
   const confirmed = { ...input, confirmCardRisk: { snapshot, confirmed: true } };
   const result = await write('/card-batches', confirmed, key);
@@ -102,7 +115,23 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
   await recordDeviceCommandResult(handle.db, d.authorization, command.id, randomUUID(),
    { kind: 'CHECKOUT', outcome: 'SUCCESS', errorCode: null });
   expect((await write('/card-batches', confirmed, key)).json()).toEqual(result.json());
-  expect((await register(f.room, 'create')).json()).not.toHaveProperty('checkoutWarning');
+  expect((await register(f.room, 'create')).json()).toMatchObject({ checkoutWarning: { roomIds: [f.room] } });
+  await applyDeviceCommandResult(handle.db, command.id);
+  const applied = await register(f.room, 'create');
+  expect(applied.statusCode, applied.body).toBe(201);
+  expect(applied.json()).not.toHaveProperty('checkoutWarning');
+ });
+
+ it.each(['create', 'add'] as const)('R05-5 %s 注销已回报结果未知，处理回报后仍提示重制', async action => {
+  const f = await arrived(), d = await device(f.building);
+  await leave(f, undefined, d.desk.id);
+  const command = (await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command!;
+  await recordDeviceCommandResult(handle.db, d.authorization, command.id, randomUUID(),
+   { kind: 'CHECKOUT', outcome: 'UNKNOWN', errorCode: 'NETWORK_TIMEOUT' });
+  await applyDeviceCommandResult(handle.db, command.id);
+  const result = await register(f.room, action);
+  expect(result.statusCode, result.body).toBe(action === 'create' ? 201 : 200);
+  expect(CardBatchResponseSchema.parse(result.json()).checkoutWarning?.roomIds).toEqual([f.room]);
  });
 
  it.each(['create', 'add'] as const)('%s 过期补登记不影响今天排队或已领取的整房注销', async action => {
