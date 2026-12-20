@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, useId } from 'vue';
+import { computed, onMounted, ref, useId } from 'vue';
 import type { ApprovalSummary } from '@hms/contracts';
 import PageHeader from '../components/ui/PageHeader.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
@@ -12,6 +12,8 @@ import { approvalStates } from '../integrations/safety';
 import { useSession } from '../stores/session';
 import OutcomeNotice from '../components/OutcomeNotice.vue';
 const session = useSession(), pages = useApprovalPages(), attention = ref(false), state = ref(''), stateId = useId();
+const pendingCount = computed(() => pages.rows.value.filter(row => row.needsAttention).length);
+const inboxStates = { ...approvalStates, NEEDS_ACTION: '已解析或需核对' };
 const columns: DataTableColumn[] = [
   { key: 'reference', label: '审批单', minWidth: 180, mobile: true },
   { key: 'state', label: '处理状态', width: 160, mobile: true },
@@ -19,7 +21,7 @@ const columns: DataTableColumn[] = [
   { key: 'issues', label: '问题', minWidth: 230 },
 ];
 function token(row: ApprovalSummary): StatusToken {
-  if (row.source.state === 'REVOKED' || row.processingState === 'REVOKED' || row.needsAttention || row.processingState === 'NEEDS_ACTION') return 'verify';
+  if (row.source.state === 'REVOKED' || row.processingState === 'REVOKED' || row.needsAttention) return 'verify';
   if (row.processingState === 'CREATED') return 'available';
   if (row.processingState === 'IGNORED') return 'closed';
   return 'held';
@@ -34,14 +36,15 @@ onMounted(search);
       <el-button :loading="pages.loading.value" @click="search">刷新审批</el-button>
     </div></template></PageHeader>
     <el-form inline class="approval-filters" @submit.prevent="search">
-      <label :for="stateId" class="approval-state-field">处理状态<el-select :id="stateId" v-model="state" aria-label="处理状态" :empty-values="[null, undefined]" @change="search"><el-option value="" label="全部未忽略" /><el-option v-for="(label, key) in approvalStates" :key="key" :value="key" :label="label" /></el-select></label>
+      <label :for="stateId" class="approval-state-field">处理状态<el-select :id="stateId" v-model="state" aria-label="处理状态" :empty-values="[null, undefined]" @change="search"><el-option value="" label="全部未忽略" /><el-option v-for="(label, key) in inboxStates" :key="key" :value="key" :label="label" /></el-select></label>
       <el-checkbox v-model="attention" @change="search">只看待处理</el-checkbox>
+      <span v-if="pages.succeeded.value">已显示 {{ pendingCount }} 条待处理</span>
     </el-form>
     <OutcomeNotice v-if="pages.failure.value" :failure="pages.failure.value" />
     <DataTable data-testid="approvals-table" :columns="columns" :rows="pages.rows.value" :row-key="row => row.id" :row-attrs="row => ({ 'data-testid': `approval-${row.id}`, 'data-approval-id': row.id })" :loading="pages.loading.value" :has-more="!!pages.next.value" :actions-width="206" aria-label="住宿审批列表" load-more-label="加载更多审批" @load-more="pages.more">
       <template #cell="{ row, column }">
         <RouterLink v-if="column.key === 'reference'" :to="`/approvals/${row.id}`" class="cell-text" :title="row.instanceReference">{{ row.instanceReference }}</RouterLink>
-        <template v-else-if="column.key === 'state'"><StatusBadge :state="token(row)" :label="approvalStates[row.processingState]" /><span v-if="row.source.state === 'REVOKED'" class="source-warning">来源审批已撤销</span></template>
+        <template v-else-if="column.key === 'state'"><StatusBadge :state="token(row)" :label="inboxStates[row.processingState]" /><span v-if="row.source.state === 'REVOKED'" class="source-warning">来源审批已撤销</span></template>
         <template v-else-if="column.key === 'attention'"><StatusBadge v-if="row.needsAttention" state="verify" label="待处理提醒" /><span v-else>—</span></template>
         <span v-else-if="column.key === 'issues'" class="cell-text">需核对 {{ row.issueCounts.blocking }} 项 · 提醒 {{ row.issueCounts.warning }} 项</span>
       </template>

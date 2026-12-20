@@ -43,7 +43,7 @@ export const ApprovalSourceViewSchema=z.strictObject({state:z.enum(['UNKNOWN','R
 export const ApprovalRowViewSchema=z.strictObject({rowId:IdSchema,originalRowNumber:z.number().int().positive(),memberId:IdSchema.nullable(),name:personalText(100),gender:PersonGenderSchema.nullable(),phone:PhoneSchema.nullable(),document:ProtectedDocumentSchema});
 export const ApprovalActionSchema=z.enum(['CORRECT','REGISTER','RETRY_FETCH','RETRY_PARSE','IGNORE','OPEN_RESERVATION']);
 export const ApprovalSummarySchema=z.strictObject({
- progress:z.strictObject({registered:z.int().nonnegative().nullable(),total:z.int().positive().nullable(),remaining:z.int().nonnegative().nullable()}).optional(),
+ progress:z.strictObject({registered:z.int().nonnegative().nullable(),total:z.int().nonnegative().nullable(),remaining:z.int().nonnegative().nullable()}).optional(),
  id:IdSchema,version:VersionSchema,instanceReference:z.string().min(1).max(200),templateId:z.string().min(1).max(200),source:ApprovalSourceViewSchema,
  processingState:ApprovalProcessingStateSchema,needsAttention:z.boolean(),reservation:z.strictObject({id:IdSchema,reference:z.string().min(1).max(100)}).nullable(),
  receivedAt:z.iso.datetime({offset:true}),updatedAt:z.iso.datetime({offset:true}),issueCounts:z.strictObject({warning:z.number().int().nonnegative(),blocking:z.number().int().nonnegative()}),allowedActions:z.array(ApprovalActionSchema).max(7),
