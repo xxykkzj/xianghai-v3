@@ -1,5 +1,5 @@
 import { apiErrorSchema as ApiErrorSchema } from '@hms/contracts/errors';
-import { TaskCompleteSchema, TaskResponseSchema } from '@hms/contracts/housekeeping';
+import { TaskCompleteSchema, TaskResponseSchema, type TaskSummary } from '@hms/contracts/housekeeping';
 // Native engines can expose a stub Function constructor; use Zod's interpreter for every validation.
 export const nativeParseOptions = { jitless: true } as const;
 export type Schema<T> = { parse(value: unknown, options?: { jitless: boolean }): T };
@@ -57,8 +57,10 @@ export class LatestRead {
   cancel():void{++this.epoch;this.handle?.cancel();this.handle=null;}
 }
 export type OperationReceipt = {state:'NOT_FOUND'}|{state:'COMPLETED';status:number;body:unknown};
+type OperationRoom = Pick<TaskSummary['room'], 'buildingName'|'number'>;
 export class NativeOperation {
   pending:string|null=null;busy=false;failure:MiniFailure|null=null;success='';
+  room:OperationRoom|null=null;
   private memory:{path:string;body:unknown;schema:Schema<unknown>}|null=null;
   private restoredCompletion: unknown;
   private alive=true;
@@ -68,8 +70,9 @@ export class NativeOperation {
       if (stored === null) return;
       let key: unknown = stored;
       if (completionPath && stored.startsWith('{')) {
-        const record = JSON.parse(stored) as { key?: unknown; action?: unknown; expectedVersion?: unknown };
+        const record = JSON.parse(stored) as { key?: unknown; action?: unknown; expectedVersion?: unknown; buildingName?: unknown; roomNumber?: unknown };
         key = record.key;
+        if (typeof record.roomNumber === 'string') this.room = { buildingName: typeof record.buildingName === 'string' ? record.buildingName : '', number: record.roomNumber };
         if (record.action === 'complete') {
           const input = TaskCompleteSchema.safeParse({ expectedVersion: record.expectedVersion, confirmed: true }, nativeParseOptions);
           if (input.success) this.restoredCompletion = input.data;
@@ -80,6 +83,7 @@ export class NativeOperation {
     } catch { this.failure=new MiniFailure('rejected','RECOVERY_UNAVAILABLE','无法读取本机核对编号，请联系管理员。'); }
   }
   get blocked():boolean{return !this.alive||this.busy||this.pending!==null||this.failure?.code==='RECOVERY_UNAVAILABLE';}
+  get roomLabel():string{return [this.room?.buildingName,this.room?.number].filter(Boolean).join(' ');}
   private notify():void{if(this.alive)this.changed();}
   private clear():void{try{this.api.platform.storage.remove(this.storageKey);this.pending=null;this.memory=null;this.restoredCompletion=undefined;}catch{throw new MiniFailure('rejected','RECOVERY_UNAVAILABLE','服务器结果已确认，但本机核对编号无法清理。请保留编号并联系管理员。');}}
   private complete(body:unknown):void{this.accept(body);this.clear();this.failure=null;this.success='操作已确认，任务已更新。';}
@@ -89,7 +93,7 @@ export class NativeOperation {
     if(this.failure.code==='OPERATION_ABANDONED')this.failure=new MiniFailure('rejected',this.failure.code,'上次操作没有送达，请重新办理',this.failure.status);
     if(this.failure.kind==='rejected'&&![401,403].includes(this.failure.status??0)&&this.failure.code!=='RECOVERY_UNAVAILABLE'&&this.failure.code!=='IDEMPOTENCY_CONFLICT'){try{this.clear();}catch(e:unknown){this.failure=failureOf(e);}}
   }
-  async run(path:string,body:unknown,schema:Schema<unknown>,confirmation?:{title:string;message:string;roomNumber?:string}):Promise<void>{
+  async run(path:string,body:unknown,schema:Schema<unknown>,confirmation?:{title:string;message:string},room?:OperationRoom):Promise<void>{
     if(this.blocked)return;this.busy=true;this.failure=null;this.success='';this.notify();
     try {
       if (confirmation && !await this.api.platform.confirm(confirmation.title,confirmation.message)) return;
@@ -97,10 +101,12 @@ export class NativeOperation {
       const key = await createOperationId(this.api.platform);
       if (!this.alive) return;
       try {
+        const location = room ? { buildingName: room.buildingName, roomNumber: room.number } : {};
         const stored = path === this.completionPath
-          ? JSON.stringify({ key, action: 'complete', roomNumber: confirmation?.roomNumber ?? '', at: new Date().toISOString(), expectedVersion: TaskCompleteSchema.parse(body, nativeParseOptions).expectedVersion })
-          : key;
+          ? JSON.stringify({ key, action: 'complete', ...location, at: new Date().toISOString(), expectedVersion: TaskCompleteSchema.parse(body, nativeParseOptions).expectedVersion })
+          : room && this.completionPath ? JSON.stringify({ key, ...location }) : key;
         this.api.platform.storage.set(this.storageKey, stored);
+        if (room) this.room = room;
       } catch { throw new MiniFailure('rejected','RECOVERY_UNAVAILABLE','无法保存核对编号，尚未提交。请恢复存储后再试。'); }
       this.pending=key;this.memory={path,body,schema};
       await this.transmit(this.memory,key);
