@@ -1,6 +1,7 @@
 import type { Capability } from '@hms/contracts';
 /** Shared by navigation and already-open pages after a role change. */
 export function canVisit(path: string, has: (capability: Capability) => boolean): boolean {
+    if (/^\/card-ledger\/import\/?$/iu.test(path)) return has('inventory.manage');
     if (path === '/operations' || path === '/audit' || path.startsWith('/audit/')) return has('audit.read');
     if (path === '/people/settings') return has('people.settings.manage');
     if (path === '/people/new') return has('people.manage');

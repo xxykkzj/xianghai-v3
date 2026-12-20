@@ -12,6 +12,7 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
   it('IAM-05 documents exactly the implemented production routes and omits development login', () => {
     expect(Object.keys(openApiDocument.paths).sort()).toEqual([
       '/api/card-batches', '/api/card-batches/{id}/returns', '/api/card-batches/{id}/rooms',
+      '/api/card-batches/imports/preview', '/api/card-batches/imports/{id}/commit',
       '/api/auth/password/config', '/api/auth/password/login', '/api/account', '/api/account/name', '/api/account/password', '/api/account/sessions', '/api/account/logout-all', '/api/accounts', '/api/accounts/{id}/name', '/api/accounts/{id}/password',
       '/api/auth/uat-password/config', '/api/auth/uat-password/login',
       '/api/people','/api/people/search','/api/people/{id}','/api/people/{id}/archive','/api/people/{id}/restore','/api/people/{id}/visits','/api/people/{id}/identity',

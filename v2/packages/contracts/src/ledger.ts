@@ -3,6 +3,7 @@ import { BusinessDateSchema, IdSchema } from './inventory.js';
 import { PersonGenderSchema, personalText } from './reservations.js';
 import { CardRiskConfirmationSchema, ConfirmRoomCardsClearedSchema } from './card-risk.js';
 import { PrintedCardNumberSchema } from './stay-facts.js';
+import { containsSensitivePersonalText } from './privacy-text.js';
 
 const count = z.int32().positive();
 const purpose = z.enum(['VISITOR', 'GUEST', 'GUEST_AND_LEADER']);
@@ -67,6 +68,7 @@ export const CardBatchQuerySchema = z.strictObject({
 
 export const CardBatchSchema = z.strictObject({
   ...fields,
+  remarks: z.string().max(2000).refine(value => !containsSensitivePersonalText(value)),
   id: IdSchema,
   issuedBy: IdSchema,
   issuedByName: z.string(),
@@ -75,7 +77,8 @@ export const CardBatchSchema = z.strictObject({
   markedDisabledInLock: z.boolean(),
   needsReview: z.boolean(),
   manualFallback: z.boolean().default(false),
-  source: z.literal('MANUAL'),
+  source: z.enum(['MANUAL', 'IMPORT']),
+  withdrawnRoomTokens: z.array(z.string()).optional(),
   status,
   rooms: z.array(z.strictObject({
     linkId: IdSchema, roomId: IdSchema, roomNumber: z.string(), buildingName: z.string(),

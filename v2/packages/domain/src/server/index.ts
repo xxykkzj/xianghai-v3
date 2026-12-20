@@ -26,3 +26,4 @@ export { createProtectedPersonalExportVault } from './protected-personal-export-
 export { createBlacklistWorkbookTemplate,parseBlacklistWorkbook,ProtectedBlacklistImportPayloadSchema,BLACKLIST_HEADERS } from './blacklist-workbook.js';
 
 export { createProtectedAuditReasonVault } from './protected-audit-reason-vault.js';
+export { createLedgerImportVault, parseLedgerWorkbook } from './ledger-workbook.js';
