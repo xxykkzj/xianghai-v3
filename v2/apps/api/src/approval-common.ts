@@ -56,10 +56,10 @@ export async function saveApprovalRevision(db:ApprovalTransaction,runtime:Runtim
  let encrypted:EncryptedApprovalPayload,contentHmac:string|null;try{encrypted=config.vault.encrypt(value,{scopeId:inbox.scope_id,inboxId:inbox.id,revisionId:id,kind});contentHmac=kind==='RAW'&&options.normalized===undefined?null:config.vault.fingerprint(value);}catch{throw new ApiFailure(413,'APPROVAL_PAYLOAD_LIMIT');}
  await db.insertInto('approval_payload_revision').values({id,inbox_id:inbox.id,kind,version:(previous?.version??0)+1,mapping_version:options.mappingVersion??null,actor_id:options.actorId??null,payload_encrypted:asJson(encrypted),identity_fingerprints:approvalJson(fingerprints),content_hmac:contentHmac}).execute();return id;
 }
-export async function queueApproval(db:ApprovalTransaction,runtime:Runtime,inboxId:string,phase:'FETCH'|'PARSE'|'RECOMMEND'='FETCH',startAfter?:number){
+export async function queueApproval(db:ApprovalTransaction,runtime:Runtime,inboxId:string,phase:'FETCH'|'PARSE'='FETCH',startAfter?:number){
  if(!await runtime.boss.send(runtime.approvalQueue,{inboxId,phase},{db:fromKysely(db),...(startAfter===undefined?{}:{startAfter})}))throw new Error('APPROVAL_ENQUEUE_FAILED');
 }
-export async function approvalAttempt(db:ApprovalTransaction,inboxId:string,phase:'FETCH'|'PARSE'|'CREATE'|'RECOMMEND'|'SOURCE',outcome:'SUCCEEDED'|'FAILED'|'SKIPPED',safeCode:string|null=null,actorId:string|null=null,revisionId:string|null=null,eventId:string|null=null){await db.insertInto('approval_attempt').values({id:randomUUID(),inbox_id:inboxId,phase,outcome,safe_code:safeCode,actor_id:actorId,revision_id:revisionId,event_id:eventId}).execute();}
+export async function approvalAttempt(db:ApprovalTransaction,inboxId:string,phase:'FETCH'|'PARSE'|'SOURCE',outcome:'SUCCEEDED'|'FAILED'|'SKIPPED',safeCode:string|null=null,actorId:string|null=null,revisionId:string|null=null,eventId:string|null=null){await db.insertInto('approval_attempt').values({id:randomUUID(),inbox_id:inboxId,phase,outcome,safe_code:safeCode,actor_id:actorId,revision_id:revisionId,event_id:eventId}).execute();}
 function approvalIssueIdentity(issue:ApprovalIssue){return JSON.stringify([issue.code,issue.phase,issue.severity,issue.blocks,issue.rowId,issue.originalRowNumber,issue.field]);}
 export async function notifyApproval(db:ApprovalTransaction,runtime:Runtime,inboxId:string,issues:readonly ApprovalIssue[],previousIssues:readonly ApprovalIssue[]=[]){
  // Compare stable business fields, not JSON object/array serialization order. Callers hold the inbox row lock.

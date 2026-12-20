@@ -6,10 +6,11 @@ export const remainingCards = (batch: Pick<CardBatch, 'cardCount' | 'returnedCou
 
 export const headcountLabel = (headcount: CardBatch['headcount']) => headcount === null ? '未登记' : String(headcount);
 
-export function batchBadges(batch: Pick<CardBatch, 'cardCount' | 'returnedCount' | 'status' | 'needsReview' | 'source'>) {
+export function batchBadges(batch: Pick<CardBatch, 'cardCount' | 'returnedCount' | 'status' | 'needsReview' | 'approvalRevoked' | 'source'>) {
   const badges: { state: StatusToken; label: string }[] = [];
   if (remainingCards(batch) === 0) badges.push({ state: 'available', label: '已收齐' });
   else {
+    if (batch.approvalRevoked) badges.push({ state: 'verify', label: '审批已撤销' });
     if (batch.status === 'overdue') badges.push({ state: 'verify', label: '逾期未收' });
     if (batch.returnedCount > 0) badges.push({ state: 'held', label: '部分收回' });
     if (badges.length === 0) badges.push({ state: 'in-house', label: '在用' });

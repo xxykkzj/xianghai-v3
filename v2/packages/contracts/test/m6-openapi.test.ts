@@ -13,7 +13,7 @@ it('[APR-04][NTF-02][IAM-01] approval/notification error refs are safe and publi
  expect(paths['/api/notifications/{id}/retry'].post.responses['409']).toMatchObject({content:{'application/json':{schema:{$ref:'#/components/schemas/NotificationError'}}}});
  expect(paths['/api/auth/dingtalk/exchange'].post.parameters).toContainEqual({$ref:'#/components/parameters/Origin'});
  expect(paths['/api/auth/dingtalk/exchange'].post.parameters).not.toContainEqual({$ref:'#/components/parameters/CsrfToken'});
- expect(paths['/api/approvals/{id}/create-reservation'].post.parameters).toContainEqual({$ref:'#/components/parameters/CsrfToken'});
+ expect(paths).not.toHaveProperty('/api/approvals/{id}/create-reservation');
  const doc=JSON.stringify(openApiDocument);
  for(const match of doc.matchAll(/"\$ref":"#\/components\/schemas\/([^"]+)"/g))expect(Object.hasOwn(openApiDocument.components.schemas,match[1]!)).toBe(true);
 });
@@ -24,7 +24,6 @@ it('[APR-04][APR-08][NTF-02] documents actual async success codes, idempotent ex
  expect(paths['/api/approvals/{id}/retry'].post.responses).toHaveProperty('202');
  expect(paths['/api/approval-backfills'].post.responses).toHaveProperty('202');
  expect(paths['/api/approvals/{id}/correction-drafts'].post.responses).toHaveProperty('200');
- expect(paths['/api/approvals/{id}/create-reservation'].post.responses).toHaveProperty('200');
  expect(paths['/api/notifications/{id}/retry'].post.responses).toHaveProperty('200');
  expect(paths['/api/notifications'].get.parameters).toContainEqual({name:'state',in:'query',required:false,schema:{type:'string',enum:['PENDING','SENT','FAILED','UNKNOWN','SKIPPED']}});
 });

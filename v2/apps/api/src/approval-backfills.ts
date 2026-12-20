@@ -39,4 +39,15 @@ export async function processApprovalBackfill(runtime:Runtime,id:string):Promise
   await runtime.db.updateTable('approval_backfill').set({state:'FAILED',safe_error_code:'APPROVAL_DETAILS_UNAVAILABLE',updated_at:sql`clock_timestamp()`}).where('id','=',id).where('scope_id','=',config.scopeId).where('state','!=','COMPLETED').execute();throw new Error('APPROVAL_BACKFILL_RETRY');
  }finally{try{if(locked)await connection.query('SELECT pg_advisory_unlock(hashtextextended($1,7))',[id]);}finally{connection.release();}}
 }
-export async function startApprovalWorker(runtime:Runtime){await runtime.boss.work<{inboxId?:string;phase?:'FETCH'|'PARSE'|'RECOMMEND';backfillId?:string},void>(runtime.approvalQueue,{transactional:false,pollingIntervalSeconds:0.5},async jobs=>{for(const job of jobs){if(job.data.backfillId)await processApprovalBackfill(runtime,job.data.backfillId);else if(job.data.inboxId)await processApprovalInbox(runtime,job.data.inboxId,job.data.phase);}});}
+export async function startApprovalWorker(runtime: Runtime) {
+ await runtime.boss.work<{inboxId?:string;phase?:string;backfillId?:string},void>(
+  runtime.approvalQueue, { transactional:false, pollingIntervalSeconds:0.5 }, async jobs => {
+   for (const {data: {inboxId, phase, backfillId}} of jobs) {
+    if (backfillId) await processApprovalBackfill(runtime, backfillId);
+    // 升级前排队的推荐任务不能触发重新拉取。
+    else if (inboxId && (phase === undefined || phase === 'FETCH' || phase === 'PARSE')) {
+     await processApprovalInbox(runtime, inboxId, phase);
+    }
+   }
+  });
+}

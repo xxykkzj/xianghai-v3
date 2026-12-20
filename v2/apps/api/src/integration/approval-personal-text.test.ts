@@ -39,7 +39,7 @@ describe('IDC-04 APR-03 APR-04 M9 known identity text API projection',()=>{
   const key=randomUUID(),body={expectedInboxVersion:draft.inboxVersion,expectedDraftVersion:draft.version,payload:{...draft.payload,referrer:'核对 '+f.number,rows:draft.payload.rows.map(row=>({rowId:row.rowId,name:'核对 '+f.number,gender:'MALE',phone:row.phone,document:{action:'CLEAR'}}))}},url='/approval-correction-drafts/'+draft.id;
   const result=await write(url,body,key,'PUT');expect(result.statusCode,result.body).toBe(200);const view=ApprovalCorrectionResponseSchema.parse(result.json());expect(view.canCreate).toBe(false);expect(view.issues).toEqual(expect.arrayContaining([expect.objectContaining({code:'APPROVAL_PERSONAL_TEXT_INVALID'})]));expect(result.body).not.toContain(f.number);
   expect((await write(url,body,key,'PUT')).json()).toEqual(result.json());expect((await read(url)).body).not.toContain(f.number);expect((await read('/approvals/operations/'+key)).body).not.toContain(f.number);
-  const created=await write(`/approvals/${f.id}/create-reservation`,{expectedInboxVersion:draft.inboxVersion,draftId:draft.id,draftVersion:view.draft.version});expect(created.statusCode).toBe(409);expect((await app.runtime.db.selectFrom('approval_inbox').select('reservation_id').where('id','=',f.id).executeTakeFirstOrThrow()).reservation_id).toBeNull();
+  expect((await app.runtime.db.selectFrom('approval_inbox').select('reservation_id').where('id','=',f.id).executeTakeFirstOrThrow()).reservation_id).toBeNull();
   expect(JSON.stringify(await app.runtime.db.selectFrom('audit_event').select('before_after').where('entity_id','=',draft.id).execute())).not.toContain(f.number);
  });
 });

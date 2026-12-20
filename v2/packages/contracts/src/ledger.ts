@@ -35,6 +35,9 @@ const occupancy = {
 export const CreateCardBatchSchema = z.strictObject({
   ...occupancy,
   ...fields,
+  approvalInboxId: IdSchema.optional(),
+  arrivalOn: BusinessDateSchema.optional(),
+  departureOn: BusinessDateSchema.optional(),
   occurredAt: z.iso.datetime({ local: true, offset: true })
     .transform(value => /(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : value + '+08:00')
     .optional().describe('实际制卡时间，未带时区按北京时间，限最近 7 天。'),
@@ -43,7 +46,9 @@ export const CreateCardBatchSchema = z.strictObject({
   remarks: fields.remarks.default(''),
   cardNumbers: fields.cardNumbers.default([]),
   rooms: rooms.default([]),
-}).refine(input => input.cardNumbers.length <= input.cardCount, { path: ['cardNumbers'], message: '卡号数量超过卡数。' })
+}).refine(input => !input.arrivalOn || !input.departureOn || input.arrivalOn < input.departureOn,
+  { path: ['departureOn'], message: '离开日期须晚于到达日期。' })
+  .refine(input => input.cardNumbers.length <= input.cardCount, { path: ['cardNumbers'], message: '卡号数量超过卡数。' })
   .refine(input => {
     const numbers = input.cardNumbers.filter(value => value !== null);
     return new Set(numbers).size === numbers.length;
@@ -79,6 +84,10 @@ export const CardBatchSchema = z.strictObject({
   ...fields,
   remarks: z.string().max(2000).refine(value => !containsSensitivePersonalText(value)),
   id: IdSchema,
+  approvalInboxId: IdSchema.nullable().optional(),
+  approvalRevoked: z.boolean().optional(),
+  arrivalOn: BusinessDateSchema.nullable().optional(),
+  departureOn: BusinessDateSchema.nullable().optional(),
   issuedBy: IdSchema,
   issuedByName: z.string(),
   issuedAt: z.iso.datetime(),

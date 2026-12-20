@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { useRoute, useRouter } from 'vue-router';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import {
-  AllocationConflictDetailsSchema, CardBatchListSchema, CardBatchQuerySchema, CardBatchResponseSchema, StayIssueSchema,
+  ApprovalResponseSchema, IdSchema, AllocationConflictDetailsSchema, CardBatchListSchema, CardBatchQuerySchema, CardBatchResponseSchema, StayIssueSchema,
   type CardBatch, type CardBatchQuery,
 } from '@hms/contracts';
 import { useLatestRead } from '../../integrations/read';
@@ -24,6 +25,9 @@ import CardBatchDetail from './CardBatchDetail.vue';
 import { CardLedgerRow } from './CardLedgerRow';
 import CardRiskConfirmationPanel from '../stays/CardRiskConfirmationPanel.vue';
 
+const route = useRoute(), router = useRouter();
+const intake = useLatestRead(ApprovalResponseSchema);
+const intakeError = ref('');
 const columns: DataTableColumn[] = [
   { key: 'recipientName', label: '领卡人', mobile: true, minWidth: 90 },
   { key: 'teamName', label: '团队或部门', minWidth: 100 },
@@ -104,6 +108,8 @@ function resetRoomOptions() {
 
 function closeDrawer() {
   risk.cancel();
+  intake.value.value = null;
+  if (route.query['approval']) void router.replace('/');
   mode.value = null;
   selected.value = null;
   resetRoomOptions();
@@ -111,7 +117,7 @@ function closeDrawer() {
 }
 
 function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
-  if (operation.busy.value || risk.pending.value) return;
+  if (intake.loading.value || operation.busy.value || risk.pending.value) return;
   if (action !== 'detail' && writeBlocked.value) return;
   operation.success.value = '';
   if (!operation.blocked.value) operation.failure.value = null;
@@ -200,6 +206,19 @@ onMounted(async () => {
   mobileScreen.addEventListener('change', updateMobileScreen);
   await reload();
   await risk.noticeOperation.reconcileOnOpen();
+  const id = IdSchema.safeParse(route.query['approval']);
+  if (!id.success || !canManage.value || !session.has('approvals.read')) return;
+  const result = await intake.load('/api/approvals/' + id.data);
+  if (!result || mode.value || route.query['approval'] !== id.data) {
+    intake.value.value = null;
+    return;
+  }
+  if (writeBlocked.value || !result.approval.allowedActions.includes('REGISTER')) {
+    intakeError.value = '暂不能带入登记，请核对审批状态及待处理的台账操作。';
+    intake.value.value = null;
+    return;
+  }
+  openDrawer('create');
 });
 onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileScreen));
 </script>
@@ -215,6 +234,8 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
     </div>
     <ProtectedOperationNotice v-if="!drawerOpen" :operation="risk.noticeOperation" />
     <OutcomeNotice v-if="reader.failure.value" :failure="reader.failure.value" />
+    <OutcomeNotice v-if="intake.failure.value" :failure="intake.failure.value" />
+    <p v-if="intakeError" role="alert">{{ intakeError }}</p>
     <form class="ledger-filters" @submit.prevent="applyFilters">
       <label class="ledger-search">
         <span v-if="!mobile">领卡人、团队或房号</span>
@@ -290,7 +311,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
           :request-id="risk.requestId.value" :action-label="mode === 'detail' ? '加房' : '登记房卡'"
           @confirm="risk.confirm" @cancel="risk.cancel" />
         <ul v-if="roomIssues.length" class="verification-note"><li v-for="(issue, index) in roomIssues" :key="index">{{ issue }}</li></ul>
-        <CardBatchForm v-if="mode === 'create' || mode === 'team'" :key="formRevision" :team="mode === 'team'"
+        <CardBatchForm :approval="intake.value.value?.approval ?? null" v-if="mode === 'create' || mode === 'team'" :key="formRevision" :team="mode === 'team'"
           :disabled="writeBlocked" :can-register-only="canRegisterOnly" :allow-manual-fallback="allowManualFallback" @edited="resetRoomOptions"
           @save="input => save({ kind: 'create', input })" />
         <CardReturnForm v-else-if="mode === 'return' && selected" :key="formRevision" :batch="selected"
