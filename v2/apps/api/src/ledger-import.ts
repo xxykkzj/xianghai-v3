@@ -27,7 +27,9 @@ function rowKey(data: Omit<ImportData, 'headcount' | 'cardNumbers' | 'returnedCo
 function rowKeys(data: ImportData, rooms: readonly SourceRoom[]) {
   const roomSignature = hash(JSON.stringify(rooms.map(room => [room.roomNumber, room.strike])));
   const withdrawn = rooms.filter(room => room.strike === 'full').map(room => room.text);
-  return { key: rowKey(data, roomSignature), legacyKey: rowKey(data, JSON.stringify(withdrawn)), roomSignature };
+  // 旧指纹无法区分部分划掉和未划掉的房号。
+  const hasPartialStrike = rooms.some(room => room.strike === 'partial');
+  return { key: rowKey(data, roomSignature), legacyKey: rowKey(data, JSON.stringify(withdrawn)), roomSignature, hasPartialStrike };
 }
 
 function similarKeys(key: ReturnType<typeof rowKey>) {
@@ -63,8 +65,9 @@ async function importedRowKeys(db: ReservationDatabase, rows: ImportData[], incl
 
 function matchRow(data: ImportRow['data'], rooms: readonly SourceRoom[], exact: Set<string>, similar: Set<string>): ImportRow['match'] {
   if (!data) return 'none';
-  const { key, legacyKey } = rowKeys(data, rooms);
-  if ([key, legacyKey].some(candidate => exact.has(JSON.stringify(candidate)))) return 'duplicate';
+  const { key, legacyKey, hasPartialStrike } = rowKeys(data, rooms);
+  if (exact.has(JSON.stringify(key))) return 'duplicate';
+  if (exact.has(JSON.stringify(legacyKey))) return hasPartialStrike ? 'similar' : 'duplicate';
   return [key, legacyKey].some(candidate => similarKeys(candidate).some(signature => similar.has(signature))) ? 'similar' : 'none';
 }
 
@@ -145,13 +148,13 @@ export async function commitLedgerImport(db: ReservationTransaction, runtime: Ru
     if (row.rooms.some(room => room.strike === undefined)) throw new ApiFailure(409, 'IMPORT_STALE', {
       errors: [{ rowNumber, column: '备注', code: 'IMPORT_STALE', message: '预览缺少房号删除线信息，请重新预览。' }],
     });
-    const { key, legacyKey, roomSignature } = rowKeys(row.data, row.rooms);
+    const { key, legacyKey, roomSignature, hasPartialStrike } = rowKeys(row.data, row.rooms);
     const exactKey = JSON.stringify(key);
-    return { row, data: row.data, roomIds, exactKey, legacyKey: JSON.stringify(legacyKey),
+    return { row, data: row.data, roomIds, exactKey, legacyKey: hasPartialStrike ? null : JSON.stringify(legacyKey),
       fingerprint: `v2:${hash(exactKey)}:${roomSignature}` };
   });
   const existing = new Set((await importedRowKeys(db, selected.map(entry => entry.data))).map(key => JSON.stringify(key)));
-  const pending = selected.filter(entry => !existing.has(entry.exactKey) && !existing.has(entry.legacyKey))
+  const pending = selected.filter(entry => !existing.has(entry.exactKey) && (entry.legacyKey === null || !existing.has(entry.legacyKey)))
     .map(({ row, data, roomIds, fingerprint }) => {
       const offered = new Map(row.rooms.flatMap(room => room.candidates).map(room => [room.roomId, room]));
       const rooms = roomIds.map(roomId => {
