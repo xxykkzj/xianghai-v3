@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { effectScope } from 'vue';
 import { CardRiskSnapshotSchema, type CardRiskAction } from '@hms/contracts';
 import { RequestFailure, type Schema } from '../api';
+import { roomLabel } from '../ledger/form';
 import { useProtectedOperation } from '../reservations/operation';
 import { useCardRiskConfirmation } from './card-risk';
 const mock = vi.hoisted(() => ({ request: vi.fn(), epoch: 0 }));
@@ -9,7 +10,7 @@ vi.mock('../api', async original => ({ ...await original<typeof import('../api')
 vi.mock('../stores/session', () => ({ useSession: () => ({ get epoch() { return mock.epoch; }, session: { staff: { id: 'synthetic-risk-actor' }, csrfToken: 'synthetic-risk-csrf' }, refresh: async () => {} }) }));
 const schema: Schema<unknown> = { parse: value => value };
 const id = '00000000-0000-4000-8000-000000000001';
-function snapshot(action: CardRiskAction, token = 'a') { return CardRiskSnapshotSchema.parse({ action, snapshot: token.repeat(64), rooms: [{ roomId: id, roomNumber: '合成101', cards: [], unboundCards: [], commands: [{ id, kind: 'ISSUE', state: 'UNKNOWN', validFrom: null, validUntil: null }], occupied: true, remedy: '同房仍有人在住，不能整房退房；先读卡核对。' }] }); }
+function snapshot(action: CardRiskAction, token = 'a') { return CardRiskSnapshotSchema.parse({ action, snapshot: token.repeat(64), rooms: [{ roomId: id, roomNumber: '合成101', buildingName: '合成东楼', cards: [], unboundCards: [], commands: [{ id, kind: 'ISSUE', state: 'UNKNOWN', validFrom: null, validUntil: null }], occupied: true, remedy: '同房仍有人在住，不能整房退房；先读卡核对。' }] }); }
 function refusal(action: CardRiskAction, token = 'a', code = 'CARD_RISK_CONFIRMATION_REQUIRED') { return new RequestFailure('rejected', code, '请核对房卡风险', 'synthetic-risk-request', 409, { cardRisk: snapshot(action, token) }); }
 let storage: Map<string, string>;
 let durable: Record<string, string>;
@@ -34,6 +35,7 @@ it.each(['ALLOCATE', 'WALK_IN', 'TEAM_ADD', 'MOVE', 'CHECK_IN'] as const)('KEY-0
     mock.request.mockRejectedValueOnce(refusal(action)).mockResolvedValueOnce({ saved: true });
     await risk.run(action, '/api/synthetic-risk', body, schema);
     expect(risk.pending.value).toEqual(snapshot(action)); expect(risk.confirmed.value).toBe(false);
+    expect(risk.pending.value?.rooms.map(roomLabel)).toEqual(['合成东楼/合成101']);
     await risk.confirm(); expect(mock.request).toHaveBeenCalledTimes(1);
     body.target = 'changed-after-request'; risk.confirmed.value = true; await risk.confirm();
     expect(mock.request).toHaveBeenCalledTimes(2);

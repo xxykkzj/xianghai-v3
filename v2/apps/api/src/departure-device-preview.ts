@@ -24,7 +24,7 @@ export async function previewDepartureDevices(db:Kysely<Database>,reservationId:
   const leaving=selected.filter(row=>reservation.mode==='ROOM_BLOCK'||row.occupants.length>0);
   const roomIds=[...new Set(leaving.map(row=>row.stay.room_id))].sort();if(!roomIds.length)return DepartureDevicePreviewResponseSchema.parse({rooms:[]});
   const stillOccupied=new Set(await roomsWithActualOccupants(tx,roomIds,{occupantIds:leaving.flatMap(row=>row.occupants.map(person=>person.id)),roomBlockStayIds:reservation.mode==='ROOM_BLOCK'?leaving.map(row=>row.stay.id):[]}));
-  const rooms=await tx.selectFrom('room as r').innerJoin('building as b','b.id','r.building_id').select(['r.id','r.number','r.building_id']).where('r.id','in',roomIds).where('b.key_mode','=','DEVICE').where('r.archived_at','is',null).where('b.archived_at','is',null).orderBy('r.id').execute();
-  return DepartureDevicePreviewResponseSchema.parse({rooms:await Promise.all(rooms.filter(room=>!stillOccupied.has(room.id)).map(async room=>({roomId:room.id,roomNumber:redactSensitiveText(room.number),buildingId:room.building_id,impact:await roomCheckoutImpact(tx,room.id,leaving.filter(row=>row.stay.room_id===room.id).map(row=>row.stay.id))})))});
+  const rooms=await tx.selectFrom('room as r').innerJoin('building as b','b.id','r.building_id').select(['r.id','r.number','r.building_id','b.name as buildingName']).where('r.id','in',roomIds).where('b.key_mode','=','DEVICE').where('r.archived_at','is',null).where('b.archived_at','is',null).orderBy('r.id').execute();
+  return DepartureDevicePreviewResponseSchema.parse({rooms:await Promise.all(rooms.filter(room=>!stillOccupied.has(room.id)).map(async room=>({roomId:room.id,roomNumber:redactSensitiveText(room.number),buildingName:redactSensitiveText(room.buildingName),buildingId:room.building_id,impact:await roomCheckoutImpact(tx,room.id,leaving.filter(row=>row.stay.room_id===room.id).map(row=>row.stay.id))})))});
  });
 }
