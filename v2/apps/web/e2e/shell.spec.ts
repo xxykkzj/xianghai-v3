@@ -99,7 +99,8 @@ for (const role of roles) {
             await expect(nav.getByRole('link', { name: label, exact: true })).toHaveAttribute('href', path);
         }
         if (role.file === 'admin') {
-            const managementMore = nav.getByRole('region', { name: '管理', exact: true }).getByRole('region', { name: '更多', exact: true });
+            const managementMore = nav.locator('section.nav-group[aria-label="管理"] > section.nav-subgroup')
+                .filter({ has: page.getByRole('heading', { level: 3, name: '更多', exact: true }) });
             await expect(managementMore.getByRole('link', { name: ledgerImport[0], exact: true })).toHaveAttribute('href', ledgerImport[1]);
         }
         await expect(page.getByRole('navigation', { name: '手机导航', exact: true })).toBeHidden();
