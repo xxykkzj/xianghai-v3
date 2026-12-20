@@ -33,7 +33,7 @@ export async function buildCardRiskSnapshot(db: ReservationDatabase, action: Car
       && !(normal && w.normalStayId === normal.stayId && normal.state === 'ISSUED' && normal.returnRequiredAt === null));
   const [batches, cards, physical, commands, rooms, occupied] = await Promise.all([
     db.selectFrom('card_batch_room as l').innerJoin('card_batch as b', 'b.id', 'l.batch_id')
-      .select(['l.room_id', 'l.stay_id', 'b.id', 'b.expires_on', 'b.card_count', 'b.returned_count'])
+      .select(['l.room_id', 'l.stay_id', 'b.id', 'b.expires_on', 'b.card_count', 'b.returned_count', 'b.recipient_name'])
       .where('l.room_id', 'in', roomIds).where('l.removed_at', 'is', null)
       .where('b.source', '=', 'MANUAL')
       .whereRef('b.returned_count', '<', 'b.card_count').where('b.marked_disabled_in_lock', '=', false)
@@ -52,7 +52,8 @@ export async function buildCardRiskSnapshot(db: ReservationDatabase, action: Car
   for (const room of rooms) {
     const batchFacts = batches.filter(b => b.room_id === room.id && windows.some(w =>
       w.roomId === room.id && w.normalStayId !== b.stay_id && businessDateAt(w.from) <= b.expires_on))
-      .map(b => ({ batchId: b.id, stayId: b.stay_id, outstanding: b.card_count - b.returned_count, expiresOn: b.expires_on }));
+      .map(b => ({ batchId: b.id, stayId: b.stay_id, outstanding: b.card_count - b.returned_count, expiresOn: b.expires_on,
+        recipientName: redactSensitiveText(b.recipient_name) }));
     const cardFacts = cards.filter(c => relevant(room.id, c.valid_from, c.valid_until, { stayId: c.room_stay_id, state: c.state, returnRequiredAt: c.return_required_at }) && c.room_id === room.id)
       .map(c => ({ id: c.id, version: c.version, stayId: c.room_stay_id, state: c.state as 'ISSUED' | 'LOST', printedCardNumber: c.printed_card_number, chipSerial: c.chip_serial, validFrom: c.valid_from.toISOString(), validUntil: c.valid_until.toISOString(), returnRequiredAt: c.return_required_at?.toISOString() ?? null }));
     const unboundCards = physical.filter(p => p.room_id === room.id && relevant(room.id, p.valid_from, p.valid_until) && !verifiedPhysical.some(v => v.commandId === p.command_id && v.ordinal === p.ordinal)).map(p => ({ commandId: p.command_id, ordinal: p.ordinal, chipSerial: p.chip_serial, validFrom: p.valid_from.toISOString(), validUntil: p.valid_until.toISOString(), bindingError: p.binding_error }));
@@ -85,7 +86,8 @@ export function confirmCardRiskSnapshot(risk: CardRiskSnapshot | null, confirmat
   if (!risk) return null;
   if (!confirmation?.confirmed) throw new ApiFailure(409, 'CARD_RISK_CONFIRMATION_REQUIRED', { cardRisk: risk });
   if (confirmation.snapshot !== risk.snapshot) throw new ApiFailure(409, 'CARD_RISK_CONFIRMATION_STALE', { cardRisk: risk });
-  return { snapshot: risk.snapshot, action: risk.action, rooms: risk.rooms.map(room => ({ roomId: room.roomId, occupied: room.occupied, ...(room.batches ? { batches: room.batches } : {}),
+  return { snapshot: risk.snapshot, action: risk.action, rooms: risk.rooms.map(room => ({ roomId: room.roomId, occupied: room.occupied,
+    ...(room.batches ? { batches: room.batches.map(b => ({ batchId: b.batchId, stayId: b.stayId, outstanding: b.outstanding, expiresOn: b.expiresOn })) } : {}),
     cards: room.cards.map(c => ({ id: c.id, version: c.version, stayId: c.stayId, state: c.state, validFrom: c.validFrom, validUntil: c.validUntil, returnRequiredAt: c.returnRequiredAt })),
     unboundCards: room.unboundCards.map(c => ({ commandId: c.commandId, ordinal: c.ordinal, validFrom: c.validFrom, validUntil: c.validUntil, bindingError: c.bindingError })), commands: room.commands })) };
 }

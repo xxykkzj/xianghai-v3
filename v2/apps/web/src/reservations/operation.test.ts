@@ -102,6 +102,30 @@ describe('T11 card registration after reopening the browser', () => {
     vi.stubGlobal('localStorage', durable);
   });
 
+  it.each(['create', 'rooms', 'departure'] as const)('recovers ledger %s by the original key after reopening', async kind => {
+    const op = useProtectedOperation('card-ledger', vi.fn(), { recoverLedger: true });
+    const base = '/api/card-batches';
+    const url = kind === 'create' ? base : `${base}/${cardId}/${kind === 'rooms' ? 'rooms' : 'returns'}`;
+    const method = kind === 'rooms' ? 'PATCH' : 'POST';
+    const body = kind === 'departure' ? { count: 1, confirmDeparture: true, departureLinkIds: [cardId] }
+      : kind === 'rooms' ? { action: 'add', rooms: [{ roomId: cardId }] } : { recipientName: '合成领卡人', remarks: '合成备注' };
+    mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
+    await op.run(url, body, schema, method);
+    const key = op.pendingKey.value;
+    expect(storage.size).toBe(0);
+    expect(JSON.stringify(durable)).not.toMatch(/合成领卡人|合成备注/);
+    const restored = useProtectedOperation('card-ledger', vi.fn(), { recoverLedger: true });
+    const receiptUrl = `/api/reservation-operations/${key}`;
+    mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' }).mockResolvedValueOnce(kind === 'departure' ? { saved: true }
+      : { state: 'COMPLETED', status: 409, body: { code: 'OPERATION_ABANDONED', message: '已封存', requestId: 'synthetic' } });
+    await restored.reconcileOnOpen();
+    expect(mocks.request.mock.calls[1]?.[0]).toBe(receiptUrl);
+    expect(mocks.request.mock.calls[2]?.[0]).toBe(kind === 'departure' ? url : receiptUrl + '/abandon-card');
+    expect(mocks.request.mock.calls[2]?.[2]).toMatchObject({ method: 'POST', idempotencyKey: key, body: kind === 'departure' ? body : {} });
+    expect(restored.blocked.value).toBe(false);
+    expect(Object.keys(durable)).toEqual([]);
+  });
+
   it.each(['receipt', 'replay'] as const)('checks the original key first and resolves through %s', async route => {
     const op = useProtectedOperation('key-cards', async () => undefined, recoverCard);
     mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));

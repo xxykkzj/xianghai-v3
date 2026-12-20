@@ -5,6 +5,7 @@ import { request, toFailure, type RequestFailure } from '../../api';
 import { stayLabels } from '../../reservations/presentation';
 import { useSession } from '../../stores/session';
 import { describeActualUse, displayInstant } from '../../stays/time';
+import { roomCardsToClear } from '../../stays/room-card-clearance';
 import OutcomeNotice from '../OutcomeNotice.vue';
 import StayActionForm from './StayActionForm.vue';
 import CardIdentity from './CardIdentity.vue';
@@ -20,6 +21,9 @@ const teamRemoval=shallowRef<{stay:RoomStay;kind:'UNUSED'|'CHECKOUT'}|null>(null
 const selected = shallowRef<{stay:RoomStay;action:Action} | null>(null); const form = ref<HTMLElement | null>(null);
 const batchAction=ref<'CHECK_IN'|'CHECK_OUT'>('CHECK_IN'); const batchIds=ref<string[]>([]);
 const batchDeviceCheckouts=ref<DepartureDeskSelection[]>([]);
+const batchAttempted = ref(false);
+const batchClearance = shallowRef<ReturnType<typeof roomCardsToClear>>([]);
+const batchConfirmed = ref<string[]>([]);
 const batchDepartureInput=computed(()=>batchAction.value==='CHECK_OUT'&&batchIds.value.length?{operation:'CHECK_OUT',expectedVersion:props.reservation.version,selections:props.reservation.stays.filter(stay=>batchIds.value.includes(stay.id)).map(stay=>({scope:'ROOM',stayId:stay.id,expectedStayVersion:stay.version})),occurrence:{kind:'NOW'}}:null);
 const batchCandidates=computed(()=>props.reservation.stays.filter(stay=>batchAction.value==='CHECK_IN'?hasArrivals(stay):(hasGuests(stay)||stay.capacityRetained)));
 const cards = shallowRef<KeyCard[]>([]); const failure = shallowRef<RequestFailure | null>(null);
@@ -44,10 +48,41 @@ const ordered = computed(() => [...props.reservation.stays].sort((a,b) => {
   const active = (stay:RoomStay) => ['RESERVED','IN_HOUSE'].includes(stay.status) ? 0 : 1;
   return active(a)-active(b) || (a.actualCheckInAt ?? '').localeCompare(b.actualCheckInAt ?? '') || a.id.localeCompare(b.id);
 }));
-function batch(){if(props.disabled||!batchIds.value.length)return;const rows=props.reservation.stays.filter(stay=>batchIds.value.includes(stay.id));if(rows.length!==batchIds.value.length||rows.some(stay=>!ready(stay)))return;const base={expectedVersion:props.reservation.version,occurrence:{kind:'NOW'}};const selections=rows.map(stay=>({scope:'ROOM',stayId:stay.id,expectedStayVersion:stay.version}));const body=batchAction.value==='CHECK_IN'?CheckInSchema.parse({...base,selections}):CheckOutSchema.parse({...base,selections:selections.map(row=>({...row,returnCardIds:[],capacityDisposition:'RELEASE'})),...(batchDeviceCheckouts.value.length?{deviceCheckouts:batchDeviceCheckouts.value}:{})});emit('submit',{url:`/api/reservations/${props.reservation.id}/stays/${batchAction.value==='CHECK_IN'?'check-in':'check-out'}`,body});}
+function batch() {
+  if (props.disabled || !batchIds.value.length || batchClearance.value.some(room => !batchConfirmed.value.includes(room.stayId))) return;
+  const rows = props.reservation.stays.filter(stay => batchIds.value.includes(stay.id));
+  if (rows.length !== batchIds.value.length || rows.some(stay => !ready(stay))) return;
+  const base = { expectedVersion: props.reservation.version, occurrence: { kind: 'NOW' } };
+  const selections = rows.map(stay => ({ scope: 'ROOM', stayId: stay.id, expectedStayVersion: stay.version }));
+  const checkingIn = batchAction.value === 'CHECK_IN';
+  const body = checkingIn ? CheckInSchema.parse({ ...base, selections }) : CheckOutSchema.parse({
+    ...base, selections: selections.map(row => ({
+      ...row, returnCardIds: [], capacityDisposition: 'RELEASE',
+      ...(batchConfirmed.value.includes(row.stayId) ? { confirmRoomCardsCleared: true } : {}),
+    })),
+    ...(batchDeviceCheckouts.value.length ? { deviceCheckouts: batchDeviceCheckouts.value } : {}),
+  });
+  selected.value = null;
+  teamRemoval.value = null;
+  batchAttempted.value = !checkingIn;
+  emit('submit', { url: `/api/reservations/${props.reservation.id}/stays/${checkingIn ? 'check-in' : 'check-out'}`, body });
+}
+function resetBatchClearance() {
+  batchAttempted.value = false;
+  batchClearance.value = [];
+  batchConfirmed.value = [];
+}
+watch([batchIds, batchDeviceCheckouts], resetBatchClearance, { deep: true });
+watch(() => props.writeFailure, error => {
+  if (!batchAttempted.value) return;
+  const rooms = roomCardsToClear(error).filter(room => batchIds.value.includes(room.stayId));
+  if (!rooms.length) return;
+  batchClearance.value = rooms;
+  batchConfirmed.value = batchConfirmed.value.filter(id => !rooms.some(room => room.stayId === id));
+});
 watch(batchAction,()=>{batchIds.value=[];});
-async function removeTeam(stay:RoomStay,kind:'UNUSED'|'CHECKOUT') { selected.value=null;teamRemoval.value={stay,kind};await nextTick();form.value?.scrollIntoView({behavior:'smooth',block:'start'}); }
-async function open(stay:RoomStay, action:Action) { teamRemoval.value=null; selected.value = {stay,action}; await nextTick(); form.value?.scrollIntoView({behavior:'smooth',block:'start'}); }
+async function removeTeam(stay:RoomStay,kind:'UNUSED'|'CHECKOUT') { resetBatchClearance();selected.value=null;teamRemoval.value={stay,kind};await nextTick();form.value?.scrollIntoView({behavior:'smooth',block:'start'}); }
+async function open(stay:RoomStay, action:Action) { resetBatchClearance();teamRemoval.value=null; selected.value = {stay,action}; await nextTick(); form.value?.scrollIntoView({behavior:'smooth',block:'start'}); }
 watch(() => props.reservation.version, () => { selected.value = null; teamRemoval.value=null; batchIds.value=[]; void loadCards(); }, { immediate:true });
 onBeforeUnmount(() => { ++sequence; controller?.abort(); });
 </script>
@@ -59,7 +94,12 @@ onBeforeUnmount(() => { ++sequence; controller?.abort(); });
     <section v-if="renewedCardStays.length" class="verification-note" data-testid="renewed-card-reminder"><h3>续住后请重新制卡</h3><p>续住只延长住宿安排，不会自动延长实体卡有效期。请按新的计划离店日重新制卡，并继续收回或核对原卡；旧卡仍按原真实有效期生效。</p><article v-for="stay in renewedCardStays" :key="stay.id"><p>{{stay.roomNumber}} · 新离店日 {{stay.during.to}}</p><RouterLink v-if="stay.cardSafety?.keyMode==='DEVICE'&&session.has('devices.commands')" :to="{path:'/device-commands/new',query:{kind:'ISSUE',reservationId:reservation.id,stayId:stay.id}}">按新离店日重新设备制卡</RouterLink><el-button v-else-if="stay.cardSafety?.keyMode==='MANUAL'" :disabled="disabled" @click="open(stay,'CARDS')">登记续住后已重新制的卡</el-button><RouterLink :to="'/key-cards?stay='+stay.id">核对续住前的原卡</RouterLink></article></section>
     <div v-if="teamRemoval" ref="form"><TeamRoomRemoveForm :key="`${teamRemoval.stay.id}:${teamRemoval.kind}`" :reservation="reservation" :stay="teamRemoval.stay" :kind="teamRemoval.kind" :disabled="disabled" :write-failure="writeFailure??null" @close="teamRemoval=null" @submit="emit('submit',$event)"/></div>
     <div v-if="selected" ref="form"><StayActionForm :key="`${selected.stay.id}:${selected.action}`" :reservation="reservation" :stay="selected.stay" :action="selected.action" :cards="cards" :disabled="disabled" :write-failure="writeFailure??null" @close="selected=null" @submit="emit('submit',$event)" /></div>
-    <details v-if="ordered.length" class="bulk-entry stay-batch"><summary>按房间批量办理</summary><fieldset :disabled="disabled"><label>批量办理类型<select v-model="batchAction" aria-label="批量办理类型"><option value="CHECK_IN">办理入住</option><option v-if="!teamRooms" value="CHECK_OUT">办理退房</option></select></label><label v-for="stay in batchCandidates" :key="stay.id" class="checkbox-label"><input v-model="batchIds" type="checkbox" :value="stay.id" :disabled="!ready(stay)" :aria-label="`选择 ${stay.roomNumber} 批量办理`"/>{{ stay.roomNumber }} · {{ stay.during.from }} 至 {{ stay.during.to }}</label><p v-if="teamRooms">本次只办理所选房间入住。团队减房请逐房使用未用撤回或用过退房，并先处理原房卡。</p><p v-else>仅处理所选住宿段，其他房间保持不变。整房退房会结束所选段内尚未到访客的安排并释放本段容量，未处理原卡保留为待收回。如需保留待到安排，请到单房选择按人退房。</p><DepartureDevicePanel v-if="batchAction==='CHECK_OUT'" v-model="batchDeviceCheckouts" :reservation-id="reservation.id" :input="batchDepartureInput" :write-failure="writeFailure??null" :disabled="disabled"/><el-button type="primary" :disabled="!batchIds.length" @click="batch">{{ batchAction==='CHECK_IN'?'确认所选房间入住':'确认所选房间退房' }}</el-button></fieldset></details>
+    <details v-if="ordered.length" class="bulk-entry stay-batch"><summary>按房间批量办理</summary><fieldset :disabled="disabled"><label>批量办理类型<select v-model="batchAction" aria-label="批量办理类型"><option value="CHECK_IN">办理入住</option><option v-if="!teamRooms" value="CHECK_OUT">办理退房</option></select></label><label v-for="stay in batchCandidates" :key="stay.id" class="checkbox-label"><input v-model="batchIds" type="checkbox" :value="stay.id" :disabled="!ready(stay)" :aria-label="`选择 ${stay.roomNumber} 批量办理`"/>{{ stay.roomNumber }} · {{ stay.during.from }} 至 {{ stay.during.to }}</label><p v-if="teamRooms">本次只办理所选房间入住。团队减房请逐房使用未用撤回或用过退房，并先处理原房卡。</p><p v-else>仅处理所选住宿段，其他房间保持不变。整房退房会结束所选段内尚未到访客的安排并释放本段容量，未处理原卡保留为待收回。如需保留待到安排，请到单房选择按人退房。</p><DepartureDevicePanel v-if="batchAction==='CHECK_OUT'" v-model="batchDeviceCheckouts" :reservation-id="reservation.id" :input="batchDepartureInput" :write-failure="writeFailure??null" :disabled="disabled"/>
+      <fieldset v-for="room in batchClearance" :key="room.stayId" class="verification-note">
+        <legend>{{ room.roomNumber }} · 未收 {{ room.outstanding }} 张</legend>
+        <label class="checkbox-label"><input v-model="batchConfirmed" type="checkbox" :value="room.stayId" />已收回该房卡或已在必达按房退房</label>
+      </fieldset>
+      <el-button type="primary" :disabled="!batchIds.length || batchClearance.some(room => !batchConfirmed.includes(room.stayId))" @click="batch">{{ batchAction==='CHECK_IN'?'确认所选房间入住':'确认所选房间退房' }}</el-button></fieldset></details>
     <p v-if="!ordered.length" class="muted">尚未分房，名单完整保留。</p>
     <div class="stay-list"><article v-for="stay in ordered" :id="`stay-${stay.id}`" :key="stay.id" :data-testid="`stay-${stay.id}`" class="stay-card">
       <div class="roster-heading"><h3>{{ stay.roomNumber }}</h3><span class="room-state">{{ stay.capacityRetained ? '实际使用后保留包房' : stayLabels[stay.status] }}</span></div>

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import { CheckInSchema, CheckOutSchema, ExtendStaySchema, MoveStaySchema, MarkStayUnusedSchema, RecordManualCardsSchema, StayPreviewResponseSchema, type Reservation, type RoomStay, type KeyCard, type Occurrence, type BuildingSchema } from '@hms/contracts';
+import { CheckInSchema, CheckOutSchema, ExtendStaySchema, MoveStaySchema, MarkStayUnusedSchema, RecordManualCardsSchema, StayPreviewResponseSchema, roomCardClearanceIntent, type Reservation, type RoomStay, type KeyCard, type Occurrence, type BuildingSchema } from '@hms/contracts';
 import { request, RequestFailure, toFailure } from '../../api';
 import { useSession } from '../../stores/session';
 import { shanghaiInputToInstant } from '../../stays/time';
 import { emptyManualCard, manualCardPayload } from '../../stays/card-form';
 import { cardIdentityLabel } from '../../stays/card-identity';
+import { roomCardsToClear } from '../../stays/room-card-clearance';
 import OutcomeNotice from '../OutcomeNotice.vue';
 import OccurrenceFields from './OccurrenceFields.vue';
 import ManualCardsEditor from './ManualCardsEditor.vue';
@@ -34,20 +35,31 @@ const outstanding = computed(() => props.cards.filter((card) => card.stayId === 
 const missingOldCards = computed(() => props.action === 'MOVE' && (props.stay.cardSafety?.outstandingCardIds.length ?? outstanding.value.length) > 0);
 const chooseCapacity = computed(() => props.action === 'CHECK_OUT' && scope.value === 'PEOPLE' && props.stay.allocationMode === 'EXCLUSIVE' && pendingPeople.value.length === 0 && occupantIds.value.length > 0 && eligible.value.every((person) => occupantIds.value.includes(person.id)));
 const requiresReason = computed(() => ['EXTEND','MOVE','UNUSED'].includes(props.action));
-const formBlocked = computed(() => props.disabled || checking.value || (requiresReason.value && !reason.value.trim()) || (scope.value === 'PEOPLE' && !occupantIds.value.length) || (chooseCapacity.value && !capacity.value));
+const attemptedWrite = ref(false);
+const clearance = shallowRef<ReturnType<typeof roomCardsToClear>[number]>();
+const roomCardsCleared = ref(false);
+const formBlocked = computed(() => props.disabled || checking.value || (requiresReason.value && !reason.value.trim()) || (scope.value === 'PEOPLE' && !occupantIds.value.length) || (chooseCapacity.value && !capacity.value) || (!!clearance.value && !roomCardsCleared.value));
+function showClearance(error: RequestFailure | null | undefined) {
+  const room = roomCardsToClear(error).find(item => item.stayId === props.stay.id);
+  if (!room || props.devicePreparationMode || (props.action === 'CHECK_OUT' && scope.value !== 'ROOM')) return;
+  clearance.value = room;
+  roomCardsCleared.value = false;
+}
+watch(() => props.writeFailure, error => { if (attemptedWrite.value) showClearance(error); });
 function personName(id: string) { return props.reservation.members.find((person) => person.id === id)?.name ?? '名单成员'; }
 function occurrence(): Occurrence { return backfill.value ? { kind:'BACKFILL', occurredAt:shanghaiInputToInstant(occurredAt.value), reason:backfillReason.value } : { kind:'NOW' }; }
 function body() {
   const base = { expectedVersion:props.reservation.version, occurrence:occurrence(),...(!backfill.value&&deviceCheckouts.value.length?{deviceCheckouts:deviceCheckouts.value.map(row=>({...row}))}:{}) };
   const selected = { stayId:props.stay.id, expectedStayVersion:props.stay.version, scope:scope.value, ...(scope.value === 'PEOPLE' ? { occupantIds:[...occupantIds.value] } : {}) };
+  const proof = roomCardsCleared.value ? { confirmRoomCardsCleared: true } : {};
   if (props.action === 'CHECK_IN') return CheckInSchema.parse({ ...base, selections:[selected] });
-  if (props.action === 'CHECK_OUT') return CheckOutSchema.parse({ ...base, selections:[{ ...selected, returnCardIds:[...returnCardIds.value], ...(scope.value === 'ROOM' ? { capacityDisposition:'RELEASE' } : capacity.value ? { capacityDisposition:capacity.value } : {}) }] });
+  if (props.action === 'CHECK_OUT') return CheckOutSchema.parse({ ...base, selections:[{ ...selected, ...proof, returnCardIds:[...returnCardIds.value], ...(scope.value === 'ROOM' ? { capacityDisposition:'RELEASE' } : capacity.value ? { capacityDisposition:capacity.value } : {}) }] });
   const stayBase = { ...base, expectedStayVersion:props.stay.version };
   if (props.action === 'EXTEND') return ExtendStaySchema.parse({ ...stayBase, newTo:newTo.value, reason:reason.value });
-  if (props.action === 'UNUSED') return MarkStayUnusedSchema.parse({ ...stayBase, reason:reason.value });
+  if (props.action === 'UNUSED') return MarkStayUnusedSchema.parse({ ...stayBase, ...proof, reason:reason.value });
   if (props.action === 'CARDS') return RecordManualCardsSchema.parse({ ...stayBase, cards:manualCards.value.map(manualCardPayload) });
   if (!target.value) throw new Error('请先选择目标房间。');
-  return MoveStaySchema.parse({ ...stayBase, scope:scope.value, ...(scope.value === 'PEOPLE' ? { occupantIds:[...occupantIds.value] } : {}), targetStayId, targetRoomId:target.value.id, targetRoomVersion:target.value.version, allocationMode:allocationMode.value, reason:reason.value, targetManualCards:target.value.keyMode === 'MANUAL' ? manualCards.value.map(manualCardPayload) : [] });
+  return MoveStaySchema.parse({ ...stayBase, ...proof, scope:scope.value, ...(scope.value === 'PEOPLE' ? { occupantIds:[...occupantIds.value] } : {}), targetStayId, targetRoomId:target.value.id, targetRoomVersion:target.value.version, allocationMode:allocationMode.value, reason:reason.value, targetManualCards:target.value.keyMode === 'MANUAL' ? manualCards.value.map(manualCardPayload) : [] });
 }
 function path() { const base = `/api/reservations/${props.reservation.id}/stays`; return props.action === 'CHECK_IN' ? `${base}/check-in` : props.action === 'CHECK_OUT' ? `${base}/check-out` : `${base}/${props.stay.id}/${({ EXTEND:'extend', MOVE:'move', UNUSED:'unused', CARDS:'manual-cards' } as const)[props.action]}`; }
 function validation(error: unknown) { return error instanceof RequestFailure ? error : new RequestFailure('rejected','VALIDATION_ERROR', error instanceof Error && !('issues' in error) ? error.message : '请核对本次选择、原因、日期和房卡登记是否填写完整。'); }
@@ -57,7 +69,7 @@ async function check() {
   const csrfToken = session.session?.csrfToken; if (!csrfToken) return;
   const current = ++sequence; checking.value = true;
   try { const result = await request(`${path()}/preview`, StayPreviewResponseSchema, { method:'POST', body:data, csrfToken, idempotencyKey:crypto.randomUUID() }); if (current === sequence) { preview.value = result; previewBody.value = data; } }
-  catch (error: unknown) { if (current === sequence) failure.value = toFailure(error); }
+  catch (error: unknown) { if (current === sequence) { failure.value = toFailure(error); showClearance(failure.value); } }
   finally { if (current === sequence) checking.value = false; }
 }
 function submit() {
@@ -66,12 +78,23 @@ function submit() {
     if(!props.devicePreparationMode||!props.deviceSubmissionReady||backfill.value)return;
     try{emit('prepareMove',body());}catch(error:unknown){failure.value=validation(error);}return;
   }
-  try { const data = body(); if (['EXTEND','MOVE'].includes(props.action) && (!preview.value?.allowed || JSON.stringify(data) !== JSON.stringify(previewBody.value))) return; emit('submit', { url:path(), body:data }); }
+  try {
+    const data = body();
+    if (['EXTEND','MOVE'].includes(props.action) && (!preview.value?.allowed
+      || JSON.stringify(roomCardClearanceIntent(data).intent) !== JSON.stringify(roomCardClearanceIntent(previewBody.value).intent))) return;
+    attemptedWrite.value = true;
+    emit('submit', { url:path(), body:data });
+  }
   catch (error: unknown) { failure.value = validation(error); }
 }
 function changeTarget(room: typeof target.value) { target.value = room; manualCards.value = room?.keyMode === 'MANUAL' ? [emptyManualCard()] : []; emit('targetChange',room?.id??null); }
-watch([scope,occupantIds,returnCardIds,capacity,reason,newTo,backfill,occurredAt,backfillReason,manualCards,target,allocationMode], () => { ++sequence; checking.value = false; preview.value = null; previewBody.value = null; emit('planChange'); }, { deep:true });
-watch(deviceCheckouts,()=>{++sequence;checking.value=false;preview.value=null;previewBody.value=null;emit('planChange');},{deep:true,flush:'sync'});
+function resetPlan() {
+  ++sequence; checking.value = false; preview.value = null; previewBody.value = null;
+  attemptedWrite.value = false; clearance.value = undefined; roomCardsCleared.value = false;
+  emit('planChange');
+}
+watch([scope,occupantIds,returnCardIds,capacity,reason,newTo,backfill,occurredAt,backfillReason,manualCards,target,allocationMode], resetPlan, { deep:true });
+watch(deviceCheckouts, resetPlan, { deep:true, flush:'sync' });
 onBeforeUnmount(() => { ++sequence; });
 </script>
 <template>
@@ -79,6 +102,10 @@ onBeforeUnmount(() => { ++sequence; });
     <div class="roster-heading"><h2>{{ title }} · {{ stay.roomNumber }}</h2><el-button :disabled="disabled" @click="emit('close')">关闭办理</el-button></div>
     <p>{{ stay.during.from }} 至 {{ stay.during.to }} · {{ reservation.mode === 'ROOM_BLOCK' ? '团队按房，人数未登记' : '按人安排' }}</p>
     <OutcomeNotice v-if="failure" :failure="failure" />
+    <fieldset v-if="clearance" :disabled="disabled || checking" class="verification-note">
+      <legend>{{ stay.roomNumber }} · 未收 {{ clearance.outstanding }} 张</legend>
+      <label class="checkbox-label"><input v-model="roomCardsCleared" type="checkbox" />已收回该房卡或已在必达按房退房</label>
+    </fieldset>
     <p v-if="missingOldCards" class="verification-note">原住宿仍有未收回或遗失卡。换房不会使这些实体卡失效，原卡在真实有效期内仍可能开门，换房后须继续收回或核对处理。<RouterLink :to="`/key-cards?stay=${stay.id}`">前往原房卡清单</RouterLink></p>
     <p v-if="releasingCapacity" class="verification-note">仅释放实际使用后保留的包房容量，原实际退房时间和清扫历史保持不变。</p>
     <fieldset v-if="['CHECK_IN','CHECK_OUT','MOVE'].includes(action) && !releasingCapacity" :disabled="disabled || checking"><legend>本次办理范围</legend>

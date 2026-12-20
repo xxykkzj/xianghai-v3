@@ -19,7 +19,7 @@ onMounted(async () => { await nextTick(); panel.value?.focus({ preventScroll: tr
         <p class="risk-remedy">{{ room.remedy }}</p>
         <ul v-if="room.batches?.length">
             <li v-for="batch in room.batches" :key="batch.batchId">
-                旧批次未收 {{ batch.outstanding }} 张 · 到期日 {{ batch.expiresOn }}
+                领卡人 {{ batch.recipientName ?? '未登记' }} · 旧批次未收 {{ batch.outstanding }} 张 · 到期日 {{ batch.expiresOn }}
                 <details><summary>核对批次编号</summary><p>{{ batch.batchId }}</p></details>
             </li>
         </ul>
