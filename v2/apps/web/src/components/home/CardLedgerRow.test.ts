@@ -18,7 +18,7 @@ it('手机批次显示部门、未收和总数，省略未登记人数', async (
   expect(html).toContain('>合成部门</span>');
   expect(html).toContain('未收 5 / 共 5 张');
   expect(html).toContain('>在用</span>');
-  expect(html).toContain('>收回</span>');
+  expect(html).toMatch(/class="[^"]*ledger-row-collect[^"]*"[\s\S]*?收回/);
   expect(html).not.toContain('未登记');
 });
 
