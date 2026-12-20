@@ -1,0 +1,248 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue';
+import {
+  AllocationConflictDetailsSchema, CardBatchListSchema, CardBatchQuerySchema, CardBatchResponseSchema, StayIssueSchema,
+  type CardBatch, type CardBatchQuery,
+} from '@hms/contracts';
+import { useLatestRead } from '../../integrations/read';
+import { cardBatchListUrl, writeCardBatch, type LedgerWrite } from '../../ledger/api';
+import { purposeLabels, roomLabel } from '../../ledger/form';
+import { batchBadges, headcountLabel, remainingCards } from '../../ledger/status';
+import { useProtectedOperation } from '../../reservations/operation';
+import { useSession } from '../../stores/session';
+import { type RequestFailure } from '../../api';
+import OutcomeNotice from '../OutcomeNotice.vue';
+import ProtectedOperationNotice from '../ProtectedOperationNotice.vue';
+import DataTable from '../ui/DataTable.vue';
+import DetailDrawer from '../ui/DetailDrawer.vue';
+import StatusBadge from '../ui/StatusBadge.vue';
+import type { DataTableColumn } from '../ui/data-table';
+import CardBatchForm from './CardBatchForm.vue';
+import CardReturnForm from './CardReturnForm.vue';
+import CardBatchDetail from './CardBatchDetail.vue';
+
+const columns: DataTableColumn[] = [
+  { key: 'recipientName', label: '领卡人', mobile: true, minWidth: 90 },
+  { key: 'teamName', label: '团队或部门', minWidth: 100 },
+  { key: 'headcount', label: '人数', width: 76, mobile: true },
+  { key: 'rooms', label: '房间', minWidth: 90, mobile: true },
+  { key: 'purpose', label: '用途', minWidth: 105 },
+  { key: 'expiresOn', label: '到期日', width: 108, mobile: true },
+  { key: 'count', label: '未收 / 总卡数', width: 114, mobile: true },
+  { key: 'status', label: '状态', minWidth: 105, mobile: true },
+];
+const states: Record<CardBatchQuery['status'], string> = {
+  in_use: '在用（含逾期）', overdue: '逾期未收', returned: '已收齐', all: '全部',
+};
+const pageSize = 20;
+const filters = reactive({ q: '', purpose: '' as CardBatch['purpose'] | '', expiresFrom: '', expiresTo: '' });
+const query = shallowRef<CardBatchQuery>({ status: 'in_use', page: 1, pageSize });
+const filterError = ref('');
+const reader = useLatestRead(CardBatchListSchema);
+const rows = computed(() => reader.value.value?.items ?? []);
+const lastPage = computed(() => Math.max(1, Math.ceil((reader.value.value?.total ?? 0) / pageSize)));
+const session = useSession();
+const denied = ref(false);
+const canManage = computed(() => !denied.value && session.has('reservations.manage'));
+const mode = ref<'create' | 'team' | 'return' | 'detail' | null>(null);
+const selected = shallowRef<CardBatch | null>(null);
+const canRegisterOnly = ref(false);
+const formRevision = ref(0);
+let occupationAttempt = false;
+const drawerTitle = computed(() => mode.value === 'team' ? '登记团队房卡'
+  : mode.value === 'create' ? '登记房卡' : mode.value === 'return' ? '收回房卡' : '批次详情');
+const drawerOpen = computed({
+  get: () => mode.value !== null,
+  set: (open: boolean) => { if (!open) closeDrawer(); },
+});
+const operation = useProtectedOperation('card-ledger', async body => {
+  const { batch } = CardBatchResponseSchema.parse(body);
+  const keepDetail = mode.value === 'detail' && selected.value?.id === batch.id;
+  if (mode.value !== 'detail') closeDrawer();
+  const page = await refresh();
+  if (keepDetail && mode.value === 'detail') {
+    selected.value = page?.items.find(row => row.id === batch.id) ?? null;
+    ++formRevision.value;
+  }
+  if (!page) throw new Error('Card ledger refresh failed');
+  operation.success.value = `已保存批次 · ${batch.recipientName}`;
+});
+const writeBlocked = computed(() => !canManage.value || operation.blocked.value || reader.loading.value);
+const roomIssues = computed(() => {
+  const details = operation.failure.value?.details;
+  const issues = details?.['issues'];
+  if (!Array.isArray(issues) || AllocationConflictDetailsSchema.safeParse(details).success || StayIssueSchema.array().safeParse(issues).success) return [];
+  return issues.flatMap((issue: unknown) => {
+    if (!issue || typeof issue !== 'object' || !('message' in issue) || typeof issue.message !== 'string') return [];
+    return ['roomNumber' in issue && typeof issue.roomNumber === 'string' ? `${issue.roomNumber} · ${issue.message}` : issue.message];
+  });
+});
+
+function closeDrawer() {
+  mode.value = null;
+  selected.value = null;
+  canRegisterOnly.value = false;
+  occupationAttempt = false;
+}
+
+function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
+  if (action !== 'detail' && writeBlocked.value) return;
+  operation.success.value = '';
+  if (!operation.blocked.value) operation.failure.value = null;
+  selected.value = batch ?? null;
+  canRegisterOnly.value = false;
+  occupationAttempt = false;
+  mode.value = action;
+  ++formRevision.value;
+}
+
+async function refresh() {
+  reader.value.value = null;
+  const page = await reader.load(cardBatchListUrl(query.value));
+  if (page && page.page > 1 && (page.page - 1) * page.pageSize >= page.total) {
+    query.value = { ...query.value, page: Math.max(1, Math.ceil(page.total / page.pageSize)) };
+    return reader.load(cardBatchListUrl(query.value));
+  }
+  return page;
+}
+
+function applyFilters() {
+  const result = CardBatchQuerySchema.safeParse({
+    q: filters.q, purpose: filters.purpose || undefined, expiresFrom: filters.expiresFrom || undefined,
+    expiresTo: filters.expiresTo || undefined, status: query.value.status, page: 1, pageSize,
+  });
+  filterError.value = result.success ? '' : '请核对到期日期范围。';
+  if (!result.success) return;
+  query.value = result.data;
+  void refresh();
+}
+
+function setPage(page: number) {
+  query.value = { ...query.value, page };
+  void refresh();
+}
+
+function changeStatus(event: Event) {
+  const status = (event.target as HTMLSelectElement).value as CardBatchQuery['status'];
+  query.value = { ...query.value, status };
+  setPage(1);
+}
+
+async function save(write: LedgerWrite) {
+  if (writeBlocked.value) return;
+  canRegisterOnly.value = false;
+  occupationAttempt = write.kind !== 'return' && 'registerOnly' in write.input
+    && !write.input.registerOnly && write.input.rooms.length > 0;
+  await writeCardBatch(operation, write);
+}
+
+async function handleConflict(failure: RequestFailure | null) {
+  if (failure?.kind !== 'rejected' || failure.httpStatus !== 409) return;
+  if (mode.value === 'return' && selected.value) {
+    const id = selected.value.id;
+    const page = await refresh();
+    if (mode.value !== 'return' || selected.value?.id !== id) return;
+    selected.value = page?.items.find(row => row.id === id) ?? null;
+    ++formRevision.value;
+  } else if (occupationAttempt) {
+    canRegisterOnly.value = ['ALLOCATION_CONFLICT', 'ALLOCATION_CLOSED', 'ALLOCATION_GENDER', 'ALLOCATION_CAPACITY',
+      'STAY_CLEANING_REQUIRED', 'CARD_VALIDITY_INVALID'].includes(failure.code);
+  }
+}
+
+function clearOnRevocation(failure: RequestFailure | null) {
+  if (failure?.httpStatus !== 401 && failure?.httpStatus !== 403) return;
+  denied.value = true;
+  reader.value.value = null;
+  closeDrawer();
+}
+
+watch(reader.failure, clearOnRevocation, { flush: 'sync' });
+watch(operation.failure, failure => {
+  clearOnRevocation(failure);
+  void handleConflict(failure);
+}, { flush: 'sync' });
+async function reload() {
+  if (await refresh()) denied.value = false;
+}
+onMounted(reload);
+</script>
+
+<template>
+  <section class="inventory-panel card-ledger" data-testid="card-ledger" aria-labelledby="card-ledger-heading">
+    <div class="ledger-heading">
+      <h2 id="card-ledger-heading">房卡汇总</h2>
+      <div v-if="canManage" class="ledger-actions">
+        <el-button type="primary" :disabled="writeBlocked" @click="openDrawer('create')">登记房卡</el-button>
+        <el-button :disabled="writeBlocked" @click="openDrawer('team')">登记团队</el-button>
+      </div>
+    </div>
+    <ProtectedOperationNotice v-if="!drawerOpen" :operation="operation" />
+    <OutcomeNotice v-if="reader.failure.value" :failure="reader.failure.value" />
+    <form class="ledger-filters" @submit.prevent="applyFilters">
+      <label class="ledger-search">领卡人、团队或房号<input v-model="filters.q" maxlength="200" /></label>
+      <label>状态<select :value="query.status" @change="changeStatus">
+        <option v-for="(label, value) in states" :key="value" :value="value">{{ label }}</option>
+      </select></label>
+      <div class="ledger-actions">
+        <el-button native-type="submit">筛选</el-button>
+        <el-button :loading="reader.loading.value" @click="reload">刷新台账</el-button>
+      </div>
+      <details class="ledger-advanced">
+        <summary>更多筛选</summary>
+        <div class="ledger-filters">
+          <label>用途<select v-model="filters.purpose">
+            <option value="">全部用途</option>
+            <option v-for="(label, value) in purposeLabels" :key="value" :value="value">{{ label }}</option>
+          </select></label>
+          <label>到期日起<input v-model="filters.expiresFrom" type="date" /></label>
+          <label>到期日止<input v-model="filters.expiresTo" type="date" /></label>
+        </div>
+      </details>
+    </form>
+    <p v-if="filterError" class="verification-note" role="alert">{{ filterError }}</p>
+    <DataTable :columns="columns" :rows="rows" :row-key="batch => batch.id"
+      :row-attrs="batch => ({ 'data-testid': `ledger-batch-${batch.id}` })"
+      :loading="reader.loading.value" aria-label="房卡批次" :actions-width="130">
+      <template #empty>{{ reader.failure.value ? '暂时无法读取房卡批次。' : '当前条件下没有房卡批次。' }}</template>
+      <template #cell="{ row: batch, column }">
+        <template v-if="column.key === 'recipientName'">{{ batch.recipientName }}</template>
+        <template v-else-if="column.key === 'teamName'">{{ batch.teamName || '—' }}</template>
+        <template v-else-if="column.key === 'headcount'">{{ headcountLabel(batch.headcount) }}</template>
+        <template v-else-if="column.key === 'rooms'">{{ batch.rooms.map(roomLabel).join('、') || '—' }}</template>
+        <template v-else-if="column.key === 'purpose'">{{ purposeLabels[batch.purpose] }}</template>
+        <time v-else-if="column.key === 'expiresOn'" :datetime="batch.expiresOn">{{ batch.expiresOn }}</time>
+        <template v-else-if="column.key === 'count'">{{ remainingCards(batch) }} / {{ batch.cardCount }}</template>
+        <div v-else class="ledger-actions">
+          <StatusBadge v-for="badge in batchBadges(batch)" :key="badge.label" :state="badge.state" :label="badge.label" />
+        </div>
+      </template>
+      <template #actions="{ row: batch }">
+        <div class="ledger-actions">
+          <el-button @click="openDrawer('detail', batch)">详情</el-button>
+          <el-button v-if="canManage && remainingCards(batch) > 0" type="primary" :disabled="writeBlocked" @click="openDrawer('return', batch)">收回</el-button>
+        </div>
+      </template>
+    </DataTable>
+    <div v-if="reader.value.value && lastPage > 1" class="ledger-actions ledger-pagination">
+      <el-button :disabled="query.page <= 1" @click="setPage(query.page - 1)">上一页</el-button>
+      <span role="status">第 {{ query.page }} / {{ lastPage }} 页 · 共 {{ reader.value.value.total }} 批</span>
+      <el-button :disabled="query.page >= lastPage" @click="setPage(query.page + 1)">下一页</el-button>
+    </div>
+    <DetailDrawer v-model="drawerOpen" :title="drawerTitle">
+      <div class="ledger-fields">
+        <ProtectedOperationNotice v-if="drawerOpen" :operation="operation" />
+        <ul v-if="roomIssues.length" class="verification-note"><li v-for="(issue, index) in roomIssues" :key="index">{{ issue }}</li></ul>
+        <CardBatchForm v-if="mode === 'create' || mode === 'team'" :key="formRevision" :team="mode === 'team'"
+          :disabled="writeBlocked" :can-register-only="canRegisterOnly" @edited="canRegisterOnly = false"
+          @save="input => save({ kind: 'create', input })" />
+        <CardReturnForm v-else-if="mode === 'return' && selected" :key="formRevision" :batch="selected"
+          :disabled="writeBlocked" @save="input => selected && save({ kind: 'return', id: selected.id, input })" />
+        <CardBatchDetail v-else-if="mode === 'detail' && selected" :key="formRevision" :batch="selected"
+          :disabled="writeBlocked" :can-manage="canManage" :can-register-only="canRegisterOnly"
+          @edited="canRegisterOnly = false" @save="input => selected && save({ kind: 'rooms', id: selected.id, input })" />
+        <p v-else-if="mode && !reader.loading.value">当前列表没有这批房卡，请返回台账刷新或切换筛选条件。</p>
+      </div>
+    </DetailDrawer>
+  </section>
+</template>

@@ -1,0 +1,304 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+  BuildingResponseSchema, CardBatchListSchema, CardBatchResponseSchema, FloorResponseSchema,
+  ReservationResponseSchema, RoomResponseSchema, RoomTypeResponseSchema,
+} from '@hms/contracts';
+import { reportLogin, reportWrite } from './helpers/reports.js';
+import { logout } from './helpers/session.js';
+import { syntheticPrintedCardNumber } from './card-fixtures.js';
+
+const ledger = (page: Page) => page.getByTestId('card-ledger');
+const batchRow = (page: Page, id: string) => ledger(page).getByTestId('ledger-batch-' + id);
+const unique = (label: string) => '合成' + label + crypto.randomUUID().slice(0, 8);
+const ledgerPath = '/card-batches';
+function tomorrow() {
+  const date = new Date(Date.now() + 8 * 3600000);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
+
+async function batches(page: Page, q: string, status = 'all') {
+  const query = new URLSearchParams({ q, status });
+  const response = await page.request.get('/api' + ledgerPath + '?' + query);
+  expect(response.status()).toBe(200);
+  return CardBatchListSchema.parse(await response.json()).items;
+}
+
+async function createBatch(page: Page, name: string, data: object = {}) {
+  return CardBatchResponseSchema.parse(await reportWrite(page, ledgerPath, {
+    recipientName: name, purpose: 'VISITOR', cardCount: 3, expiresOn: tomorrow(), ...data,
+  })).batch;
+}
+
+async function findBatch(page: Page, name: string) {
+  await ledger(page).getByLabel('领卡人、团队或房号').fill(name);
+  await ledger(page).getByRole('button', { name: '筛选', exact: true }).click();
+  await expect(ledger(page).getByText(name, { exact: true })).toBeVisible();
+}
+
+async function createRoom(page: Page, prefix: string, number: string) {
+  const building = BuildingResponseSchema.parse(await reportWrite(page, '/buildings', {
+    name: unique(prefix), keyMode: 'MANUAL',
+  })).building;
+  const floor = FloorResponseSchema.parse(await reportWrite(page, '/floors', {
+    buildingId: building.id, name: '合成台账一层', sortOrder: 1,
+  })).floor;
+  const type = RoomTypeResponseSchema.parse(await reportWrite(page, '/room-types', {
+    name: unique('台账房型'), defaultBedCount: 2, genderPolicy: 'MALE', referencePriceCents: null,
+  })).roomType;
+  const room = RoomResponseSchema.parse(await reportWrite(page, '/rooms', {
+    buildingId: building.id, floorId: floor.id, roomTypeId: type.id, kind: 'GUEST', number,
+    bedCount: 2, genderPolicyOverride: null, lockCode: null, tags: [], position: null,
+  })).room;
+  return { roomId: room.id, label: building.name + '/' + number };
+}
+
+test('LED-01/02 前台直接登记跨栋同号两间房，整房入住并追溯关联住宿段已有单卡', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await reportLogin(page);
+  const number = unique('房号');
+  const east = await createRoom(page, '东楼', number);
+  const west = await createRoom(page, '西楼', number);
+  await logout(page);
+  await reportLogin(page, '合成前台');
+  const name = unique('访客领卡');
+  await ledger(page).getByRole('button', { name: '登记房卡', exact: true }).click();
+  const form = page.getByRole('dialog', { name: '登记房卡', exact: true });
+  await form.getByLabel('领卡人').fill(name);
+  await form.getByLabel('卡数').fill('2');
+  await form.getByLabel('房号', { exact: true }).fill(number);
+  await expect(form.getByText(/有重号，请指定楼栋/)).toBeVisible();
+  await expect(form.getByRole('button', { name: '保存登记' })).toBeDisabled();
+  await form.getByLabel('房号', { exact: true }).fill(east.label + '，' + west.label);
+  await form.getByRole('button', { name: '保存登记' }).click();
+  await expect(form).toBeHidden();
+  const [batch] = await batches(page, name, 'in_use');
+  expect(batch).toMatchObject({ headcount: null, cardCount: 2, returnedCount: 0, cardNumbers: [], needsReview: false });
+  expect(batch!.rooms.map(room => room.roomId).sort()).toEqual([east.roomId, west.roomId].sort());
+  const link = batch!.rooms.find(room => room.roomId === east.roomId)!;
+  const reservation = ReservationResponseSchema.parse(await (await page.request.get('/api/reservations/' + link.reservationId)).json()).reservation;
+  const stay = reservation.stays.find(item => item.id === link.stayId)!;
+  expect(stay).toMatchObject({ roomId: east.roomId, status: 'IN_HOUSE', allocationMode: 'EXCLUSIVE' });
+  expect(reservation.members).toEqual([]);
+  await findBatch(page, name);
+  const row = batchRow(page, batch!.id);
+  await expect(row).toContainText('未登记');
+  await expect(row).toContainText('2 / 2');
+  await row.getByRole('button', { name: '详情' }).click();
+  const details = page.getByRole('dialog', { name: '批次详情' });
+  const trace = details.getByRole('listitem').filter({ hasText: east.label }).getByRole('link', { name: '查已有单卡' });
+  await expect(trace).toHaveAttribute('href', /\/key-cards\?stay=/);
+  const printedNumber = syntheticPrintedCardNumber(test.info(), 2602);
+  await reportWrite(page, '/reservations/' + reservation.id + '/stays/' + stay.id + '/manual-cards', {
+    expectedVersion: reservation.version, expectedStayVersion: stay.version,
+    cards: [{
+      printedCardNumber: printedNumber, issueKind: 'NEW', validFrom: stay.during.from + 'T00:00:00+08:00',
+      validUntil: batch!.expiresOn + 'T12:00:00+08:00', confirmedPrepared: true, replacesCardId: null,
+    }],
+    occurrence: { kind: 'NOW' },
+  });
+  await trace.click();
+  await expect(page).toHaveURL(new RegExp('/key-cards\\?stay=' + stay.id));
+  await expect(page.getByTestId('key-card-list')).toContainText('NO.' + printedNumber);
+  await expect(page.getByRole('link', { name: '返回房卡汇总' })).toBeVisible();
+});
+
+test('LED-01/04 360px 登记无房混合用途团队 37 张，部分收回再两步全收', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await reportLogin(page, '合成前台');
+  const name = unique('团队领卡'), team = unique('团队部门');
+  await ledger(page).getByRole('button', { name: '登记团队', exact: true }).click();
+  const form = page.getByRole('dialog', { name: '登记团队房卡' });
+  await form.getByLabel('领卡人').fill(name);
+  await form.getByLabel('卡数').fill('37');
+  await form.getByLabel('用途').selectOption('GUEST_AND_LEADER');
+  await form.getByLabel('团队或部门').fill(team);
+  await expect.poll(() => form.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await form.getByRole('button', { name: '保存登记' }).click();
+  await expect(form).toBeHidden();
+  const [batch] = await batches(page, team);
+  expect(batch).toMatchObject({ rooms: [], needsReview: false, headcount: null, cardCount: 37, purpose: 'GUEST_AND_LEADER' });
+  await findBatch(page, name);
+  const row = batchRow(page, batch!.id);
+  const collect = page.getByRole('dialog', { name: '收回房卡' });
+  await row.getByRole('button', { name: '收回', exact: true }).click();
+  await expect(collect.getByText('必达注销：未确认')).toBeVisible();
+  await expect(collect.getByRole('checkbox')).not.toBeChecked();
+  await collect.getByRole('radio', { name: '部分收回' }).check();
+  const count = collect.getByLabel('本次收回张数');
+  await count.fill('38');
+  await expect(collect.getByRole('button', { name: '确认收回' })).toBeDisabled();
+  await count.fill('7');
+  await collect.getByRole('button', { name: '确认收回' }).click();
+  await expect(row).toContainText('部分收回');
+  await expect(row).toContainText('30 / 37');
+  await row.getByRole('button', { name: '收回', exact: true }).click();
+  await collect.getByRole('button', { name: '确认收回' }).click();
+  await expect(row).toHaveCount(0);
+  await ledger(page).getByLabel('状态', { exact: true }).selectOption('returned');
+  await expect(row).toContainText('已收齐');
+  expect((await batches(page, name))[0]).toMatchObject({ returnedCount: 37, markedDisabledInLock: false, rooms: [] });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('LED-02 房间冲突可只登记待核对，随后补加、移除误录房间', async ({ page }) => {
+  await reportLogin(page);
+  const occupied = await createRoom(page, '已住房楼', '101');
+  const extra = await createRoom(page, '待加房楼', '102');
+  const original = await createBatch(page, unique('原入住'), {
+    rooms: [{ roomId: occupied.roomId }],
+  });
+  const name = unique('冲突领卡');
+  await ledger(page).getByRole('button', { name: '登记房卡', exact: true }).click();
+  const form = page.getByRole('dialog', { name: '登记房卡' });
+  await form.getByLabel('领卡人').fill(name);
+  await form.getByLabel('房号', { exact: true }).fill(occupied.label);
+  await form.getByRole('button', { name: '保存登记' }).click();
+  await expect(form.getByRole('alert')).toContainText(/已有住宿安排|冲突/);
+  expect(await batches(page, name)).toEqual([]);
+  await form.getByRole('button', { name: '只登记不占房' }).click();
+  await expect(form).toBeHidden();
+  const [batch] = await batches(page, name);
+  expect(batch).toMatchObject({ needsReview: true, rooms: [{ roomId: occupied.roomId, stayId: null }] });
+  expect((await batches(page, original.recipientName))[0]).toEqual(original);
+  await findBatch(page, name);
+  const row = batchRow(page, batch!.id);
+  await expect(row).toContainText('待核对');
+  await row.getByRole('button', { name: '详情' }).click();
+  const detail = page.getByRole('dialog', { name: '批次详情' });
+  await detail.getByRole('button', { name: '添加房间' }).click();
+  await detail.getByLabel('房号', { exact: true }).fill(extra.label);
+  await detail.getByRole('button', { name: '保存房间' }).click();
+  const added = detail.getByRole('listitem').filter({ hasText: extra.label });
+  await expect(added.getByRole('link', { name: '住宿段' })).toBeVisible();
+  await added.getByRole('button', { name: '移除', exact: true }).click();
+  await detail.getByLabel('移除原因').fill('合成误录，房间未使用');
+  await detail.getByRole('button', { name: '确认移除' }).click();
+  await expect(added).toHaveCount(0);
+  expect((await batches(page, name))[0]).toMatchObject({ rooms: [{ roomId: occupied.roomId, stayId: null }] });
+});
+
+test('LED-03 默认在用含逾期，按用途和到期日服务端筛选', async ({ page }) => {
+  await reportLogin(page);
+  const marker = unique('逾期筛选'), expired = '2020-02-29';
+  const overdue = await createBatch(page, marker + '旧', { expiresOn: expired });
+  await createBatch(page, marker + '新', { purpose: 'GUEST' });
+  await findBatch(page, overdue.recipientName);
+  await expect(ledger(page).getByLabel('状态', { exact: true })).toHaveValue('in_use');
+  await expect(batchRow(page, overdue.id)).toContainText('逾期未收');
+  await ledger(page).getByLabel('领卡人、团队或房号').fill(marker);
+  await ledger(page).getByText('更多筛选', { exact: true }).click();
+  await ledger(page).getByLabel('用途', { exact: true }).selectOption('VISITOR');
+  await ledger(page).getByLabel('到期日起').fill(expired);
+  await ledger(page).getByLabel('到期日止').fill(expired);
+  await ledger(page).getByRole('button', { name: '筛选', exact: true }).click();
+  await expect(batchRow(page, overdue.id)).toBeVisible();
+  await expect(ledger(page).getByText(marker + '新', { exact: true })).toHaveCount(0);
+  await ledger(page).getByLabel('状态', { exact: true }).selectOption('overdue');
+  await expect(batchRow(page, overdue.id)).toBeVisible();
+});
+
+test('LED-04 另一个桌位先收回时拒绝超收并刷新未收数量', async ({ page }) => {
+  await reportLogin(page, '合成前台');
+  const batch = await createBatch(page, unique('并发收卡'));
+  await findBatch(page, batch.recipientName);
+  await batchRow(page, batch.id).getByRole('button', { name: '收回', exact: true }).click();
+  const collect = page.getByRole('dialog', { name: '收回房卡' });
+  const endpoint = '/api' + ledgerPath + '/' + batch.id + '/returns';
+  await page.route('**' + endpoint, async route => {
+    await reportWrite(page, endpoint.slice(4), { count: 2 });
+    await route.continue();
+  }, { times: 1 });
+  await collect.getByRole('button', { name: '确认收回' }).click();
+  await expect(collect.getByRole('alert')).toContainText('超过未收张数');
+  await expect(collect).toContainText('未收 1 张');
+  expect((await batches(page, batch.recipientName))[0]?.returnedCount).toBe(2);
+  await collect.getByRole('button', { name: '确认收回' }).click();
+  await expect(collect).toBeHidden();
+  expect((await batches(page, batch.recipientName))[0]?.returnedCount).toBe(3);
+});
+
+test('LED-03 服务器分页保留筛选并可回到原页', async ({ page }) => {
+  test.setTimeout(60_000);
+  await reportLogin(page, '合成前台');
+  const team = unique('台账分页');
+  const names = Array.from({ length: 21 }, (_, index) => team + '-' + index);
+  for (let index = 0; index < names.length; index += 5) {
+    await Promise.all(names.slice(index, index + 5).map(name => createBatch(page, name, { teamName: team })));
+  }
+  await page.goto('/');
+  await ledger(page).getByLabel('领卡人、团队或房号').fill(team);
+  await ledger(page).getByRole('button', { name: '筛选', exact: true }).click();
+  const visible = ledger(page).getByTestId(/^ledger-batch-/);
+  await expect(ledger(page).getByText('第 1 / 2 页 · 共 21 批')).toBeVisible();
+  await expect(visible).toHaveCount(20);
+  const ids = () => visible.evaluateAll(rows => rows.map(row => row.getAttribute('data-testid')));
+  const first = await ids();
+  await ledger(page).getByRole('button', { name: '下一页', exact: true }).click();
+  await expect(ledger(page).getByText('第 2 / 2 页 · 共 21 批')).toBeVisible();
+  await expect(visible).toHaveCount(1);
+  expect(first).not.toContain((await ids())[0]);
+  await ledger(page).getByRole('button', { name: '上一页', exact: true }).click();
+  await expect(ledger(page).getByText('第 1 / 2 页 · 共 21 批')).toBeVisible();
+  await expect.poll(ids).toEqual(first);
+});
+
+test('INV-G 收回结果未知时以原请求核对，连点只提交一次', async ({ page }) => {
+  await reportLogin(page, '合成前台');
+  const batch = await createBatch(page, unique('未知收卡'));
+  await findBatch(page, batch.recipientName);
+  const row = batchRow(page, batch.id);
+  await row.getByRole('button', { name: '收回', exact: true }).click();
+  const collect = page.getByRole('dialog', { name: '收回房卡' });
+  await collect.getByRole('radio', { name: '部分收回' }).check();
+  await collect.getByLabel('本次收回张数').fill('1');
+  const keys: (string | undefined)[] = [];
+  await page.route('**/api/card-batches/' + batch.id + '/returns', async route => {
+    keys.push(route.request().headers()['idempotency-key']);
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    if (keys.length === 1) await route.abort();
+    else await route.fulfill({ response });
+  });
+  const confirm = collect.getByRole('button', { name: '确认收回' });
+  await confirm.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(collect.getByRole('alert')).toContainText('结果待核对');
+  await expect(confirm).toBeDisabled();
+  expect(keys).toHaveLength(1);
+  await collect.getByRole('button', { name: '用原请求核对' }).click();
+  await expect(collect).toBeHidden();
+  expect(keys).toEqual([expect.any(String), keys[0]]);
+  expect((await batches(page, batch.recipientName))[0]?.returnedCount).toBe(1);
+});
+
+test('IAM-04 写请求被拒后重新核验岗位并隐藏台账', async ({ page }) => {
+  await reportLogin(page, '合成前台');
+  const batch = await createBatch(page, unique('撤权收卡'));
+  await findBatch(page, batch.recipientName);
+  await batchRow(page, batch.id).getByRole('button', { name: '收回', exact: true }).click();
+  await page.route('**/api/session', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), roles: [], capabilities: [] } });
+  });
+  await page.route('**/api/card-batches/' + batch.id + '/returns', route => route.fulfill({
+    status: 403, json: { code: 'FORBIDDEN', message: '合成岗位撤销', requestId: 'synthetic-ledger-permission' },
+  }));
+  await page.getByRole('button', { name: '确认收回' }).click();
+  await expect(page.getByRole('heading', { name: '岗位待确认' })).toBeVisible();
+  await expect(ledger(page)).toHaveCount(0);
+  expect((await batches(page, batch.recipientName))[0]?.returnedCount).toBe(0);
+});
+
+for (const [role, heading] of [['合成保洁', 'housekeeping-home'], ['合成待授权', '岗位待确认']] as const) {
+  test(role + '首页不读取房卡台账', async ({ page }) => {
+    const requested: string[] = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/card-batches') requested.push(request.url());
+    });
+    await reportLogin(page, role);
+    if (role === '合成保洁') await expect(page.getByTestId(heading)).toBeVisible();
+    else await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    await expect(ledger(page)).toHaveCount(0);
+    expect(requested).toEqual([]);
+  });
+}

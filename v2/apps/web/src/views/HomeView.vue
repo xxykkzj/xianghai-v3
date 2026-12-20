@@ -11,6 +11,7 @@ import FrontdeskWorklist from '../components/stays/FrontdeskWorklist.vue';
 import TodaySummary from '../components/home/TodaySummary.vue';
 import AdminNeedsAttention from '../components/home/AdminNeedsAttention.vue';
 import HousekeepingHome from '../components/HousekeepingHome.vue';
+import CardLedger from '../components/home/CardLedger.vue';
 const store = useSession();
 const router = useRouter();
 const pending = computed(() => store.roles.length === 0);
@@ -58,17 +59,21 @@ async function createUnregistered() {
           <h1>{{ store.session.staff.name }}，您好</h1>
           <span class="muted" data-testid="home-business-date" :data-business-date="businessDate">· {{ businessDateLabel }} · {{ roleText }}</span>
         </div>
-        <div v-if="frontdesk && store.has('reservations.manage')" class="form-actions">
-          <el-button type="primary" @click="createDraft()">新建预订</el-button>
+      </header>
+      <template v-if="frontdesk">
+        <CardLedger v-if="store.has('reservations.read')" :key="`ledger:${store.epoch}`" />
+        <section v-if="canVisit('/reports', store.has)" data-testid="home-today-statistics" aria-labelledby="home-today-heading">
+          <h2 id="home-today-heading">今日统计</h2>
+          <TodaySummary :key="`today:${store.epoch}`" @business-date="businessDate = $event" />
+        </section>
+        <FrontdeskWorklist v-if="canVisit('/reservations', store.has)" :key="`worklist:${store.epoch}`" />
+        <AdminNeedsAttention v-if="store.roles.includes('ADMIN')" :key="`attention:${store.epoch}`" />
+        <div v-if="store.has('reservations.manage')" class="form-actions">
+          <el-button @click="createDraft()">新建预订</el-button>
           <el-button @click="createDraft(true)">新建团队</el-button>
           <el-button @click="createUnregistered">无登记按房预订</el-button>
         </div>
-      </header>
-      <OutcomeNotice v-if="creationFailure" :failure="creationFailure" />
-      <template v-if="frontdesk">
-        <TodaySummary v-if="canVisit('/reports', store.has)" :key="`today:${store.epoch}`" @business-date="businessDate = $event" />
-        <FrontdeskWorklist v-if="canVisit('/reservations', store.has)" :key="`worklist:${store.epoch}`" />
-        <AdminNeedsAttention v-if="store.roles.includes('ADMIN')" :key="`attention:${store.epoch}`" />
+        <OutcomeNotice v-if="creationFailure" :failure="creationFailure" />
       </template>
       <HousekeepingHome v-else-if="store.roles.includes('HOUSEKEEPING') && canVisit('/tasks', store.has)" :key="`housekeeping:${store.epoch}`" />
     </template>
@@ -80,11 +85,8 @@ async function createUnregistered() {
 .home-greeting { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .greeting-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .greeting-line h1 { overflow-wrap: anywhere; }
-.home-greeting .form-actions { margin: 0; }
 .pending-home { width: 100%; max-width: 480px; margin: 32px auto; }
 @media (max-width: 767px) {
-  .home-greeting .form-actions { width: 100%; }
-  .home-greeting .el-button { margin-left: 0; }
   .greeting-line { gap: 4px; }
 }
 </style>

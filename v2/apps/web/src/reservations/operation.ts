@@ -3,8 +3,10 @@ import { ApiErrorSchema, OperationReceiptSchema } from '@hms/contracts';
 import { request, RequestFailure, toFailure, type Schema } from '../api';
 import { useSession } from '../stores/session';
 
+type WriteMethod = 'POST' | 'PUT' | 'PATCH';
+
 /** Only the operation UUID survives refresh. Sensitive request bodies stay in memory. */
-export function useProtectedOperation(scope: string, recovered: (body: unknown) => Promise<void>, receiptOptions?: { url: (key: string) => string; schema: Schema<{ state: 'NOT_FOUND' } | { state: 'COMPLETED'; status: number; body: unknown }>; allowReentry?: (url: string, method: 'POST' | 'PUT') => boolean }) {
+export function useProtectedOperation(scope: string, recovered: (body: unknown) => Promise<void>, receiptOptions?: { url: (key: string) => string; schema: Schema<{ state: 'NOT_FOUND' } | { state: 'COMPLETED'; status: number; body: unknown }>; allowReentry?: (url: string, method: WriteMethod) => boolean }) {
   const session = useSession();
   const storageKey = `hms:reservation-operation:${session.session?.staff.id}:${scope}`;
   const pendingKey = ref<string | null>(null);
@@ -18,7 +20,7 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
   const canReenterRequest = computed(() => active() && !!receiptOptions?.allowReentry && receiptMissing.value && pendingKey.value !== null && !busy.value);
   const blocked = computed(() => !active() || busy.value || (pendingKey.value !== null && !canReenterRequest.value) || failure.value?.code === 'RECOVERY_UNAVAILABLE');
   const canReenterDraft = computed(() => active() && receiptMissing.value && pendingKey.value !== null && !busy.value);
-  let inMemory: { url: string; body: unknown; schema: Schema<unknown>; method: 'POST' | 'PUT' } | null = null;
+  let inMemory: { url: string; body: unknown; schema: Schema<unknown>; method: WriteMethod } | null = null;
   if (getCurrentScope()) onScopeDispose(() => { alive = false; inMemory = null; });
   try {
     const value = sessionStorage.getItem(storageKey);
@@ -63,7 +65,7 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
     } catch (error: unknown) { if (active()) await rejected(error); }
     finally { busy.value = false; }
   }
-  async function run(url: string, body: unknown, schema: Schema<unknown>, method: 'POST' | 'PUT' = 'POST') {
+  async function run(url: string, body: unknown, schema: Schema<unknown>, method: WriteMethod = 'POST') {
     if (blocked.value) return;
     if (pendingKey.value) {
       if (!canReenterRequest.value || !receiptOptions?.allowReentry?.(url, method)) return;
