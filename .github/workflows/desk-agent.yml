@@ -1,3 +1,4 @@
+# Create the `ci:full` repository label so PRs can opt into Windows packaging.
 name: Desk agent Windows package
 on:
   workflow_dispatch:
@@ -10,6 +11,7 @@ on:
       - 'v2/pnpm-lock.yaml'
       - 'v2/package.json'
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'v2/apps/desk-agent/**'
       - 'v2/packages/contracts/**'
@@ -23,6 +25,7 @@ permissions:
 
 jobs:
   package:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')
     runs-on: windows-latest
     defaults:
       run:
