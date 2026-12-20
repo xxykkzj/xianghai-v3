@@ -33,7 +33,7 @@ const labels = { ISSUED: '已发', RETURNED: '已收回', REVOKED: '已注销', 
 const actionLabels = { RETURN: '登记已收卡', VOID: '登记已注销', LOST: '登记遗失', PRINTED_NUMBER: '补填卡面号' };
 let sequence = 0; let alive = true; let controller: AbortController | null = null;
 const freshRead = ref(false);
-const operation = useProtectedOperation('key-cards', async (body) => { StayOperationResponseSchema.parse(body); selected.value = null; await load(); operation.success.value = '房卡记录已确认，原房间和住宿段记录已保留。'; });
+const operation = useProtectedOperation('key-cards', async (body) => { StayOperationResponseSchema.parse(body); selected.value = null; await load(); operation.success.value = '房卡记录已确认，原房间和住宿段记录已保留。'; }, { recoverCard: true });
 const canWrite = computed(() => alive && session.epoch === epoch && session.has('reservations.manage') && freshRead.value && !loading.value && !operation.blocked.value);
 const canSubmit = computed(() => canWrite.value && selected.value !== null && cards.value.some(card => card.id === selected.value?.card.id && card.version === selected.value.card.version));
 const visible = computed(() => cards.value.filter((card) => (!route.query['stay'] || card.stayId === route.query['stay']) && (!pendingOnly.value || (card.returnRequiredAt !== null && ['ISSUED', 'LOST'].includes(card.state))) && cardMatchesSearch(card, search.value)));
@@ -63,22 +63,28 @@ async function submit() {
   failure.value = null;
   try {
     const { card, action } = selected.value;
+    const summary = { action, roomNumber: card.roomNumber };
     if (action === 'PRINTED_NUMBER') {
       const body = RecordCardPrintedNumberSchema.parse({ expectedVersion: card.version, printedCardNumber: printedCardNumber.value, reason: reason.value });
-      await operation.run(`/api/key-cards/${card.id}/printed-number`, body, StayOperationResponseSchema);
+      await operation.run(`/api/key-cards/${card.id}/printed-number`, body, StayOperationResponseSchema, 'POST', summary);
       return;
     }
     const occurrence = backfill.value ? { kind: 'BACKFILL', occurredAt: shanghaiInputToInstant(occurredAt.value), reason: backfillReason.value } : { kind: 'NOW' };
     const base = { expectedVersion: card.version, occurrence };
     const body = action === 'RETURN' ? RecordCardReturnSchema.parse({ ...base, confirmedReturned: confirmed.value }) : action === 'VOID' ? RecordCardVoidSchema.parse({ ...base, confirmedVoided: confirmed.value, reason: reason.value }) : RecordCardLostSchema.parse({ ...base, reason: reason.value });
-    await operation.run(`/api/key-cards/${card.id}/${action === 'RETURN' ? 'record-return' : action === 'VOID' ? 'record-void' : 'record-lost'}`, body, StayOperationResponseSchema);
+    const replay = action === 'RETURN' && !backfill.value ? { cardId: card.id, expectedVersion: card.version } : undefined;
+    await operation.run(`/api/key-cards/${card.id}/${action === 'RETURN' ? 'record-return' : action === 'VOID' ? 'record-void' : 'record-lost'}`, body, StayOperationResponseSchema, 'POST', replay ? { ...summary, replay } : summary);
   } catch (error: unknown) {
     failure.value = error instanceof RequestFailure ? error : new RequestFailure('rejected', 'VALIDATION_ERROR', selected.value?.action === 'PRINTED_NUMBER' ? '请核对卡面印刷号码（1–6 位数字或 NO.000031）及补填原因，尚未提交。' : '请核对线下处理确认、原因和北京时间，尚未提交房卡登记。');
   }
 }
 watch(() => route.query['stay'], () => { pendingOnly.value = !route.query['stay']; void load(); });
 watch(pendingOnly, load);
-onMounted(load); onBeforeUnmount(() => { alive = false; ++sequence; controller?.abort(); });
+onMounted(async () => {
+  await operation.reconcileOnOpen();
+  if (!freshRead.value) await load();
+});
+onBeforeUnmount(() => { alive = false; ++sequence; controller?.abort(); });
 </script>
 <template>
   <section>

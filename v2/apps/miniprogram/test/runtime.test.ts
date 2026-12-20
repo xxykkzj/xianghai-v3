@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MiniClient, MiniFailure, LatestRead, createOperationId, type NativePlatform, type HttpInput } from '../src/core/runtime.js';
+import { MiniClient, MiniFailure, LatestRead, NativeOperation, createOperationId, type NativePlatform, type HttpInput } from '../src/core/runtime.js';
 const okSchema = { parse(value: unknown) { if (!value || typeof value !== 'object' || !('ok' in value) || value.ok !== true) throw new Error('invalid'); return { ok: true as const }; } };
 function platform() {
   const values = new Map<string,string>(); const requests: HttpInput[] = []; let response = { statusCode: 200, data: { ok: true } as unknown };
@@ -34,6 +34,63 @@ describe('HK-03 STAY-09 native confirmation and operation recovery',()=>{
   it('unavailable storage refuses writes before transmission',async()=>{const p=platform();p.adapter.storage.set=()=>{throw new Error('quota');};const {NativeOperation}=await import('../src/core/runtime.js');const op=new NativeOperation(new MiniClient(p.adapter,'https://synthetic.example.test'),'op',key=>`/api/mini/tasks/one/operations/${key}`,receiptSchema,()=>{},()=>{});await op.run('/api/mini/tasks/one/complete',{expectedVersion:2,confirmed:true},okSchema);expect(p.requests).toHaveLength(0);expect(op.failure?.code).toBe('RECOVERY_UNAVAILABLE');});
   it('double tap writes once and only stores UUID; lost reply recovers receipt after restart',async()=>{const p=platform();let calls=0;p.adapter.http=input=>{p.requests.push(input);++calls;return{promise:Promise.reject(new Error('network lost')),cancel(){}};};const {NativeOperation}=await import('../src/core/runtime.js');const api=new MiniClient(p.adapter,'https://synthetic.example.test');const op=new NativeOperation(api,'op',key=>`/api/mini/tasks/one/operations/${key}`,receiptSchema,()=>{},()=>{});await Promise.all([op.run('/api/mini/tasks/one/complete',{expectedVersion:2,confirmed:true},okSchema),op.run('/api/mini/tasks/one/complete',{expectedVersion:2,confirmed:true},okSchema)]);expect(calls).toBe(1);const key=p.values.get('op');expect(key).toMatch(/^[\da-f-]{36}$/);expect(op.failure?.kind).toBe('unknown');let accepted=0;p.adapter.http=input=>{p.requests.push(input);return{promise:Promise.resolve({statusCode:200,data:{state:'COMPLETED',status:200,body:{ok:true}}}),cancel(){}};};const restored=new NativeOperation(api,'op',key=>`/api/mini/tasks/one/operations/${key}`,receiptSchema,()=>{accepted++;},()=>{});await restored.reconcile();expect(accepted).toBe(1);expect(p.requests.at(-1)?.method).toBe('GET');expect(p.values.size).toBe(0);});
   it('missing receipt cannot release the original operation UUID',async()=>{const p=platform();p.values.set('op','00000000-0000-4000-8000-000000000001');p.setResponse({statusCode:200,data:{state:'NOT_FOUND'}});const {NativeOperation}=await import('../src/core/runtime.js');const op=new NativeOperation(new MiniClient(p.adapter,'https://synthetic.example.test'),'op',key=>`/api/mini/tasks/one/operations/${key}`,receiptSchema,()=>{},()=>{});await op.reconcile();expect(op.pending).not.toBeNull();expect(op.failure?.kind).toBe('unknown');expect(op.blocked).toBe(true);});
+
+  const taskId = '70000000-0000-4000-8000-000000000001';
+  const taskPath = '/api/mini/tasks/' + taskId;
+  const completePath = taskPath + '/complete';
+  const original = { expectedVersion: 4, confirmed: true };
+  const taskResponse = {
+    task: { id: taskId, version: 5, type: 'CLEANING', status: 'DONE', description: '合成清扫',
+      room: { id: taskId, number: '101', buildingId: taskId, buildingName: '合成楼', floorId: taskId, floorName: '合成层' },
+      assignee: { id: taskId, name: '合成人员' }, createdAt: '2026-10-01T00:00:00Z', completedAt: '2026-10-01T01:00:00Z',
+      completedBy: { id: taskId, name: '合成人员' }, allowedActions: [], blockedReasons: [] },
+    roomState: { baseState: 'AVAILABLE', needsVerification: false, verificationReasons: [], people: 0, occupiedBeds: 0, heldBeds: 0, unknownReason: null },
+  };
+  const openTask = (api: MiniClient, accept: (value: unknown) => void) =>
+    new NativeOperation(api, 'task', key => taskPath + '/operations/' + key, receiptSchema, accept, () => {}, completePath);
+  it.each(['receipt', 'replay'] as const)('T11 checks the original completion key first and resolves through %s', async route => {
+    const p = platform(), api = new MiniClient(p.adapter, 'https://synthetic.example.test');
+    const op = openTask(api, () => {});
+    p.adapter.http = input => {
+      p.requests.push(input);
+      if (p.requests.length === 1) return { promise: Promise.reject(new Error('network lost')), cancel() {} };
+      const data = input.method === 'POST' ? taskResponse : route === 'replay' ? { state: 'NOT_FOUND' } : { state: 'COMPLETED', status: 200, body: taskResponse };
+      return { promise: Promise.resolve({ statusCode: 200, data }), cancel() {} };
+    };
+    await op.run(completePath, original, okSchema, { title: '确认', message: '合成楼和房间', roomNumber: '101' });
+    const key = op.pending;
+    expect(key).toBe(p.requests[0]?.headers['idempotency-key']);
+    expect(JSON.parse(p.values.get('task')!)).toEqual({ key, action: 'complete', roomNumber: '101', at: expect.any(String), expectedVersion: 4 });
+    const accepted: unknown[] = [];
+    const restored = openTask(api, value => { accepted.push(value); });
+    expect(restored.pending).toBe(key);
+    await restored.reconcile();
+    expect(p.requests[1]).toMatchObject({ method: 'GET', url: 'https://synthetic.example.test' + taskPath + '/operations/' + key });
+    if (route === 'replay') expect(p.requests[2]).toMatchObject({ method: 'POST', body: original, headers: { 'idempotency-key': key } });
+    else expect(p.requests).toHaveLength(2);
+    expect(accepted).toEqual([taskResponse]);
+    expect(restored.blocked).toBe(false);
+    expect(p.values.size).toBe(0);
+  });
+  it('T11 seals a legacy completion with no receipt and releases the local key', async () => {
+    const p = platform(), api = new MiniClient(p.adapter, 'https://synthetic.example.test');
+    const key = '00000000-0000-4000-8000-000000000001';
+    p.values.set('task', key);
+    const message = '上次操作没有送达，请重新办理';
+    p.adapter.http = input => {
+      p.requests.push(input);
+      const data = input.method === 'GET' ? { state: 'NOT_FOUND' } : { state: 'COMPLETED', status: 409, body: { code: 'OPERATION_ABANDONED', message: '已放弃', requestId: 'synthetic' } };
+      return { promise: Promise.resolve({ statusCode: 200, data }), cancel() {} };
+    };
+    const restored = openTask(api, () => { throw new Error('unexpected success'); });
+    expect(restored.pending).toBe(key);
+    await restored.reconcile();
+    expect(p.requests.map(request => request.method)).toEqual(['GET', 'POST']);
+    expect(p.requests[1]).toMatchObject({ url: 'https://synthetic.example.test' + taskPath + '/operations/' + key + '/abandon', headers: { 'idempotency-key': key } });
+    expect(restored.failure?.message).toBe(message);
+    expect(restored.blocked).toBe(false);
+    expect(p.values.size).toBe(0);
+  });
 });
 
 it('IAM-03 an old 401 cannot invalidate a newer login token', async () => {
