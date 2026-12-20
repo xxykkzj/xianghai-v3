@@ -107,7 +107,7 @@ describe('T11 card registration after reopening the browser', () => {
     const base = '/api/card-batches';
     const url = kind === 'create' ? base : `${base}/${cardId}/${kind === 'rooms' ? 'rooms' : 'returns'}`;
     const method = kind === 'rooms' ? 'PATCH' : 'POST';
-    const body = kind === 'departure' ? { count: 1, confirmDeparture: true, departureLinkIds: [cardId] }
+    const body = kind === 'departure' ? { count: 1, expectedReturnedCount: 2, confirmDeparture: true, departureLinkIds: [cardId], expectedStayVersions: { [cardId]: 3 } }
       : kind === 'rooms' ? { action: 'add', rooms: [{ roomId: cardId }] } : { recipientName: '合成领卡人', remarks: '合成备注' };
     mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
     await op.run(url, body, schema, method);
@@ -124,6 +124,21 @@ describe('T11 card registration after reopening the browser', () => {
     expect(mocks.request.mock.calls[2]?.[2]).toMatchObject({ method: 'POST', idempotencyKey: key, body: kind === 'departure' ? body : {} });
     expect(restored.blocked.value).toBe(false);
     expect(Object.keys(durable)).toEqual([]);
+  });
+
+  it('收卡恢复发现版本过时，清除原请求并保留刷新提示', async () => {
+    const op = useProtectedOperation('card-ledger', vi.fn(), { recoverLedger: true });
+    mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
+    await op.run('/api/card-batches/' + cardId + '/returns', { count: 1, expectedReturnedCount: 0 }, schema);
+    const restored = useProtectedOperation('card-ledger', vi.fn(), { recoverLedger: true });
+    mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' })
+      .mockRejectedValueOnce(new RequestFailure('rejected', 'LEDGER_RETURN_STALE', '情况已变化，请刷新后重新确认', undefined, 409));
+    await restored.reconcileOnOpen();
+    expect(restored.failure.value?.message).toBe('情况已变化，请刷新后重新确认');
+    expect(restored.pendingKey.value).toBeNull();
+    expect(Object.keys(durable)).toEqual([]);
+    await useProtectedOperation('card-ledger', vi.fn(), { recoverLedger: true }).reconcileOnOpen();
+    expect(mocks.request).toHaveBeenCalledTimes(3);
   });
 
   it.each(['receipt', 'replay'] as const)('checks the original key first and resolves through %s', async route => {

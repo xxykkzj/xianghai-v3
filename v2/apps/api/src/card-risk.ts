@@ -6,7 +6,7 @@ import type { DateInterval, ReservationDatabase, ReservationChange } from './res
 import { ApiFailure } from './errors.js';
 import { requestHash } from './security.js';
 
-export interface CardRiskTarget { roomId: string; during: DateInterval; normalStayId?: string; actualFrom?: Date }
+export interface CardRiskTarget { roomId: string; during: DateInterval; normalStayId?: string; actualFrom?: Date; ledgerCheckoutInProgress?: boolean }
 /** Caller holds affected rooms before desk/device/command locks. Success stays fenced until its captured physical facts are applied. UNKNOWN remains fenced even after a report. */
 export async function requireRoomDeviceFence(db: ReservationDatabase, roomIds: readonly string[]): Promise<void> {
   if (!roomIds.length) return;
@@ -24,7 +24,7 @@ function endOfWindow(to: string, cutoff: string | null): Date {
 /** Reads require caller-owned room locks for a commit; previews are advisory and are always revalidated. */
 export async function buildCardRiskSnapshot(db: ReservationDatabase, action: CardRiskAction, intent: object, targets: readonly CardRiskTarget[]): Promise<CardRiskSnapshot | null> {
   const roomIds = [...new Set(targets.map(t => t.roomId))].sort(); if (!roomIds.length) return null;
-  await requireRoomDeviceFence(db, roomIds);
+  await requireRoomDeviceFence(db, targets.filter(t => !t.ledgerCheckoutInProgress).map(t => t.roomId));
   const now = (await sql<{ at: Date }>`select clock_timestamp() as at`.execute(db)).rows[0]!.at;
   const settings = await db.selectFrom('stay_settings').select('card_expiry_local_time').where('singleton', '=', true).executeTakeFirstOrThrow();
   const windows = targets.map(t => ({ ...t, from: t.actualFrom ?? new Date(`${t.during.from}T00:00:00+08:00`), until: endOfWindow(t.during.to, settings.card_expiry_local_time) }));

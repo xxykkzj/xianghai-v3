@@ -233,7 +233,8 @@ test('LED-04 收卡并选择一间离店，所选房间生成一条清扫任务'
   const response = await returned;
   const firstLink = batch.rooms.find(room => room.roomId === first.roomId)!;
   expect(response.request().postDataJSON()).toEqual({
-    count: batch.cardCount, confirmDeparture: true, departureLinkIds: [firstLink.linkId],
+    count: batch.cardCount, expectedReturnedCount: batch.returnedCount, expectedStayVersions: { [firstLink.stayId!]: firstLink.stayVersion },
+    confirmDeparture: true, departureLinkIds: [firstLink.linkId],
   });
   expect(CardBatchResponseSchema.parse(await response.json())).toMatchObject({
     batch: { returnedCount: batch.cardCount }, departedRooms: [{ linkId: firstLink.linkId, roomId: first.roomId }],
@@ -255,7 +256,7 @@ test('LED-02 房间冲突可只登记待核对，随后补加、移除误录房�
     rooms: [{ roomId: occupied.roomId }],
   });
   const original = CardBatchResponseSchema.parse(await reportWrite(page, ledgerPath + '/' + occupiedBatch.id + '/returns',
-    { count: 0, markedDisabledInLock: true })).batch;
+    { count: 0, expectedReturnedCount: occupiedBatch.returnedCount, markedDisabledInLock: true })).batch;
   const name = unique('冲突领卡');
   await ledger(page).getByRole('button', { name: '登记房卡', exact: true }).click();
   const form = page.getByRole('dialog', { name: '登记房卡' });
@@ -327,6 +328,27 @@ test('KEY-10 设备楼登记和加房须明确确认人工补登', async ({ page
   await addOffline.check();
   await add.click();
   await expect(detail.getByRole('listitem').filter({ hasText: second.label })).toContainText('住宿段');
+});
+
+test('LED-02 登记保存后显著提示正在注销的房号和重新制卡步骤', async ({ page }) => {
+  await reportLogin(page);
+  const room = await createRoom(page, '注销提示楼', '101');
+  await page.route('**/api/card-batches', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), checkoutWarning: {
+      roomIds: [room.roomId], message: '该房正在执行注销，刚做的卡可能已失效，请等注销完成后在必达重新制卡',
+    } } });
+  });
+  await ledger(page).getByRole('button', { name: '登记房卡', exact: true }).click();
+  const form = page.getByRole('dialog', { name: '登记房卡' });
+  await form.getByLabel('领卡人').fill(unique('注销提示'));
+  await form.getByLabel('房号', { exact: true }).fill(room.label);
+  await form.getByRole('button', { name: '保存登记' }).click();
+  await expect(form).toBeHidden();
+  const warning = ledger(page).getByRole('alert').filter({ hasText: room.label });
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText('该房正在执行注销，刚做的卡可能已失效，请等注销完成后在必达重新制卡');
 });
 
 test('KEY-09 台账登记和加房展示旧批次风险，用同一幂等键确认', async ({ page }) => {
@@ -463,11 +485,11 @@ test('LED-04 另一个桌位先收回时拒绝超收并刷新未收数量', asyn
   const collect = page.getByRole('dialog', { name: '收回房卡' });
   const endpoint = '/api' + ledgerPath + '/' + batch.id + '/returns';
   await page.route('**' + endpoint, async route => {
-    await reportWrite(page, endpoint.slice(4), { count: 2 });
+    await reportWrite(page, endpoint.slice(4), { count: 2, expectedReturnedCount: batch.returnedCount });
     await route.continue();
   }, { times: 1 });
   await collect.getByRole('button', { name: '确认收回' }).click();
-  await expect(collect.getByRole('alert')).toContainText('超过未收张数');
+  await expect(collect.getByRole('alert')).toContainText('情况已变化，请刷新后重新确认');
   await expect(collect).toContainText('未收 1 张');
   expect((await batches(page, batch.recipientName))[0]?.returnedCount).toBe(2);
   await collect.getByRole('button', { name: '确认收回' }).click();

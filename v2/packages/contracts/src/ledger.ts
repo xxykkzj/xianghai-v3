@@ -55,7 +55,9 @@ export const CreateCardBatchSchema = z.strictObject({
   }, { path: ['cardNumbers'], message: '卡面号重复。' });
 
 export const ReturnCardsSchema = z.strictObject({
+  expectedReturnedCount: z.int32().nonnegative(),
   count: z.int32().nonnegative(),
+  expectedStayVersions: z.record(IdSchema.toLowerCase(), count).optional().describe('仅含本次确认离店的住宿段 ID 和版本。'),
   markedDisabledInLock: z.boolean().optional(),
   confirmDeparture: z.boolean().optional().describe('确认离店，未指定房间时结束本批次全部在住段。'),
   departureLinkIds: z.array(IdSchema.toLowerCase()).min(1).max(500)
@@ -63,7 +65,11 @@ export const ReturnCardsSchema = z.strictObject({
 }).refine(input => input.count > 0 || input.markedDisabledInLock || input.confirmDeparture,
   { path: ['count'], message: '请登记收回张数、注销或确认离店。' })
   .refine(input => input.departureLinkIds === undefined || input.confirmDeparture === true,
-    { path: ['departureLinkIds'], message: '选择离店房间时须确认离店。' });
+    { path: ['departureLinkIds'], message: '选择离店房间时须确认离店。' })
+  .refine(input => input.confirmDeparture
+    ? input.expectedStayVersions && Object.keys(input.expectedStayVersions).length > 0
+    : input.expectedStayVersions === undefined,
+  { path: ['expectedStayVersions'], message: '确认离店时须提供所选住宿段的版本。' });
 export const EditCardBatchRoomsSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('add'), rooms: rooms.min(1), ...occupancy }),
   z.strictObject({ action: z.literal('remove'), confirmRoomCardsCleared: ConfirmRoomCardsClearedSchema, linkId: IdSchema.toLowerCase(), reason: personalText(500).min(1) }),
@@ -102,9 +108,12 @@ export const CardBatchSchema = z.strictObject({
     linkId: IdSchema, roomId: IdSchema, roomNumber: z.string(), buildingName: z.string(),
     stayId: IdSchema.nullable(), reservationId: IdSchema.nullable(), gender: PersonGenderSchema.nullable(),
     canDepart: z.boolean().optional(),
+    stayVersion: count.nullable().optional(),
   })),
 });
+export const checkoutWarningMessage = '该房正在执行注销，刚做的卡可能已失效，请等注销完成后在必达重新制卡';
 export const CardBatchResponseSchema = z.strictObject({
+  checkoutWarning: z.strictObject({ roomIds: z.array(IdSchema).min(1), message: z.literal(checkoutWarningMessage) }).optional(),
   batch: CardBatchSchema,
   departedRooms: z.array(z.strictObject({ linkId: IdSchema, roomId: IdSchema, stayId: IdSchema })).optional(),
 });

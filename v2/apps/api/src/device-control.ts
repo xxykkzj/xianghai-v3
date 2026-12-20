@@ -31,7 +31,29 @@ async function validateDeskReferences(db:Tx,input:z.infer<typeof CreateDeskSchem
 }
 async function deskAssignments(db:Tx,id:string,input:z.infer<typeof CreateDeskSchema>){await db.deleteFrom('device_desk_building').where('desk_id','=',id).execute();await db.deleteFrom('device_desk_staff').where('desk_id','=',id).execute();await db.insertInto('device_desk_building').values(input.buildingIds.map(building_id=>({desk_id:id,building_id}))).execute();if(input.staffIds.length)await db.insertInto('device_desk_staff').values(input.staffIds.map(staff_id=>({desk_id:id,staff_id}))).execute();}
 export async function createDesk(db:Tx,actorId:string,input:z.infer<typeof CreateDeskSchema>):Promise<InventoryChange>{const value=parse(CreateDeskSchema,input);await validateDeskReferences(db,value);const id=randomUUID();await db.insertInto('device_desk').values({id,name:value.name,created_by:actorId}).execute();await deskAssignments(db,id,value);const desk=await deskDto(db,id);return{status:201,body:asJson({desk}),entityType:'device_desk',entityId:id,beforeAfter:asJson({after:desk}),notify:false};}
-export async function updateDesk(db:Tx,id:string,actorId:string,input:z.infer<typeof UpdateDeskSchema>):Promise<InventoryChange>{void actorId;const value=parse(UpdateDeskSchema,input);await validateDeskReferences(db,value);const before=await lockedDesk(db,id,true);requireVersion(before.version,value.expectedVersion);const previous=await deskDto(db,id);await db.updateTable('device_desk').set({name:value.name,active:value.active,version:sql<number>`version+1`,updated_at:await clock(db)}).where('id','=',id).execute();await deskAssignments(db,id,value);const desk=await deskDto(db,id);return{status:200,body:asJson({desk}),entityType:'device_desk',entityId:id,beforeAfter:asJson({before:previous,after:desk}),notify:false};}
+export async function updateDesk(db:Tx,id:string,actorId:string,input:z.infer<typeof UpdateDeskSchema>):Promise<InventoryChange>{
+ const value=parse(UpdateDeskSchema,input);
+ await validateDeskReferences(db,value);
+ const before=await lockedDesk(db,id,true);
+ requireVersion(before.version,value.expectedVersion);
+ const previous=await deskDto(db,id);
+ const now=await clock(db);
+ await db.updateTable('device_desk').set({name:value.name,active:value.active,version:sql<number>`version+1`,updated_at:now}).where('id','=',id).execute();
+ if(!value.active){
+  // 领取和下单都先锁桌位，停用期间换桌补发后，旧命令不能再被领走。
+  const cancelled=await db.updateTable('device_command').set({
+   state:'FAILED',finished_at:now,business_state:'NO_CHANGE',business_applied_at:now,business_error:'DEVICE_DESK_INACTIVE',
+  }).where('desk_id','=',id).where('kind','=','ISSUE').where('state','=','PENDING').returning(['id','target_device_id']).execute();
+  if(cancelled.length)await db.insertInto('audit_event').values(cancelled.map(command=>({
+   actor_id:actorId,action:'device.command.cancelled',entity_type:'device_command',entity_id:command.id,
+   before_after:{deskId:id,deviceId:command.target_device_id,fromState:'PENDING',state:'FAILED',code:'DEVICE_DESK_INACTIVE'},
+   request_id:command.id,
+  }))).execute();
+ }
+ await deskAssignments(db,id,value);
+ const desk=await deskDto(db,id);
+ return{status:200,body:asJson({desk}),entityType:'device_desk',entityId:id,beforeAfter:asJson({before:previous,after:desk}),notify:false};
+}
 /** Caller holds current staff authorization before acquiring rooms, desk, then device. ADMIN also needs an explicit desk assignment. */
 export async function requireDeskCommandAccess(db:Db,actorId:string,deskId:string,buildingId?:string){const staff=await db.selectFrom('staff').select('status').where('id','=',actorId).executeTakeFirst(),roles=await db.selectFrom('staff_role').select('role').where('staff_id','=',actorId).execute();if(!staff||staff.status!=='ACTIVE'||!capabilitiesForRoles(roles.map(r=>r.role)).includes('devices.commands'))throw new ApiFailure(403,'DEVICE_DESK_FORBIDDEN');const desk=await lockedDesk(db,deskId);if(!desk.active||!await db.selectFrom('device_desk_staff').select('staff_id').where('desk_id','=',deskId).where('staff_id','=',actorId).executeTakeFirst())throw new ApiFailure(403,'DEVICE_DESK_FORBIDDEN');if(buildingId&&!await db.selectFrom('device_desk_building as a').innerJoin('building as b','b.id','a.building_id').select('a.building_id').where('a.desk_id','=',deskId).where('a.building_id','=',buildingId).where('b.archived_at','is',null).executeTakeFirst())throw new ApiFailure(403,'DEVICE_DESK_FORBIDDEN');}
 export async function deviceAdminWrite(runtime:Runtime,request:FastifyRequest,operation:string,input:unknown,perform:(db:Tx,actorId:string)=>Promise<InventoryChange>,staffIds:readonly string[]=[]):Promise<Outcome>{

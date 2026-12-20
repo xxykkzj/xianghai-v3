@@ -41,8 +41,8 @@ describe('LED-03 LED-04', () => {
     expect(ledgerStatus(3, 3, input.expiresOn, '2028-03-01')).toBe('returned');
   });
   it('允许单独注销，拒绝空操作', () => {
-    expect(ReturnCardsSchema.safeParse({ count: 0, markedDisabledInLock: true }).success).toBe(true);
-    expect(ReturnCardsSchema.safeParse({ count: 0, markedDisabledInLock: false }).success).toBe(false);
+    expect(ReturnCardsSchema.safeParse({ expectedReturnedCount: 0, count: 0, markedDisabledInLock: true }).success).toBe(true);
+    expect(ReturnCardsSchema.safeParse({ expectedReturnedCount: 0, count: 0, markedDisabledInLock: false }).success).toBe(false);
     expect(ledgerReturnTotal(3, 3, 0, true)).toBe(3);
     expect(ledgerReturnTotal(3, 0, 0, true)).toBe(0);
   });
@@ -54,7 +54,7 @@ describe('LED-03 LED-04', () => {
   });
   it('只收正整数张且累计不超发卡数', () => {
     for (const count of [-1, 0, 1.5]) {
-      expect(ReturnCardsSchema.safeParse({ count }).success).toBe(false);
+      expect(ReturnCardsSchema.safeParse({ expectedReturnedCount: 0, count }).success).toBe(false);
       expect(ledgerReturnTotal(3, 1, count)).toBeNull();
     }
     expect(ledgerReturnTotal(3, 1, 2)).toBe(3);

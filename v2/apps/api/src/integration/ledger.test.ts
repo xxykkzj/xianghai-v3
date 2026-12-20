@@ -191,14 +191,46 @@ it('INV-G OPS-01 并发重放只有一笔台账和审计，回执稳定，保洁
   expect((await write(data,'',randomUUID(),cleaner)).statusCode).toBe(403);
 });
 
+function versions(...rooms: Awaited<ReturnType<typeof create>>['rooms']) {
+  return Object.fromEntries(rooms.map(room => [room.stayId!, room.stayVersion!]));
+}
+
+it('LED-04 已收数变更后拒绝旧请求，即便仍有足够余量', async () => {
+  const batch = await create(input(await room()));
+  const path = '/' + batch.id + '/returns';
+  const stale = { count: 1, expectedReturnedCount: batch.returnedCount };
+  expect((await write(stale, path)).statusCode).toBe(200);
+  for (const body of [stale, { ...stale, confirmDeparture: true, expectedStayVersions: versions(...batch.rooms) }]) {
+    const denied = await write(body, path);
+    expect(denied.statusCode).toBe(409);
+    expect(denied.json()).toMatchObject({ code: 'LEDGER_RETURN_STALE', message: '情况已变化，请刷新后重新确认' });
+  }
+  expect((await list({ q: batch.recipientName })).items[0]).toMatchObject({ returnedCount: 1, rooms: [{ canDepart: true }] });
+});
+
+it('LED-04 一段住宿版本已变化，整批不收卡、不离店、不建清扫', async () => {
+  const batch = await create(input(await room(), await room()));
+  const payload = { count: 1, expectedReturnedCount: 0, confirmDeparture: true,
+    expectedStayVersions: versions(...batch.rooms), departureLinkIds: batch.rooms.map(room => room.linkId) };
+  const db = app.runtime.db;
+  await db.updateTable('room_stay').set({ version: sql<number>`version+1` }).where('id', '=', batch.rooms[1]!.stayId!).execute();
+  const denied = await write(payload, '/' + batch.id + '/returns');
+  expect(denied.statusCode).toBe(409);
+  expect(denied.json()).toMatchObject({ code: 'LEDGER_RETURN_STALE', message: '情况已变化，请刷新后重新确认' });
+  expect((await list({ q: batch.recipientName })).items[0]).toMatchObject({
+    returnedCount: 0, rooms: [{ canDepart: true }, { canDepart: true }],
+  });
+  expect(await db.selectFrom('task').select('id').where('room_id', 'in', batch.rooms.map(room => room.roomId)).execute()).toEqual([]);
+});
+
 it('LED-04 分次收回并发不超量，收齐不自动注销、退房或清扫', async () => {
   const batch = await create(input(await room()));
   const path = '/' + batch.id + '/returns', key = randomUUID();
-  const first = await write({ count: 1 }, path, key);
+  const first = await write({ count: 1, expectedReturnedCount: 0 }, path, key);
   expect(first.json()).toMatchObject({ batch: { returnedCount: 1, markedDisabledInLock: false } });
-  const results = await Promise.all([write({ count: 2 },path), write({ count: 2 },path,randomUUID(),admin)]);
+  const results = await Promise.all([write({ count: 2, expectedReturnedCount: 1 },path), write({ count: 2, expectedReturnedCount: 1 },path,randomUUID(),admin)]);
   expect(results.map(r => r.statusCode).sort()).toEqual([200,409]);
-  expect((await write({ count: 1 }, path, key)).json()).toEqual(first.json());
+  expect((await write({ count: 1, expectedReturnedCount: 0 }, path, key)).json()).toEqual(first.json());
   expect((await list({ q: batch.recipientName })).total).toBe(0);
   expect((await list({ q: batch.recipientName, status: 'returned' })).items[0]).toMatchObject({ returnedCount: 3, markedDisabledInLock: false });
   const link = batch.rooms[0]!;
@@ -213,7 +245,7 @@ it('LED-04 收卡不足仍可离店，原键重试只收回一次并生成一张
   const batch = await create(input(await room()));
   const { linkId, roomId, stayId, reservationId } = batch.rooms[0]!;
   const path = '/' + batch.id + '/returns', key = randomUUID();
-  const payload = { count: 1, confirmDeparture: true };
+  const payload = { count: 1, expectedReturnedCount: 0, confirmDeparture: true, expectedStayVersions: versions(...batch.rooms) };
   const [result, replay] = await Promise.all([write(payload, path, key), write(payload, path, key)]);
   expect([result.statusCode, replay.statusCode]).toEqual([200, 200]);
   expect(replay.json()).toEqual(result.json());
@@ -247,9 +279,9 @@ it.each([false, true])('LED-04 只登记批次拒绝离店（登记房号 %s）'
   const rooms = withRoom ? [await room()] : [];
   const batch = await create({ ...input(...rooms), registerOnly: true });
   const path = '/' + batch.id + '/returns';
-  const denied = await write({ count: 1, confirmDeparture: true }, path);
+  const denied = await write({ count: 1, expectedReturnedCount: 0, confirmDeparture: true, expectedStayVersions: { [randomUUID()]: 1 } }, path);
   expect(denied.statusCode, denied.body).toBe(409);
-  expect(denied.json()).toMatchObject({ code: 'STAY_SELECTION_INVALID' });
+  expect(denied.json()).toMatchObject({ code: 'LEDGER_RETURN_STALE' });
   expect((await list({ q: batch.recipientName })).items[0]).toMatchObject({ returnedCount: 0 });
   if (withRoom) {
     expect(await app.runtime.db.selectFrom('task').select('id').where('room_id', '=', rooms[0]!.roomId).execute()).toEqual([]);
@@ -264,7 +296,7 @@ it('LED-04 可部分离店，收齐后仍可零张确认剩余房间', async () 
   expect(added.statusCode, added.body).toBe(200);
   const thirdLink = CardBatchResponseSchema.parse(added.json()).batch.rooms.find(link => link.roomId === third.roomId)!;
   const path = '/' + batch.id + '/returns';
-  const depart = { confirmDeparture: true, departureLinkIds: [first.linkId] };
+  const depart = { expectedReturnedCount: 0, confirmDeparture: true, expectedStayVersions: versions(first), departureLinkIds: [first.linkId] };
   const invalid = await write({ ...depart, count: 1, departureLinkIds: [first.linkId, randomUUID()] }, path);
   expect(invalid.statusCode, invalid.body).toBe(409);
   const partial = await write({ ...depart, count: 3 }, path);
@@ -278,7 +310,7 @@ it('LED-04 可部分离店，收齐后仍可零张确认剩余房间', async () 
     .where('status', '=', 'IN_HOUSE').execute()).toHaveLength(2);
   expect(await db.selectFrom('task').select('id').where('room_id', 'in', remainingRoomIds).execute()).toEqual([]);
 
-  const rest = await write({ count: 0, confirmDeparture: true }, path);
+  const rest = await write({ count: 0, expectedReturnedCount: 3, confirmDeparture: true, expectedStayVersions: versions(second, thirdLink) }, path);
   expect(rest.statusCode, rest.body).toBe(200);
   expect(CardBatchResponseSchema.parse(rest.json())).toMatchObject({
     batch: { returnedCount: 3, markedDisabledInLock: false },
@@ -287,7 +319,7 @@ it('LED-04 可部分离店，收齐后仍可零张确认剩余房间', async () 
   });
   expect(await db.selectFrom('task').select('id').where('room_id', 'in', remainingRoomIds)
     .where('type', '=', 'CLEANING').where('status', '=', 'PENDING').execute()).toHaveLength(2);
-  expect((await write({ count: 0, confirmDeparture: true }, path)).statusCode).toBe(409);
+  expect((await write({ count: 0, expectedReturnedCount: 3, confirmDeparture: true, expectedStayVersions: versions(second, thirdLink) }, path)).statusCode).toBe(409);
 });
 
 it('LED-04 跨订单离店等待普通分房锁，订单与房间顺序相反也能完成', async () => {
@@ -310,13 +342,14 @@ it('LED-04 跨订单离店等待普通分房锁，订单与房间顺序相反也
     await tx.updateTable('card_batch').set({ needs_review: false }).where('id', '=', batch.id).execute();
   });
 
+  const current = (await list({ q: batch.recipientName })).items[0]!;
   let departure!: Promise<unknown>;
   await db.transaction().execute(async tx => {
     await lockReservationRooms(tx, [links[0]!.roomId]);
     let pid: number | undefined;
     departure = db.transaction().execute(async other => {
       pid = (await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(other)).rows[0]!.pid;
-      return returnCards(other, batch.issuedBy, batch.id, { count: 3, confirmDeparture: true });
+      return returnCards(other, batch.issuedBy, batch.id, { count: 3, expectedReturnedCount: 0, confirmDeparture: true, expectedStayVersions: versions(...current.rooms) });
     }).catch((error: unknown) => error);
     await vi.waitFor(async () => {
       if (!pid) throw new Error('等待离店事务启动');
@@ -369,7 +402,7 @@ it('LED-03 无房团队按到期日、用途、逾期和团队分页，注销与
   expect(await list({ ...query, page: '2' })).toMatchObject({ total: 2, items: [first] });
   expect((await list({ ...query, purpose: 'VISITOR' })).total).toBe(0);
   expect((await list({ q: teamName })).total).toBe(2);
-  const response = await write({ count: 1, markedDisabledInLock: true }, '/' + first.id + '/returns');
+  const response = await write({ count: 1, expectedReturnedCount: 0, markedDisabledInLock: true }, '/' + first.id + '/returns');
   expect(response.json()).toMatchObject({ batch: { returnedCount: 1, markedDisabledInLock: true, status: 'overdue' } });
 });
 
@@ -455,9 +488,9 @@ it.each(['create', 'add'])('KEY-10 %s 设备楼栋拒绝人工占房，离线补
 it.each([0,3])('LED-04 已收 %i 张可仅登记注销，原键重试不增收', async count => {
   const batch = await create(input());
   const path = '/' + batch.id + '/returns', key = randomUUID();
-  if (count) expect((await write({ count }, path)).statusCode).toBe(200);
-  expect((await write({ count: 0 }, path)).statusCode).toBe(400);
-  const payload = { count: 0, markedDisabledInLock: true };
+  if (count) expect((await write({ count, expectedReturnedCount: 0 }, path)).statusCode).toBe(200);
+  expect((await write({ count: 0, expectedReturnedCount: count }, path)).statusCode).toBe(400);
+  const payload = { count: 0, expectedReturnedCount: count, markedDisabledInLock: true };
   const result = await write(payload, path, key);
   expect(result.json()).toMatchObject({ batch: { returnedCount: count, markedDisabledInLock: true } });
   expect((await write(payload, path, key)).json()).toEqual(result.json());
@@ -500,10 +533,10 @@ it.each(['unused', 'check-out'])('STAY-05 KEY-09 原入口 %s 按房确认未收
   } } });
   if (action === 'unused') {
     const snapshot = warning.json<{details:{cardRisk:{snapshot:string}}}>().details.cardRisk.snapshot;
-    await write({ count: 1 }, '/' + batch.id + '/returns');
+    await write({ count: 1, expectedReturnedCount: 0 }, '/' + batch.id + '/returns');
     const stale = await write({ ...data, confirmCardRisk: { snapshot, confirmed: true } }, '', riskKey);
     expect(stale.json()).toMatchObject({ code: 'CARD_RISK_CONFIRMATION_STALE' });
-    await write({ count: 0, markedDisabledInLock: true }, '/' + batch.id + '/returns');
+    await write({ count: 0, expectedReturnedCount: 1, markedDisabledInLock: true }, '/' + batch.id + '/returns');
     expect((await create(data)).rooms[0]!.stayId).not.toBeNull();
   }
 });
@@ -529,7 +562,7 @@ it('STAY-02 同批多房确认只对所选房间有效，换房也不能绕过',
   expect((await post(base + 'check-out', departure)).json()).toMatchObject({
     code: 'CARD_RETURN_REQUIRED', details: { batches: [{ roomId: second.roomId }] },
   });
-  expect((await write({ count: batch.cardCount }, '/' + batch.id + '/returns')).statusCode).toBe(200);
+  expect((await write({ count: batch.cardCount, expectedReturnedCount: batch.returnedCount }, '/' + batch.id + '/returns')).statusCode).toBe(200);
   const result = await post(base + 'check-out', departure);
   expect(result.statusCode, result.body).toBe(200);
 });
@@ -583,9 +616,9 @@ it('KEY-02 并发跨批次查重，分次收回后仍占用卡面号，收齐允
   expect(results.find(r => r.statusCode === 409)!.json()).toMatchObject({ code: 'CARD_IDENTITY_CONFLICT',
     details: { batchId: batch.id, rooms: [{ roomId: batch.rooms[0]!.roomId }] } });
   const path = '/' + batch.id + '/returns', next = { ...input(), cardNumbers: ['968021'] };
-  await write({ count: 1 }, path);
+  await write({ count: 1, expectedReturnedCount: 0 }, path);
   expect((await write(next)).statusCode).toBe(409);
-  await write({ count: 2 }, path);
+  await write({ count: 2, expectedReturnedCount: 1 }, path);
   expect((await write(next)).statusCode).toBe(201);
 });
 

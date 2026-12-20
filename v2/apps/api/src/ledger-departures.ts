@@ -1,4 +1,4 @@
-import type { CardBatch, CheckOutInput } from '@hms/contracts';
+import type { CardBatch, CheckOutInput, ReturnCards } from '@hms/contracts';
 import { ApiFailure } from './errors.js';
 import type { ReservationTransaction } from './reservation-common.js';
 import { lockReservationRooms } from './reservation-locks.js';
@@ -23,22 +23,29 @@ export function selectDepartureRooms(rooms: readonly RoomLink[], inHouseStayIds:
 }
 
 export async function departBatchRooms(db: ReservationTransaction, actor: string, batch: CardBatch,
-  requestedLinkIds?: readonly string[]) {
+  { departureLinkIds, expectedStayVersions }: ReturnCards) {
   const stayIds = batch.rooms.flatMap(room => room.stayId ? [room.stayId] : []);
   const stays = stayIds.length ? await db.selectFrom('room_stay as s').innerJoin('reservation as r', 'r.id', 's.reservation_id')
     .select(['s.id', 's.reservation_id', 's.version as stayVersion', 'r.version as reservationVersion'])
     .where('s.id', 'in', stayIds).where('s.status', '=', 'IN_HOUSE')
     .where('s.actual_check_in_at', 'is not', null).where('s.actual_check_out_at', 'is', null)
     .orderBy('s.reservation_id').orderBy('s.id').execute() : [];
-  const departedRooms = selectDepartureRooms(batch.rooms, new Set(stays.map(stay => stay.id)), requestedLinkIds);
+  const inHouse = new Set(stays.map(stay => stay.id));
+  if (!expectedStayVersions || Object.keys(expectedStayVersions).some(id => !inHouse.has(id))) {
+    throw new ApiFailure(409, 'LEDGER_RETURN_STALE');
+  }
+  const departedRooms = selectDepartureRooms(batch.rooms, inHouse, departureLinkIds);
+  if (departedRooms.length !== Object.keys(expectedStayVersions).length) throw new ApiFailure(409, 'LEDGER_RETURN_STALE');
   const selected = new Set(departedRooms.map(room => room.stayId));
   const checkouts = new Map<string, CheckOutInput>();
   for (const stay of stays.filter(stay => selected.has(stay.id))) {
+    const expectedStayVersion = expectedStayVersions[stay.id];
+    if (expectedStayVersion !== stay.stayVersion) throw new ApiFailure(409, 'LEDGER_RETURN_STALE');
     const checkout: CheckOutInput = checkouts.get(stay.reservation_id) ?? {
       expectedVersion: stay.reservationVersion, occurrence: { kind: 'NOW' }, selections: [],
     };
     checkout.selections.push({
-      scope: 'ROOM', stayId: stay.id, expectedStayVersion: stay.stayVersion, returnCardIds: [], capacityDisposition: 'RELEASE',
+      scope: 'ROOM', stayId: stay.id, expectedStayVersion, returnCardIds: [], capacityDisposition: 'RELEASE',
     });
     checkouts.set(stay.reservation_id, checkout);
   }
@@ -47,13 +54,19 @@ export async function departBatchRooms(db: ReservationTransaction, actor: string
   const orderRooms = db.selectFrom('room_stay').select('room_id')
     .where('reservation_id', 'in', [...checkouts.keys()]).distinct();
   const roomIds = (await orderRooms.execute()).map(room => room.room_id);
-  await lockReservationRooms(db, roomIds);
-  // 等锁期间若订单加了房，继续逐单补锁会再次打乱顺序。
-  if (await orderRooms.where('room_id', 'not in', roomIds).executeTakeFirst()) throw new ApiFailure(409, 'STALE_VERSION');
-  const now = await stayClock(db);
-  // 确认离店只允许本批次继续追收，不能视作所选房间的卡已收齐或在必达注销。
-  for (const [reservationId, checkout] of checkouts) {
-    await checkOutStays(db, reservationId, actor, checkout, now, { departingBatchId: batch.id });
+  try {
+    await lockReservationRooms(db, roomIds);
+    // 等锁期间若订单加了房，继续逐单补锁会再次打乱顺序。
+    if (await orderRooms.where('room_id', 'not in', roomIds).executeTakeFirst()) throw new ApiFailure(409, 'LEDGER_RETURN_STALE');
+    const now = await stayClock(db);
+    // 确认离店只允许本批次继续追收，不能视作所选房间的卡已收齐或在必达注销。
+    for (const [reservationId, checkout] of checkouts) {
+      await checkOutStays(db, reservationId, actor, checkout, now, { departingBatchId: batch.id });
+    }
+  } catch (error) {
+    // 等房间锁时也可能有人续住，统一按原收卡请求已过时处理。
+    if (error instanceof ApiFailure && error.code === 'STALE_VERSION') throw new ApiFailure(409, 'LEDGER_RETURN_STALE');
+    throw error;
   }
   return departedRooms;
 }

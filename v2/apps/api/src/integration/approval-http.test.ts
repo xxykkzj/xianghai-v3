@@ -121,7 +121,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   expect((await detail()).progress).toEqual({registered:1,total:2,remaining:1});
   const audit=await app.runtime.db.selectFrom('audit_event').select('before_after').where('entity_id','=',batch.id).executeTakeFirstOrThrow();
   expect(audit.before_after).toMatchObject({after:{approvalInboxId:approval.id}});
-  expect((await write('/card-batches/'+batch.id+'/returns',{count:2})).statusCode).toBe(200);
+  expect((await write('/card-batches/'+batch.id+'/returns',{count:2,expectedReturnedCount:0})).statusCode).toBe(200);
   expect((await write('/card-batches',input)).statusCode).toBe(201);
   const complete=await detail();
   expect(complete.progress).toEqual({registered:2,total:2,remaining:0});

@@ -185,7 +185,7 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
       while (pendingKey.value && !busy.value) {
         const key = pendingKey.value;
         await reconcile();
-        if (pendingKey.value === key) break;
+        if (pendingKey.value === key || failure.value?.code === 'LEDGER_RETURN_STALE') break;
       }
       return;
     }

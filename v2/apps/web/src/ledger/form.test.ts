@@ -49,11 +49,11 @@ describe('房卡登记表单', () => {
   });
 
   it('仅补记注销需要明确确认，收齐后仍可提交且数量为零', () => {
-    expect(parseReturnForm('lock', '', 0, false)).toBeNull();
-    expect(parseReturnForm('lock', '', 0, true)).toEqual({ count: 0, markedDisabledInLock: true });
-    expect(parseReturnForm('lock', '5', 5, true)).toEqual({ count: 0, markedDisabledInLock: true });
-    expect(parseReturnForm('partial', '0', 5, true)).toBeNull();
-    expect(parseReturnForm('partial', '2', 5, false)).toEqual({ count: 2 });
+    expect(parseReturnForm('lock', '', { cardCount: 5, returnedCount: 5 }, false)).toBeNull();
+    expect(parseReturnForm('lock', '', { cardCount: 5, returnedCount: 5 }, true)).toEqual({ count: 0, expectedReturnedCount: 5, markedDisabledInLock: true });
+    expect(parseReturnForm('lock', '5', { cardCount: 10, returnedCount: 5 }, true)).toEqual({ count: 0, expectedReturnedCount: 5, markedDisabledInLock: true });
+    expect(parseReturnForm('partial', '0', { cardCount: 5, returnedCount: 0 }, true)).toBeNull();
+    expect(parseReturnForm('partial', '2', { cardCount: 6, returnedCount: 1 }, false)).toEqual({ count: 2, expectedReturnedCount: 1 });
   });
 
   it('人工补登确认只用于需要占房的登记', () => {
@@ -79,10 +79,13 @@ describe('房卡登记表单', () => {
 
   it('收卡和离店可一起提交，房间选择不能为空', () => {
     const linkId = '00000000-0000-4000-8000-000000000001';
-    expect(parseReturnForm('partial', '2', 3, false, [linkId])).toEqual({
-      count: 2, confirmDeparture: true, departureLinkIds: [linkId],
+    const stayId = '00000000-0000-4000-8000-000000000002';
+    const room = { linkId, stayId, stayVersion: 4 };
+    const batch = { cardCount: 5, returnedCount: 2 };
+    expect(parseReturnForm('partial', '2', batch, false, [room])).toEqual({
+      count: 2, expectedReturnedCount: 2, expectedStayVersions: { [stayId]: 4 }, confirmDeparture: true, departureLinkIds: [linkId],
     });
-    expect(parseReturnForm('all', '', 3, false, [])).toBeNull();
-    expect(parseReturnForm('lock', '', 0, false, [linkId])).toMatchObject({ count: 0, confirmDeparture: true });
+    expect(parseReturnForm('all', '', batch, false, [])).toBeNull();
+    expect(parseReturnForm('lock', '', { cardCount: 5, returnedCount: 5 }, false, [room])).toMatchObject({ count: 0, confirmDeparture: true });
   });
 });

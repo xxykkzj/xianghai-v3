@@ -80,18 +80,23 @@ export function parseBatchForm(
 }
 
 export function parseReturnCount(text: string, remaining: number): number | null {
-  const result = ReturnCardsSchema.safeParse({ count: positiveCount(text) });
-  return result.success && result.data.count <= remaining ? result.data.count : null;
+  const count = positiveCount(text);
+  return count > 0 && count <= remaining ? count : null;
 }
 
 export function parseReturnForm(
-  mode: 'all' | 'partial' | 'lock', amount: string, remaining: number, disabledInLock: boolean, departureLinkIds?: string[],
+  mode: 'all' | 'partial' | 'lock', amount: string, batch: Pick<CardBatch, 'cardCount' | 'returnedCount'>, disabledInLock: boolean,
+  departures?: Pick<CardBatch['rooms'][number], 'linkId' | 'stayId' | 'stayVersion'>[],
 ): ReturnCards | null {
+  const remaining = batch.cardCount - batch.returnedCount;
   const count = mode === 'lock' ? 0 : parseReturnCount(mode === 'all' ? String(remaining) : amount, remaining);
   if (count === null) return null;
   const result = ReturnCardsSchema.safeParse({
-    count, ...(disabledInLock ? { markedDisabledInLock: true } : {}),
-    ...(departureLinkIds ? { confirmDeparture: true, departureLinkIds } : {}),
+    count, expectedReturnedCount: batch.returnedCount, ...(disabledInLock ? { markedDisabledInLock: true } : {}),
+    ...(departures ? {
+      confirmDeparture: true, departureLinkIds: departures.map(room => room.linkId),
+      expectedStayVersions: Object.fromEntries(departures.map(room => [room.stayId, room.stayVersion])),
+    } : {}),
   });
   return result.success ? result.data : null;
 }

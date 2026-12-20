@@ -32,18 +32,24 @@ describe('LED-04 离店范围', () => {
 });
 
 describe('LED-04 收卡请求', () => {
-  it('保留旧收卡和单独注销的请求形状，允许零张确认离店', () => {
-    expect(ReturnCardsSchema.parse({ count: 1 })).toEqual({ count: 1 });
-    expect(ReturnCardsSchema.parse({ count: 0, markedDisabledInLock: true })).toEqual({ count: 0, markedDisabledInLock: true });
-    expect(ReturnCardsSchema.parse({ count: 0, confirmDeparture: true })).toEqual({ count: 0, confirmDeparture: true });
+  const versions = { [first.linkId]: 2 };
+  it.each([
+    { count: 1 }, { count: 0, markedDisabledInLock: true },
+    { count: 0, confirmDeparture: true, expectedStayVersions: versions },
+  ])('收卡、单独注销或零张离店 %j', input => {
+    const body = { ...input, expectedReturnedCount: 1 };
+    expect(ReturnCardsSchema.parse(body)).toEqual(body);
   });
 
   it.each([
-    { count: 0 },
-    { count: 1, confirmDeparture: false, departureLinkIds: [first.linkId] },
-    { count: 1, confirmDeparture: true, departureLinkIds: [] },
-    { count: 1, confirmDeparture: true, departureLinkIds: [first.linkId, first.linkId.toUpperCase()] },
-  ])('拒绝无操作或无效选房 %j', input => {
+    { count: 1 },
+    { count: 0, expectedReturnedCount: 0 },
+    { count: 1, expectedReturnedCount: 0, confirmDeparture: true },
+    { count: 1, expectedReturnedCount: 0, confirmDeparture: true, expectedStayVersions: {} },
+    { count: 1, expectedReturnedCount: 0, confirmDeparture: false, departureLinkIds: [first.linkId] },
+    { count: 1, expectedReturnedCount: 0, confirmDeparture: true, expectedStayVersions: versions, departureLinkIds: [] },
+    { count: 1, expectedReturnedCount: 0, confirmDeparture: true, expectedStayVersions: versions, departureLinkIds: [first.linkId, first.linkId.toUpperCase()] },
+  ])('拒绝缺版本、无操作或无效选房 %j', input => {
     expect(ReturnCardsSchema.safeParse(input).success).toBe(false);
   });
 });

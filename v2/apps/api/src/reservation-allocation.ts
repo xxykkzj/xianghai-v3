@@ -74,7 +74,7 @@ export async function releaseStay(db: ReservationTransaction, id: string, status
     actual_check_out_at: actualOut, updated_at: now, version: sql<number>`version+1` }).where('id', '=', id).execute();
   await db.insertInto('stay_event').values({ id: randomUUID(), room_stay_id: id, type: status, actor_id: actorId, reservation_event_id: eventId, details: { reason: redactSensitiveText(reason), occupantIds: ids, preservedActualHistory: preservesHistory } }).execute();
 }
-export async function commitAllocation(db: ReservationTransaction, id: string, expectedVersion: number, placements: AllocationPlacement[], actorId: string, confirmation?: CardRiskConfirmation, walkIn?: { intent: object; actualFrom: Date }): Promise<ReservationChange> {
+export async function commitAllocation(db: ReservationTransaction, id: string, expectedVersion: number, placements: AllocationPlacement[], actorId: string, confirmation?: CardRiskConfirmation, walkIn?: { intent: object; actualFrom: Date; ledgerCheckoutRooms?: ReadonlySet<string> }): Promise<ReservationChange> {
   const reservation = await lockReservation(db, id, expectedVersion, placements.map((p) => p.roomId));
   if (reservation.status !== 'ACTIVE') throw new ApiFailure(409, 'RESERVATION_STATE_CONFLICT');
   const memberIds = [...new Set(placements.flatMap((p) => p.mode === 'PERSON' ? p.memberIds : []))].sort();
@@ -87,8 +87,14 @@ export async function commitAllocation(db: ReservationTransaction, id: string, e
   if (!result.allowed) { const issue = result.issues[0]; throw new ApiFailure(409, issue?.code ?? 'ALLOCATION_CONFLICT', { issues: result.issues }); }
   const replaced = context.stays.filter((s) => s.reservationId === id && s.status === 'RESERVED' && !s.capacityRetained && !preserved.has(s.id)).map((s) => s.id);
   await requireCardsReturned(db, replaced);
-  const cardRiskConfirmation = await requireCardRiskConfirmation(db, walkIn ? 'WALK_IN' : 'ALLOCATE', walkIn?.intent ?? { id, expectedVersion, placements }, result.placements.filter(p => !p.stayId || !preserved.has(p.stayId)).map(p => ({ roomId: p.roomId, during: p.during, ...(walkIn ? { actualFrom: walkIn.actualFrom } : {}) })), confirmation);
-  await cancelPendingRoomCheckouts(db,result.placements.filter(p=>!p.stayId||!preserved.has(p.stayId)).map(p=>p.roomId));
+  const targets = result.placements.filter(p => !p.stayId || !preserved.has(p.stayId)).map(p => ({
+    roomId: p.roomId, during: p.during, ...(walkIn ? { actualFrom: walkIn.actualFrom } : {}),
+    ledgerCheckoutInProgress: walkIn?.ledgerCheckoutRooms?.has(p.roomId) === true,
+  }));
+  const cardRiskConfirmation = await requireCardRiskConfirmation(db, walkIn ? 'WALK_IN' : 'ALLOCATE',
+    walkIn?.intent ?? { id, expectedVersion, placements }, targets, confirmation);
+  // 已领取的注销无法撤回，台账提示前台重制，其余房间仍按原规则撤销排队命令。
+  await cancelPendingRoomCheckouts(db, targets.filter(t => !t.ledgerCheckoutInProgress).map(t => t.roomId));
   for (const stayId of [...new Set(replaced)].sort()) await releaseStay(db, stayId, 'REPLACED', '前台调整分房', actorId);
   const createdStayIds: string[] = [];
   for (const placement of result.placements) {
