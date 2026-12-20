@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { expect, test, type Page } from '@playwright/test';
 import {
   BuildingResponseSchema, CardBatchListSchema, CardBatchResponseSchema, FloorResponseSchema,
@@ -307,6 +308,63 @@ test('LED-03 默认在用含逾期，按用途和到期日服务端筛选', asyn
   await expect(ledger(page).getByText(marker + '新', { exact: true })).toHaveCount(0);
   await ledger(page).getByRole('combobox', { name: '状态', exact: true }).selectOption('overdue');
   await expect(batchRow(page, overdue.id)).toBeVisible();
+});
+
+test('LED-07 隐藏行可手动导入，历史批次标明来源并锁定房间关联', async ({ page }) => {
+  const ExcelJS = createRequire(new URL('../../api/package.json', import.meta.url))('exceljs') as {
+    Workbook: new () => {
+      addWorksheet(name: string): {
+        addRow(values: unknown[]): { hidden: boolean; getCell(index: number): { font: { strike: boolean } } };
+      };
+      xlsx: { writeBuffer(): Promise<Uint8Array> };
+    };
+  };
+  await reportLogin(page);
+  const number = unique('导入房号');
+  const room = await createRoom(page, '导入测试楼', number);
+  const visible = unique('可见领卡人');
+  const hidden = unique('隐藏领卡人');
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('房卡汇总');
+  sheet.addRow(['房卡汇总']);
+  sheet.addRow(['序号', '卡号', '人数/房卡数', '制卡时间', '注册/注销', '做卡人', '时效', '功能', '使用部门/使用人', '领卡人', '卡状态', '备注']);
+  sheet.addRow([1, null, 2, '2026年10月1日', '', '', '2026年10月2日', '访客', '', visible, '', number]);
+  const hiddenRow = sheet.addRow([2, null, 1, '2026年10月1日', '', '', '2026年10月2日', '访客', '', hidden, '', number]);
+  hiddenRow.hidden = true;
+  hiddenRow.getCell(12).font = { strike: true };
+
+  await page.goto('/card-ledger/import');
+  await page.getByLabel('Excel 文件').setInputFiles({
+    name: '合成房卡.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await book.xlsx.writeBuffer()),
+  });
+  await page.getByRole('button', { name: '预览', exact: true }).click();
+  await expect(page.getByText('隐藏行', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('导入第 3 行', { exact: true })).toBeChecked();
+  const includeHidden = page.getByLabel('导入第 4 行', { exact: true });
+  await expect(includeHidden).not.toBeChecked();
+  await expect(page.getByRole('button', { name: '确认导入 1 行' })).toBeEnabled();
+  await includeHidden.check();
+  await expect(page.getByRole('row').filter({ hasText: hidden })).toContainText('已撤');
+  await expect(page.getByLabel(/^第 4 行关联/)).toHaveCount(0);
+  await page.getByLabel(/^第 3 行关联/).check();
+  await page.getByRole('button', { name: '确认导入 2 行' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '已导入 2 行' })).toBeVisible();
+
+  const [batch] = await batches(page, visible, 'in_use');
+  expect(batch).toMatchObject({ rooms: [{ roomId: room.roomId }], source: 'IMPORT' });
+  expect((await batches(page, hidden, 'in_use'))[0]).toMatchObject({ rooms: [], source: 'IMPORT' });
+  await page.goto('/');
+  await findBatch(page, visible);
+  const row = batchRow(page, batch!.id);
+  await expect(row.getByText('导入', { exact: true })).toBeVisible();
+  await row.getByRole('button', { name: '详情' }).click();
+  const detail = page.getByRole('dialog', { name: '批次详情' });
+  await expect(detail.getByText('导入', { exact: true })).toBeVisible();
+  await expect(detail.getByText('历史记录，房间关联在导入时确定')).toBeVisible();
+  await expect(detail.getByText(room.label, { exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: '添加房间' })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: '移除', exact: true })).toHaveCount(0);
 });
 
 test('LED-04 另一个桌位先收回时拒绝超收并刷新未收数量', async ({ page }) => {

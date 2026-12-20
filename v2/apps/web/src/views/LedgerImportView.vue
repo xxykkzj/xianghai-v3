@@ -18,7 +18,7 @@ const previewing = ref(false);
 const page = ref(0);
 const pageSize = 30;
 const selectedRooms = ref<Record<number, string[]>>({});
-const skipped = ref(new Set<number>());
+const selectedRows = ref(new Set<number>());
 const purposeLabels = { VISITOR: '访客', GUEST: '宾客卡', GUEST_AND_LEADER: '宾客卡+班主任卡' };
 const mutation = useMutation('ledger-import', {
   commit: { schema: LedgerImportResultSchema, path: /^\/api\/card-batches\/imports\/[a-f\d-]+\/commit$/u },
@@ -29,7 +29,7 @@ const mutation = useMutation('ledger-import', {
 });
 const disabled = computed(() => previewing.value || mutation.blocked.value);
 const rows = computed(() => preview.value?.rows.slice(page.value * pageSize, (page.value + 1) * pageSize) ?? []);
-const selected = computed(() => preview.value?.rows.flatMap(row => row.data && !skipped.value.has(row.rowNumber)
+const selected = computed(() => preview.value?.rows.flatMap(row => selectedRows.value.has(row.rowNumber)
   ? [{ rowNumber: row.rowNumber, roomIds: selectedRooms.value[row.rowNumber] ?? [] }] : []) ?? []);
 const errors = computed(() => {
   const issues = mutation.failure.value?.details?.['errors'];
@@ -56,12 +56,14 @@ async function loadPreview() {
   mutation.failure.value = null;
   try {
     const body = UploadFileSchema.parse(await uploadBody(file.value, 2 * 1024 * 1024));
-    preview.value = await request('/api/card-batches/imports/preview', LedgerImportPreviewSchema, {
+    const result = await request('/api/card-batches/imports/preview', LedgerImportPreviewSchema, {
       method: 'POST', body, csrfToken, idempotencyKey: crypto.randomUUID(),
     });
     page.value = 0;
-    skipped.value = new Set();
+    selectedRows.value = new Set(result.rows.filter(row => row.data && !row.hidden && row.match !== 'duplicate')
+      .map(row => row.rowNumber));
     selectedRooms.value = {};
+    preview.value = result;
   } catch (error) { mutation.failure.value = toFailure(error); }
   finally { previewing.value = false; }
 }
@@ -109,15 +111,17 @@ async function commit() {
       </ul>
       <div v-if="rows.length" class="table-scroll" tabindex="0" aria-label="房卡导入预览">
         <table>
-          <thead><tr><th>行号</th><th>领卡记录</th><th>原备注</th><th>房号候选</th><th>跳过</th></tr></thead>
+          <thead><tr><th>行号</th><th>领卡记录</th><th>原备注</th><th>房号候选</th><th>导入</th></tr></thead>
           <tbody>
             <tr v-for="row in rows" :key="row.rowNumber">
-              <th scope="row">{{ row.rowNumber }}</th>
+              <th scope="row">{{ row.rowNumber }}<div v-if="row.hidden" class="muted">隐藏行</div></th>
               <td v-if="row.data">
                 <strong>{{ row.data.recipientName }}</strong><span v-if="row.data.teamName"> · {{ row.data.teamName }}</span>
                 <div>{{ purposeLabels[row.data.purpose] }} · {{ row.data.cardCount }} 张 · 人数未登记</div>
                 <div>制卡 {{ row.data.issuedOn }}<span v-if="row.data.issuerName"> · {{ row.data.issuerName }}</span></div>
                 <div>到期 {{ row.data.expiresOn }} · {{ row.data.needsReview ? '在用，待核对' : '已收回' }}</div>
+                <div v-if="row.match === 'duplicate'">已导入</div>
+                <div v-else-if="row.match === 'similar'">与已导入行相似</div>
               </td>
               <td v-else>有错误</td>
               <td class="remarks">{{ row.data?.remarks || '—' }}</td>
@@ -128,7 +132,7 @@ async function commit() {
                   <span v-else-if="room.state === 'unrecognized'">{{ room.text }}（未识别）</span>
                   <template v-else>
                     <label v-for="candidate in room.candidates" :key="candidate.roomId" class="room-option">
-                      <input type="checkbox" :disabled="disabled || !row.data || skipped.has(row.rowNumber)"
+                      <input type="checkbox" :disabled="disabled || !selectedRows.has(row.rowNumber)"
                         :checked="selectedRooms[row.rowNumber]?.includes(candidate.roomId) ?? false"
                         :aria-label="`第 ${row.rowNumber} 行关联 ${candidate.buildingName} ${room.text}`"
                         @change="selectRoom(row, room.roomNumber, candidate.roomId, $event)" />
@@ -138,7 +142,7 @@ async function commit() {
                 </div>
               </td>
               <td v-if="row.data">
-                <input v-model="skipped" type="checkbox" :value="row.rowNumber" :disabled="disabled" :aria-label="`跳过第 ${row.rowNumber} 行`" />
+                <input v-model="selectedRows" type="checkbox" :value="row.rowNumber" :disabled="disabled" :aria-label="`导入第 ${row.rowNumber} 行`" />
               </td>
               <td v-else>已跳过</td>
             </tr>

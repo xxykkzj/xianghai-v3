@@ -6,7 +6,7 @@ export const remainingCards = (batch: Pick<CardBatch, 'cardCount' | 'returnedCou
 
 export const headcountLabel = (headcount: CardBatch['headcount']) => headcount === null ? '未登记' : String(headcount);
 
-export function batchBadges(batch: Pick<CardBatch, 'cardCount' | 'returnedCount' | 'status' | 'needsReview'>) {
+export function batchBadges(batch: Pick<CardBatch, 'cardCount' | 'returnedCount' | 'status' | 'needsReview' | 'source'>) {
   const badges: { state: StatusToken; label: string }[] = [];
   if (remainingCards(batch) === 0) badges.push({ state: 'available', label: '已收齐' });
   else {
@@ -15,5 +15,6 @@ export function batchBadges(batch: Pick<CardBatch, 'cardCount' | 'returnedCount'
     if (badges.length === 0) badges.push({ state: 'in-house', label: '在用' });
   }
   if (batch.needsReview) badges.push({ state: 'verify', label: '待核对' });
+  if (batch.source === 'IMPORT') badges.push({ state: 'non-guest', label: '导入' });
   return badges;
 }

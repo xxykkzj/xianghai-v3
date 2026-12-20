@@ -14,7 +14,8 @@ export const LedgerImportErrorSchema = z.object({
 export const LedgerImportPreviewSchema = z.object({
   previewId: IdSchema,
   rows: z.array(z.object({
-    rowNumber, data: z.object({
+    rowNumber, hidden: z.boolean().default(false), match: z.enum(['none', 'duplicate', 'similar']).default('none'),
+    data: z.object({
       recipientName: z.string(), teamName: z.string(), issuerName: z.string(), issuedOn: BusinessDateSchema,
       expiresOn: BusinessDateSchema, purpose: z.enum(['VISITOR', 'GUEST', 'GUEST_AND_LEADER']),
       cardCount: z.int32().positive(), headcount: z.null(), cardNumbers: z.tuple([]),
