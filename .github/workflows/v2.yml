@@ -5,11 +5,18 @@ on:
     paths: ['v2/**', '.github/workflows/v2.yml']
   pull_request:
     paths: ['v2/**', '.github/workflows/v2.yml']
+
+concurrency:
+  # A shared group would also replace queued main pushes.
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Integration and e2e are slow; run them only when the change can affect them.
   changes:
     runs-on: ubuntu-latest
     outputs:
+      v2: ${{ steps.filter.outputs.v2 }}
       integration: ${{ steps.filter.outputs.integration }}
       e2e: ${{ steps.filter.outputs.e2e }}
     steps:
@@ -18,20 +25,27 @@ jobs:
         id: filter
         with:
           filters: |
+            v2:
+              - 'v2/**'
             integration:
               - 'v2/apps/api/**'
+              - 'v2/apps/miniprogram/**'
               - 'v2/packages/**'
               - 'v2/tools/**'
               - 'v2/test/**'
+              - 'v2/vitest.config.ts'
               - 'v2/pnpm-lock.yaml'
               - '.github/workflows/v2.yml'
             e2e:
               - 'v2/apps/web/**'
               - 'v2/apps/api/**'
-              - 'v2/packages/contracts/**'
-              - 'v2/packages/db/**'
+              - 'v2/packages/**'
+              - 'v2/tools/uat-data/**'
               - 'v2/test/**'
               - 'v2/playwright.config.ts'
+              - 'v2/package.json'
+              - 'v2/tsconfig*.json'
+              - 'v2/.node-version'
               - 'v2/pnpm-lock.yaml'
               - '.github/workflows/v2.yml'
   check:
@@ -46,6 +60,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
+      - run: pnpm test
+  unit-windows:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.v2 == 'true'
+    runs-on: windows-latest
+    defaults: { run: { working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: v2/package.json }
+      - uses: actions/setup-node@v4
+        with: { node-version-file: v2/.node-version, cache: pnpm, cache-dependency-path: v2/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile
       - run: pnpm test
   integration:
     needs: changes
