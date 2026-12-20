@@ -1,6 +1,11 @@
 import {expect,it} from 'vitest';
 import {StaffDeviceCommandSchema} from '@hms/contracts';
-import {issueSummary,physicalCardState,needsDeviceReconciliation,deviceErrorLabels,isConfirmedNoCard,readObservationFacts} from './command-presentation';
+import {commandErrorText,issueSummary,physicalCardState,needsDeviceReconciliation,deviceErrorLabels,isConfirmedNoCard,readObservationFacts} from './command-presentation';
+it('KEY-08 注销前卡不符提示核对记录，注销后芯片不符保留结果未知',()=>{
+ const mismatch={kind:'DISABLE',errorCode:'CARD_MISMATCH',chipSerial:null} as const;
+ expect(commandErrorText({...mismatch,outcome:'FAILED'})).toContain('卡不符或读卡不清，注销未完成');
+ expect(commandErrorText({...mismatch,outcome:'UNKNOWN',chipSerial:'SYNTH-B'})).toContain('注销结果未知');
+});
 const id='00000000-0000-4000-8000-000000000001',at='2026-10-03T00:00:00Z';
 const base=StaffDeviceCommandSchema.parse({id,deskId:id,deviceId:id,roomId:id,roomStayId:id,keyCardId:null,state:'UNKNOWN',payload:{kind:'ISSUE',lockCode:'合成锁',amount:4,issueKind:'NEW',validFrom:at,validUntil:'2026-10-06T04:00:00Z'},createdAt:at,claimedAt:at,unknownAfter:'2026-10-03T00:06:00Z',finishedAt:at,businessState:'REQUIRES_RECONCILIATION',businessError:null,result:null,cards:[],confirmedCardCount:2,unverifiedCardCount:2,allowedReissue:false});
 it('KEY-04 KEY-05 未知时用服务端确认/未核实数，不把整批或剩余猜成失败',()=>{expect(issueSummary(base)).toEqual({requested:4,confirmed:2,unverified:2,failedRemainder:null});expect(needsDeviceReconciliation(base)).toBe(true);});

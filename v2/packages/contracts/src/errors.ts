@@ -27,6 +27,7 @@ export const errorMessages = {
   ROOM_DEVICE_EXECUTION_BLOCKED: '整房门锁退房尚在执行或结果未知，请先核对设备结果。',
 
   COMMAND_NOT_CLAIMED: '此命令尚未被设备领取，不能回报执行结果。',
+  COMMAND_ISSUE_PENDING: '此住宿段已有制卡请求，请等上一批处理完并刷新，再确认是否需要增制。',
   COMMAND_RESULT_MISMATCH: '设备回报与本次命令不一致，请先读卡核对实际结果。',
   COMMAND_RESULT_CONFLICT: '此命令已有不同的执行回报，原始结果已保留，请人工核对。',
   COMMAND_RESULT_UNKNOWN: '未能确定设备是否执行完成，请先读卡核对，不要重复发卡。',

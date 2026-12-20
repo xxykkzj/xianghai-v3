@@ -11,10 +11,34 @@ import type { BridgeTransport } from '../src/transport.js';
 import { activate, device, directory, gate, lease, result } from './helpers.js';
 const directories: string[] = [];
 const setup = () => { const path = directory(); directories.push(path); const store = new BridgeStore(path); const credential = activate(store); return { path, store, credential }; };
+it('KEY-08: the simulator refuses a missing or different card without disabling the card on the encoder', async () => {
+  const adapter = normalizedSimulator(true), signal = new AbortController().signal;
+  const disable = (chipSerial: string) => adapter.execute({ kind: 'DISABLE', chipSerial }, signal);
+  const mismatch = { kind: 'DISABLE', outcome: 'FAILED', errorCode: 'CARD_MISMATCH', chipSerial: null };
+  expect(await disable('SYNTHETIC-A')).toEqual(mismatch);
+  const issued = await adapter.execute(lease().payload, signal) as Extract<DeviceCommandResult, { kind: 'ISSUE' }>;
+  const chipSerial = issued.cards.at(-1)!.chipSerial;
+  expect(await disable('SYNTHETIC-A')).toEqual(mismatch);
+  expect(await disable(chipSerial)).toEqual({ kind: 'DISABLE', outcome: 'SUCCESS', errorCode: null, chipSerial });
+  expect(await disable(chipSerial)).toEqual(mismatch);
+});
+it('KEY-08: a read interrupted before disable never authorizes the write', async () => {
+  const stop = new AbortController(), operations: string[] = [];
+  const adapter = normalizedSimulator(true, async payload => {
+    operations.push(payload.kind);
+    stop.abort();
+    return { kind: 'READ', outcome: 'SUCCESS', errorCode: null, card: {
+      chipSerial: 'SYNTHETIC-A', lockCode: 'A', validFrom: '2099-01-01T00:00:00Z', validUntil: '2099-01-02T00:00:00Z',
+    } };
+  });
+  expect(await adapter.execute({ kind: 'DISABLE', chipSerial: 'SYNTHETIC-A' }, stop.signal)).toMatchObject({ outcome: 'FAILED', errorCode: 'CARD_MISMATCH' });
+  expect(operations).toEqual(['READ']);
+});
 afterEach(() => { for (const value of directories.splice(0)) rmSync(value, { recursive: true, force: true }); });
 it('DEV-04 DEV-05 KEY-04: partial success persists before send, retries exact report body/key and does not physically repeat a duplicate claim', async () => {
   const { store, path, credential } = setup(), command = lease(), reports: { key: string; body: unknown }[] = []; let claims = 0;
-  const adapter = normalizedSimulator(true, vi.fn(async () => { expect(store.get(command.id)?.state).toBe('INFLIGHT'); return result(); }));
+  const adapter = normalizedSimulator(true, async () => { expect(store.get(command.id)?.state).toBe('INFLIGHT'); return result(); });
+  vi.spyOn(adapter, 'execute');
   const transport: BridgeTransport = { request: async (route, body, key) => {
     if (route.endsWith('heartbeat')) return { device: device(credential.deviceId) };
     if (route.endsWith('claim')) { if (++claims > 2) { runtime.stop(); return { command: null }; } return { command }; }
@@ -35,7 +59,8 @@ it('DEV-04 DEV-05: independent heartbeat progresses during physical work and STO
 });
 it('DEV-05: restart reports UNKNOWN from the journal without executing the adapter', async () => {
   const { store, path } = setup(), command = lease(); store.begin(command); store.close(); const reopened = new BridgeStore(path), credential = reopened.credentials();
-  const adapter = normalizedSimulator(true, vi.fn()), bodies: unknown[] = [];
+  const adapter = normalizedSimulator(true), bodies: unknown[] = [];
+  vi.spyOn(adapter, 'execute');
   const transport: BridgeTransport = { request: async (route, body) => { if (route.endsWith('heartbeat')) return { device: device(credential!.state === 'ACTIVE' ? credential!.deviceId : '') }; if (route.endsWith('claim')) { runtime.stop(); return { command: null }; } bodies.push(body); return { accepted: true }; } };
   const runtime: BridgeRuntime = new BridgeRuntime(reopened, transport, adapter, { testMode: true, retryMs: 1 }); await runtime.run(); expect(adapter.execute).not.toHaveBeenCalled(); expect(bodies).toEqual([{ kind: 'ISSUE', outcome: 'UNKNOWN', errorCode: 'UNKNOWN', cards: [] }]);
 });
@@ -53,7 +78,8 @@ it('DEV-02: revoked heartbeat clears credential and stops claims; disabled produ
   const reopened = new BridgeStore(path); try { expect(reopened.credentials()?.state).toBe('REVOKED'); } finally { reopened.close(); }
 });
 it('DEV-05: command lease too near server UNKNOWN is journaled but never sent to a physical adapter', async () => {
-  const { store, credential } = setup(), command = lease(); command.unknownAfter = new Date(Date.now() + 1000).toISOString(); const adapter = normalizedSimulator(true, vi.fn()); let sent = false;
+  const { store, credential } = setup(), command = lease(); command.unknownAfter = new Date(Date.now() + 1000).toISOString(); const adapter = normalizedSimulator(true); let sent = false;
+  vi.spyOn(adapter, 'execute');
   const runtime: BridgeRuntime = new BridgeRuntime(store, { request: async (route, body) => { if (route.endsWith('heartbeat')) return { device: device(credential.deviceId) }; if (route.endsWith('claim')) { if (sent) { runtime.stop(); return { command: null }; } return { command }; } expect(body).toMatchObject({ outcome: 'UNKNOWN' }); sent = true; return { accepted: true }; } }, adapter, { testMode: true, retryMs: 1 }); await runtime.run(); expect(adapter.execute).not.toHaveBeenCalled();
 });
 it('KEY-04: normalized partial cards are retained; contradictory complete success and wrong card identity become UNKNOWN', () => {
@@ -74,7 +100,8 @@ it('DEV-05: lost claim response reuses the same key; missing production adapter 
   const off: BridgeRuntime = new BridgeRuntime(second.store, { request: async (route, body) => { if (route.endsWith('heartbeat')) { expect(body).toMatchObject({ adapterState: 'OFFLINE' }); if (++beats === 2) off.stop(); return { device: device(second.credential.deviceId) }; } claims++; return { command: null }; } }, disabledAdapter, { testMode: true, heartbeatMs: 2, retryMs: 1 }); await off.run(); expect(beats).toBe(2); expect(claims).toBe(0);
 });
 it('DEV-05: a durable-storage failure closes both loops and never executes a physical adapter', async () => {
-  const { store, credential } = setup(); const adapter = normalizedSimulator(true, vi.fn());
+  const { store, credential } = setup(); const adapter = normalizedSimulator(true);
+  vi.spyOn(adapter, 'execute');
   vi.spyOn(store, 'pending').mockImplementation(() => { throw new BridgeError('STORAGE_UNAVAILABLE'); });
   const runtime = new BridgeRuntime(store, { request: async () => ({ device: device(credential.deviceId) }) }, adapter, { testMode: true, heartbeatMs: 1 });
   await expect(runtime.run()).rejects.toThrow('STORAGE_UNAVAILABLE'); expect(runtime.signal.aborted).toBe(true); expect(adapter.execute).not.toHaveBeenCalled();
