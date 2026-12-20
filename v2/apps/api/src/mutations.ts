@@ -10,13 +10,18 @@ import { ApiFailure } from './errors.js';
 import { requestHash } from './security.js';
 export interface Outcome { status: number; body: JsonValue }
 export async function idempotent(trx: Transaction<Database>, actorId: string, operation: string, key: string, input: unknown,
-  perform: () => Promise<Outcome>): Promise<Outcome> {
+  perform: () => Promise<Outcome>, resume?: (previous: Outcome) => boolean): Promise<Outcome> {
   const hash = requestHash(input);
   await sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify([actorId, operation, key])}, 0))`.execute(trx);
   const previous = await trx.selectFrom('idempotency').selectAll().where('actor_id', '=', actorId).where('operation', '=', operation).where('key', '=', key).executeTakeFirst();
   if (previous) {
     if (previous.request_hash !== hash) throw new ApiFailure(409, 'IDEMPOTENCY_CONFLICT');
-    return { status: previous.status_code, body: previous.response };
+    const receipt = { status: previous.status_code, body: previous.response };
+    if (!resume?.(receipt)) return receipt;
+    const result = await perform();
+    await trx.updateTable('idempotency').set({ response: result.body, status_code: result.status })
+      .where('actor_id', '=', actorId).where('operation', '=', operation).where('key', '=', key).execute();
+    return result;
   }
   const outcome = await perform();
   await trx.insertInto('idempotency').values({ actor_id: actorId, operation, key, request_hash: hash, response: outcome.body, status_code: outcome.status }).execute();

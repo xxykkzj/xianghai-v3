@@ -19,7 +19,20 @@ export async function requireCardIdentityAvailable(db:ReservationDatabase,input:
  let query=db.selectFrom('key_card').select(['id','room_id','room_stay_id','state']).where('state','in',['ISSUED','LOST']).where(eb=>eb.or([...(printed===undefined?[]:[eb('printed_card_number','=',printed)]),...(chip===undefined?[]:[eb('chip_serial','=',chip)])]));
  if(input.excludeCardId)query=query.where('id','!=',input.excludeCardId);
  const conflict=await query.orderBy('id').executeTakeFirst();
- if(conflict)throw new ApiFailure(409,'CARD_IDENTITY_CONFLICT',{cardId:conflict.id,roomId:conflict.room_id,stayId:conflict.room_stay_id,state:conflict.state});
+ if(conflict) {
+   const room = await db.selectFrom('room').select('number').where('id', '=', conflict.room_id).executeTakeFirstOrThrow();
+   throw new ApiFailure(409,'CARD_IDENTITY_CONFLICT',{cardId:conflict.id,roomId:conflict.room_id,roomNumber:room.number,stayId:conflict.room_stay_id,state:conflict.state});
+ }
+ if (printed === undefined) return;
+ // 分次收回没有逐卡对应关系，收齐前仍需保留所有已登记卡号。
+ const batch = await db.selectFrom('card_batch_number as n').innerJoin('card_batch as b', 'n.batch_id', 'b.id')
+   .select('b.id').where('n.printed_number', '=', printed).whereRef('b.returned_count', '<', 'b.card_count')
+   .orderBy('b.id').executeTakeFirst();
+ if (!batch) return;
+ const rooms = await db.selectFrom('card_batch_room as l').innerJoin('room as r', 'l.room_id', 'r.id')
+   .select(['r.id as roomId', 'r.number as roomNumber']).where('l.batch_id', '=', batch.id)
+   .where('l.removed_at', 'is', null).orderBy('r.id').execute();
+ throw new ApiFailure(409, 'CARD_IDENTITY_CONFLICT', { batchId: batch.id, rooms });
 }
 export function rethrowCardIdentityConflict(error:unknown):never{
  if(typeof error==='object'&&error!==null&&'code'in error&&error.code==='23505'&&'constraint'in error&&['key_card_active_printed_identity','key_card_active_chip_identity'].includes(String(error.constraint)))throw new ApiFailure(409,'CARD_IDENTITY_CONFLICT');

@@ -1,3 +1,4 @@
+import type { CardBatchTable, CardBatchRoomTable, CardBatchNumberTable } from './ledger-types.js';
 import type { EmployeeAccountTable, AccountRateTable } from './account-types.js';
 import type { LegacyImportRunTable, LegacyImportMapTable, LegacyImportDifferenceTable, ReservationRoomDemandTable } from './legacy-types.js';
 import type { OperationalRunTable, RetentionRunTable } from './operations-types.js';
@@ -54,6 +55,9 @@ export interface EnvironmentMarkerTable {
   created_at: DefaultTimestamp;
 }
 export interface Database {
+  card_batch: CardBatchTable;
+  card_batch_room: CardBatchRoomTable;
+  card_batch_number: CardBatchNumberTable;
   employee_account: EmployeeAccountTable; account_rate: AccountRateTable;
   legacy_import_run: LegacyImportRunTable; legacy_import_map: LegacyImportMapTable; legacy_import_difference: LegacyImportDifferenceTable; reservation_room_demand: ReservationRoomDemandTable;
   operational_run: OperationalRunTable; retention_run: RetentionRunTable;
