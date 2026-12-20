@@ -1,0 +1,13 @@
+{
+ admin off
+}
+:80 {
+ handle /api/* {
+  reverse_proxy app:4300
+ }
+ handle {
+  root * /srv
+  try_files {path} /index.html
+  file_server
+ }
+}
