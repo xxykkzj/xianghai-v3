@@ -11,6 +11,8 @@ import OutcomeNotice from '../components/OutcomeNotice.vue';
 import FloorPlan from '../components/FloorPlan.vue';
 import RoomState from '../components/RoomState.vue';
 import RoomClosures from '../components/RoomClosures.vue';
+import StayHistorySearch from '../components/people/StayHistorySearch.vue';
+import { canReadStayHistory } from '../history/query';
 
 type Summary = ReturnType<typeof RoomSummarySchema.parse>;
 const session = useSession();
@@ -22,6 +24,8 @@ const selected = shallowRef<Summary | null>(null);
 const detail = shallowRef<ReturnType<typeof RoomResponseSchema.parse>['room'] | null>(null);
 const problem = shallowRef<RequestFailure | null>(null); const detailProblem = shallowRef<RequestFailure | null>(null);
 const drawer = ref<HTMLElement | null>(null);
+const showingHistory = ref(false);
+watch(() => selected.value?.id, () => { showingHistory.value = false; });
 let previousFocus: HTMLElement | null = null;
 const detailLoading = ref(false);
 let detailSequence = 0; let buildingSequence = 0;
@@ -125,6 +129,10 @@ onBeforeUnmount(() => { ++buildingSequence; closeDetail(); document.body.style.o
         <p v-if="!session.has('rooms.detail.read')" class="muted">当前岗位仅可查看房态摘要。</p>
         <p v-if="detailLoading" role="status">正在读取房间详情…</p>
         <OutcomeNotice v-if="detailProblem" :failure="detailProblem" />
+        <template v-if="selected.kind === 'GUEST' && canReadStayHistory(session.has)">
+          <el-button :aria-expanded="showingHistory" @click="showingHistory = !showingHistory">{{ showingHistory ? '收起本房入住历史' : '查询本房入住历史' }}</el-button>
+          <StayHistorySearch v-if="showingHistory" :key="`${session.epoch}:${selected.id}`" :target="{ roomId: selected.id }" />
+        </template>
         <template v-if="detail && session.has('rooms.detail.read')">
           <dl class="room-properties"><dt>住宿性别</dt><dd>{{ genderLabels[detail.effectiveGenderPolicy] }}</dd><dt>床位编号</dt><dd>{{ detail.beds.map((bed) => bed.label).join('、') || '无床位' }}</dd><dt>门锁编码</dt><dd>{{ detail.lockCode || '未设置' }}</dd><dt>房间标签</dt><dd>{{ detail.tags.join('、') || '无' }}</dd></dl>
           <RoomClosures v-if="session.has('rooms.closure.manage') && detail.kind === 'GUEST'" :key="detail.id" :room="detail" :business-date="businessDate" @changed="refreshAfterClosure" />
