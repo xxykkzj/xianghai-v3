@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { expect, test, type Page } from '@playwright/test';
 import {
-  BuildingResponseSchema, CardBatchListSchema, CardBatchResponseSchema, FloorResponseSchema,
+  BuildingResponseSchema, CardBatchListSchema, CardBatchResponseSchema, createApiError, FloorResponseSchema,
   ReservationResponseSchema, RoomResponseSchema, RoomTypeResponseSchema, TaskPageSchema,
 } from '@hms/contracts';
 import { reportLogin, reportWrite } from './helpers/reports.js';
@@ -67,6 +67,9 @@ test('LED-01/02 前台直接登记跨栋同号两间房，整房入住并追溯�
   const number = unique('房号');
   const east = await createRoom(page, '东楼', number);
   const west = await createRoom(page, '西楼', number);
+  await createBatch(page, unique('旧卡未收'), {
+    rooms: [{ roomId: east.roomId }, { roomId: west.roomId }], registerOnly: true,
+  });
   await logout(page);
   await reportLogin(page, '合成前台');
   const name = unique('访客领卡');
@@ -81,6 +84,14 @@ test('LED-01/02 前台直接登记跨栋同号两间房，整房入住并追溯�
   await expect(form.getByRole('button', { name: '保存登记' })).toBeEnabled();
   await page.screenshot({ path: test.info().outputPath('shots', 'visitor-registration.png') });
   await form.getByRole('button', { name: '保存登记' }).click();
+  const risk = form.getByTestId('card-risk-confirmation');
+  const check = risk.getByRole('checkbox');
+  for (const room of [east, west]) {
+    await expect(risk.getByTestId('card-risk-room-' + room.roomId).getByRole('heading')).toHaveText('房间 ' + room.label);
+    await expect(check).toHaveAccessibleName(new RegExp(room.label));
+  }
+  await check.check();
+  await risk.getByRole('button', { name: '确认风险并继续登记房卡' }).click();
   await expect(form).toBeHidden();
   const [batch] = await batches(page, name, 'in_use');
   expect(batch).toMatchObject({ headcount: null, cardCount: 2, returnedCount: 0, cardNumbers: [], needsReview: false });
@@ -110,6 +121,7 @@ test('LED-01/02 前台直接登记跨栋同号两间房，整房入住并追溯�
   await trace.click();
   await expect(page).toHaveURL(new RegExp('/key-cards\\?stay=' + stay.id));
   await expect(page.getByTestId('key-card-list')).toContainText('NO.' + printedNumber);
+  await expect(page.getByTestId('key-card-list')).toContainText(east.label);
   await expect(page.getByRole('link', { name: '返回房卡汇总' })).toBeVisible();
 });
 
@@ -375,6 +387,24 @@ test('KEY-10 设备楼登记和加房须明确确认人工补登', async ({ page
   await addOffline.check();
   await add.click();
   await expect(detail.getByRole('listitem').filter({ hasText: second.label })).toContainText('住宿段');
+});
+
+test('R05-5 设备拦截占房后可改为只登记不占房', async ({ page }) => {
+  await reportLogin(page);
+  const room = await createRoom(page, '注销待核对楼', '101');
+  const name = unique('仅登记领卡');
+  await page.route('**/api/card-batches', route => route.fulfill({
+    status: 409, json: createApiError('ROOM_DEVICE_EXECUTION_BLOCKED', 'synthetic-checkout-blocked'),
+  }), { times: 1 });
+  await ledger(page).getByRole('button', { name: '登记房卡', exact: true }).click();
+  const form = page.getByRole('dialog', { name: '登记房卡' });
+  await form.getByLabel('领卡人').fill(name);
+  await form.getByLabel('房号', { exact: true }).fill(room.label);
+  await form.getByRole('button', { name: '保存登记' }).click();
+  await form.getByRole('button', { name: '只登记不占房' }).click();
+  await expect(form).toBeHidden();
+  const [batch] = await batches(page, name);
+  expect(batch).toMatchObject({ needsReview: true, rooms: [{ roomId: room.roomId, stayId: null }] });
 });
 
 test('LED-02 登记保存后显著提示正在注销的房号和重新制卡步骤', async ({ page }) => {

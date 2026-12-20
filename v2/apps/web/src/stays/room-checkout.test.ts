@@ -3,7 +3,7 @@ import {RoomCheckoutPreviewSchema,RoomCheckoutIntentSchema} from '@hms/contracts
 import {RequestFailure} from '../api';
 import {canDispatchRoomCheckout,prepareRoomCheckout,prepareRoomCheckoutDispatch,staleRoomCheckout,changedRoomCheckoutImpact} from './room-checkout';
 const id='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000002';
-const preview=RoomCheckoutPreviewSchema.parse({roomId:id,roomNumber:'合成房',snapshot:'a'.repeat(64),impact:{snapshot:'b'.repeat(64),otherStayCardCount:1,unboundCardCount:1},occupied:false,blocked:false,cards:[],unboundCards:[],unresolvedIssueCommandIds:[]});
+const preview=RoomCheckoutPreviewSchema.parse({roomId:id,roomNumber:'合成房',buildingName:'合成东楼',snapshot:'a'.repeat(64),impact:{snapshot:'b'.repeat(64),otherStayCardCount:1,unboundCardCount:1},occupied:false,blocked:false,cards:[],unboundCards:[],unresolvedIssueCommandIds:[]});
 const intent=RoomCheckoutIntentSchema.parse({id:other,roomId:id,version:3,sourceEventId:null,previousIntentId:null,replacementIntentId:null,retryable:false,occurrenceKind:'NOW',deskId:null,commandId:null,state:'WAITING_DESK',createdAt:'2026-10-03T00:00:00Z',completedAt:null,cancelledAt:null,completionKind:null});
 it('KEY-09 确认整房处理只提交后台快照和已执行声明，不能猜逐卡结果',()=>{
  expect(()=>prepareRoomCheckout(preview,false,'合成核对')).toThrow('明确确认');

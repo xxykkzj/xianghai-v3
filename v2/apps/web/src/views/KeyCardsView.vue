@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { roomLabel } from '../ledger/form';
 import PageHeader from '../components/ui/PageHeader.vue';
 import DataTable from '../components/ui/DataTable.vue';
 import StatusBadge from '../components/ui/StatusBadge.vue';
@@ -20,7 +21,7 @@ type Action = 'RETURN' | 'VOID' | 'LOST' | 'PRINTED_NUMBER';
 const session = useSession();
 const epoch = session.epoch;
 const columns: DataTableColumn[] = [
-  { key: 'room', label: '房号', mobile: true, width: 80 },
+  { key: 'room', label: '楼栋/房号', mobile: true, minWidth: 140 },
   { key: 'state', label: '卡状态', mobile: true, width: 110 },
   { key: 'identity', label: '原卡识别号', mobile: true, minWidth: 170 },
   { key: 'time', label: '发卡时间（北京时间）', width: 150 },
@@ -64,7 +65,7 @@ async function submit() {
   failure.value = null;
   try {
     const { card, action } = selected.value;
-    const summary = { action, roomNumber: card.roomNumber };
+    const summary = { action, roomNumber: roomLabel(card) };
     if (action === 'PRINTED_NUMBER') {
       const body = RecordCardPrintedNumberSchema.parse({ expectedVersion: card.version, printedCardNumber: printedCardNumber.value, reason: reason.value });
       await operation.run(`/api/key-cards/${card.id}/printed-number`, body, StayOperationResponseSchema, 'POST', summary);
@@ -100,7 +101,7 @@ onBeforeUnmount(() => { alive = false; ++sequence; controller?.abort(); });
     <el-form :inline="true" class="key-card-filters"><el-form-item><label class="checkbox-label"><input v-model="pendingOnly" type="checkbox" />只看待收回</label></el-form-item><el-form-item><label>房间或卡号<input v-model="search" /></label></el-form-item><el-form-item v-if="route.query['stay']"><RouterLink to="/key-cards">查看全部房卡</RouterLink></el-form-item></el-form>
     <section v-if="selected" class="stay-action-panel card-actions">
       <div class="roster-heading"><h2>{{ actionLabels[selected.action] }} · {{ cardIdentityLabel(selected.card) }}</h2><el-button :disabled="operation.blocked.value" @click="selected = null">关闭房卡办理</el-button></div>
-      <p>原房间 {{ selected.card.roomNumber }}，仅处理这一张卡。</p>
+      <p>原房间 {{ roomLabel(selected.card) }}，仅处理这一张卡。</p>
       <p v-if="!freshRead" class="verification-note">最新房卡清单尚未读取成功，请刷新核对后再登记。原请求核对入口仍保留。</p>
       <p v-else-if="!cards.some(card => card.id === selected?.card.id && card.version === selected.card.version)" class="verification-note">这张卡的记录已更新，请从清单重新选择并核对。</p>
       <template v-if="selected.action === 'PRINTED_NUMBER'">
@@ -122,7 +123,7 @@ onBeforeUnmount(() => { alive = false; ++sequence; controller?.abort(); });
       <DataTable :columns="columns" :rows="visible" :row-key="card => card.id" :row-attrs="card => ({ 'data-testid': `key-card-${card.id}` })" :actions-width="470" :loading="loading" aria-label="房卡清单" empty-text="此条件下没有房卡记录。">
         <template #empty>{{ loading ? '正在读取房卡…' : !freshRead ? '房卡清单暂时无法读取，请刷新核对。' : '此条件下没有房卡记录。' }}</template>
         <template #cell="{ row: card, column }">
-          <span v-if="column.key === 'room'">{{ card.roomNumber }}</span>
+          <span v-if="column.key === 'room'">{{ roomLabel(card) }}</span>
           <template v-else-if="column.key === 'state'"><StatusBadge :state="states[card.state]" :label="labels[card.state]" /><span v-if="card.returnRequiredAt && ['ISSUED', 'LOST'].includes(card.state)" class="pending-card">待收回</span></template>
           <h3 v-else-if="column.key === 'identity'" class="card-title">{{ cardIdentityLabel(card) }}</h3>
           <time v-else-if="column.key === 'time'" :datetime="card.issuedAt">{{ instantToShanghaiInput(card.issuedAt).replace('T', ' ') }}</time>
@@ -142,7 +143,7 @@ onBeforeUnmount(() => { alive = false; ++sequence; controller?.abort(); });
         </template>
         <template #expand="{ row: card }">
           <CardIdentity :card="card" />
-          <p>原房间 {{ card.roomNumber }} · {{ card.source === 'MANUAL' ? '人工登记' : '设备来源' }} · {{ card.issueKind === 'NEW' ? '新制' : '增制' }}</p>
+          <p>原房间 {{ roomLabel(card) }} · {{ card.source === 'MANUAL' ? '人工登记' : '设备来源' }} · {{ card.issueKind === 'NEW' ? '新制' : '增制' }}</p>
           <p>登记发卡人：{{ card.issuedByName ?? '历史未记录' }} · 发卡时间 {{ displayInstant(card.issuedAt) }}</p>
           <p>有效期 {{ displayInstant(card.validFrom) }} 至 {{ displayInstant(card.validUntil) }}</p>
           <p v-if="card.returnRequiredAt && ['ISSUED', 'LOST'].includes(card.state)" class="verification-note">待收回 · {{ card.returnRequiredReason === 'EXTEND' ? '续住后的原卡' : card.returnRequiredReason === 'MOVE' ? '换房后的原卡' : '退房后的原卡' }}</p>

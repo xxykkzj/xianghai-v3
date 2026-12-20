@@ -32,7 +32,7 @@ export async function commandFixture(page:Page,browser:Browser,options:{source?:
  async function command(id:string){return StaffDeviceCommandResponseSchema.parse(await(await staff.request.get('/api/device-commands/'+id)).json()).command;}
  async function cards(){return KeyCardsResponseSchema.parse(await(await staff.request.get('/api/key-cards?stayId='+placed.stays[0]!.id)).json()).cards;}
  async function close(){await Promise.all([staff.close(),client.dispose()]);const latest=StaySettingsResponseSchema.parse(await(await page.request.get('/api/stay-settings')).json()).settings;const {version:_old,...saved}=original;void _old;await reportWrite(page,'/stay-settings',{...saved,expectedVersion:latest.version,reason:'合成设备命令恢复有效期配置'},'PUT');}
- return{staff,desk,room,order:placed,claim,report,command,cards,close,heartbeat};
+ return{staff,desk,room,roomLabel:building.name+'/'+room.number,order:placed,claim,report,command,cards,close,heartbeat};
 }
 export async function createIssueFromUI(f:Awaited<ReturnType<typeof commandFixture>>,amount:string) {
  const page=f.staff;await page.goto('/reservations/'+f.order.id);await page.getByTestId('stay-'+f.order.stays[0]!.id).getByRole('link',{name:'设备制卡与补发',exact:true}).click();

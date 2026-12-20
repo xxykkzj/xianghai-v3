@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { roomLabel } from '../ledger/form';
 import PageHeader from '../components/ui/PageHeader.vue';
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue';
 import {useRoute} from 'vue-router';
@@ -73,7 +74,7 @@ onBeforeUnmount(()=>{document.removeEventListener('visibilitychange',visibility)
 <el-button :disabled="loading||model.operation.blocked.value||!id" @click="refresh">刷新整房记录</el-button>
 <p v-if="loading" role="status">正在核对房间、房卡与设备待办…</p>
 <template v-if="facts">
-<section class="inventory-panel"><h2>房间 {{facts.roomNumber}}</h2>
+<section class="inventory-panel"><h2>房间 {{roomLabel(facts)}}</h2>
 <p v-if="facts.occupied" class="verification-note" role="alert">这间房仍有人在住，不能办理整房门锁退房。请仅逐张处理需要收回的卡。</p>
 <p v-else-if="executionBlocked" class="verification-note" role="alert">此房间的设备操作正在执行或结果尚未确认，不能确认整房退房；请先核对实际设备结果。</p>
 <p v-else>后台当前未发现实际在住人员。提交时还会重新核对房间和卡片记录。</p>

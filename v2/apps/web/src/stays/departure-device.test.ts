@@ -8,7 +8,7 @@ import {useDepartureDevicePreview} from './departure-device';
 const mock=vi.hoisted(()=>({request:vi.fn()}));vi.mock('../api',async original=>({...await original<typeof import('../api')>(),request:mock.request}));
 const actor='00000000-0000-4000-8000-000000000001',room='00000000-0000-4000-8000-000000000002',desk='00000000-0000-4000-8000-000000000003',other='00000000-0000-4000-8000-000000000004';
 const input={operation:'CHECK_OUT',expectedVersion:3,selections:[{scope:'ROOM',stayId:actor,expectedStayVersion:4}],occurrence:{kind:'NOW'}};
-const candidate={roomId:room,roomNumber:'合成离店房',buildingId:actor,impact:{snapshot:'a'.repeat(64),otherStayCardCount:1,unboundCardCount:2}},own={id:desk,version:1,name:'合成桌位',active:true,buildingIds:[actor],staffIds:[actor]};
+const candidate={roomId:room,roomNumber:'合成离店房',buildingName:'合成东楼',buildingId:actor,impact:{snapshot:'a'.repeat(64),otherStayCardCount:1,unboundCardCount:2}},own={id:desk,version:1,name:'合成桌位',active:true,buildingIds:[actor],staffIds:[actor]};
 const scopes:ReturnType<typeof effectScope>[]=[];
 function model(){const scope=effectScope();scopes.push(scope);return scope.run(()=>useDepartureDevicePreview())!;}
 beforeEach(()=>{setActivePinia(createPinia());useSession().acceptLogin(SessionResponseSchema.parse({staff:{id:actor,name:'合成前台',status:'ACTIVE'},roles:['FRONT_DESK'],capabilities:capabilitiesForRoles(['FRONT_DESK']),csrfToken:'T'.repeat(43)}),useSession().epoch);mock.request.mockReset();mock.request.mockImplementation(async(url:string)=>url.endsWith('/departure-device-preview')?{rooms:[candidate]}:url==='/api/desks'?{desks:[own,{...own,id:other,staffIds:[other]}]}:{devices:[]});});

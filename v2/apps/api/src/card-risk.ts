@@ -7,11 +7,18 @@ import { ApiFailure } from './errors.js';
 import { requestHash } from './security.js';
 
 export interface CardRiskTarget { roomId: string; during: DateInterval; normalStayId?: string; actualFrom?: Date; ledgerCheckoutInProgress?: boolean }
-/** Caller holds affected rooms before desk/device/command locks. Success stays fenced until its captured physical facts are applied. UNKNOWN remains fenced even after a report. */
+// 结果未知即使已回报也不能放行，成功则要等业务落账。
+export function blockingRoomCheckouts(db: ReservationDatabase, roomIds: readonly string[]) {
+  return db.selectFrom('device_command').where('room_id', 'in', [...new Set(roomIds)])
+    .where('kind', '=', 'CHECKOUT').where(eb => eb.or([
+      eb('state', 'in', ['CLAIMED', 'UNKNOWN']),
+      eb.and([eb('state', '=', 'SUCCEEDED'), eb('business_applied_at', 'is', null)]),
+    ]));
+}
+
 export async function requireRoomDeviceFence(db: ReservationDatabase, roomIds: readonly string[]): Promise<void> {
   if (!roomIds.length) return;
-  const commands = await db.selectFrom('device_command').select(['id', 'room_id']).where('room_id', 'in', [...new Set(roomIds)])
-    .where('kind', '=', 'CHECKOUT').where(eb => eb.or([eb('state', 'in', ['CLAIMED', 'UNKNOWN']), eb.and([eb('state', '=', 'SUCCEEDED'), eb('business_applied_at', 'is', null)])])).orderBy('id').execute();
+  const commands = await blockingRoomCheckouts(db, roomIds).select(['id', 'room_id']).orderBy('id').execute();
   if (commands.length) throw new ApiFailure(409, 'ROOM_DEVICE_EXECUTION_BLOCKED', { roomIds: [...new Set(commands.map(c => c.room_id!))], commandIds: commands.map(c => c.id) });
 }
 export function cardRiskIntent<T extends object>(input: T): Omit<T, 'cardRiskConfirmation'> {
@@ -43,7 +50,8 @@ export async function buildCardRiskSnapshot(db: ReservationDatabase, action: Car
     db.selectFrom('device_command_card as p').innerJoin('device_command as c', 'c.id', 'p.command_id').select(['p.command_id', 'p.ordinal', 'p.chip_serial', 'p.binding_error', 'c.room_id',
       sql<Date>`lower(p.valid)`.as('valid_from'), sql<Date>`upper(p.valid)`.as('valid_until')]).where('c.room_id', 'in', roomIds).where('p.key_card_id', 'is', null).where('p.voided_at', 'is', null).where(sql<Date>`upper(p.valid)`, '>', now).orderBy('p.command_id').orderBy('p.ordinal').execute(),
     db.selectFrom('device_command').select(['id', 'room_id', 'state', 'payload']).where('room_id', 'in', roomIds).where('kind', '=', 'ISSUE').where('state', 'in', ['CLAIMED', 'UNKNOWN']).orderBy('id').execute(),
-    db.selectFrom('room').select(['id', 'number']).where('id', 'in', roomIds).orderBy('id').execute(),
+    db.selectFrom('room as r').innerJoin('building as b', 'b.id', 'r.building_id')
+      .select(['r.id', 'r.number', 'b.name as buildingName']).where('r.id', 'in', roomIds).orderBy('r.id').execute(),
     db.selectFrom('room_stay as s').innerJoin('reservation as r', 'r.id', 's.reservation_id').select('s.room_id').where('s.room_id', 'in', roomIds)
       .where('s.actual_check_in_at', 'is not', null).where('s.actual_check_out_at', 'is', null)
       .where(eb => eb.or([eb('r.mode', '=', 'ROOM_BLOCK'), eb.exists(eb.selectFrom('room_stay_occupant as o').select('o.id').whereRef('o.room_stay_id', '=', 's.id').where('o.actual_check_in_at', 'is not', null).where('o.actual_check_out_at', 'is', null).where('o.release_kind', 'is', null))])).execute(),
@@ -66,7 +74,7 @@ export async function buildCardRiskSnapshot(db: ReservationDatabase, action: Car
     }
     if (!batchFacts.length && !cardFacts.length && !unboundCards.length && !commandFacts.length) continue;
     const inUse = occupied.some(o => o.room_id === room.id);
-    riskRooms.push({ roomId: room.id, roomNumber: redactSensitiveText(room.number), cards: cardFacts, ...(batchFacts.length ? { batches: batchFacts } : {}), unboundCards, commands: commandFacts, occupied: inUse,
+    riskRooms.push({ roomId: room.id, roomNumber: redactSensitiveText(room.number), buildingName: redactSensitiveText(room.buildingName), cards: cardFacts, ...(batchFacts.length ? { batches: batchFacts } : {}), unboundCards, commands: commandFacts, occupied: inUse,
       remedy: inUse ? '同房还有人在住，请先核对并收回或逐张注销旧卡；此时不能在必达软件里办理整房退房。' : '请先核对并收回或逐张注销旧卡；确认房间无人后，可在必达软件里对这间房办理退房，使未收回的卡失效。' });
   }
   if (!riskRooms.length) return null;

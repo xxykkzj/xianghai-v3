@@ -186,7 +186,7 @@ async function handleConflict(failure: RequestFailure | null) {
   } else if (occupationAttempt) {
     if (failure.code === 'CARD_MODE_UNAVAILABLE') allowManualFallback.value = true;
     canRegisterOnly.value = ['ALLOCATION_CONFLICT', 'ALLOCATION_CLOSED', 'ALLOCATION_GENDER', 'ALLOCATION_CAPACITY',
-      'STAY_CLEANING_REQUIRED', 'CARD_VALIDITY_INVALID'].includes(failure.code);
+      'STAY_CLEANING_REQUIRED', 'CARD_VALIDITY_INVALID', 'ROOM_DEVICE_EXECUTION_BLOCKED'].includes(failure.code);
   } else if (mode.value === 'detail' && failure.code === 'CARD_RETURN_REQUIRED') {
     roomClearanceRequired.value = true;
   }
