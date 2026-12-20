@@ -2,7 +2,6 @@ import { AccountController } from './account-controller.js';
 import { UatPasswordController } from './uat-password-controller.js';
 import { PeopleController } from './people-controller.js';
 import { BlacklistController } from './blacklist-controller.js';
-import { DeviceMoveController } from './device-move-controller.js';
 import { RoomCheckoutController } from './room-checkout-controller.js';
 import { DeviceCommandController } from './device-command-controller.js';
 import { BridgeController, DeviceController } from './device-controller.js';
@@ -33,7 +32,7 @@ import { AccessGuard } from './guard.js';
 import { ApiErrorFilter } from './error-filter.js';
 import { assertControllerPolicies } from './policy.js';
 import { LedgerImportController } from './ledger-import-controller.js';
-export const productionControllers = [AccountController,UatPasswordController, PeopleController,BlacklistController,DeviceMoveController,RoomCheckoutController, DeviceCommandController, DeviceController, BridgeController, ReportController, ApprovalController, NotificationController, DingTalkController, HousekeepingController, MiniHousekeepingController, WechatController, MiniIdentityController, TeamController, FoundationController, InventoryController, InventoryImportController, LedgerController, LedgerImportController, ReservationController, StayController];
+export const productionControllers = [AccountController,UatPasswordController, PeopleController,BlacklistController,RoomCheckoutController, DeviceCommandController, DeviceController, BridgeController, ReportController, ApprovalController, NotificationController, DingTalkController, HousekeepingController, MiniHousekeepingController, WechatController, MiniIdentityController, TeamController, FoundationController, InventoryController, InventoryImportController, LedgerController, LedgerImportController, ReservationController, StayController];
 export interface ApplicationOptions extends RuntimeOptions { inventoryFacts?: InventoryFactsSource; controllers?: Type<unknown>[]; providers?: Provider[] }
 export async function createApplication(options: ApplicationOptions) {
   const controllers = [...productionControllers, ...(options.controllers ?? [])];

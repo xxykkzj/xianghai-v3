@@ -30,7 +30,7 @@ const managementPages = [
     ['/inventory', '房源维护'],
     ['/inventory/import', '校验后再导入'],
     ['/team-categories', '团队类别'],
-    ['/stay-settings', '住宿规则'],
+    ['/stay-settings', '房卡失效时间'],
     ['/staff', '员工与岗位'],
     ['/wechat-bindings', '微信绑定'],
     ['/notifications', '通知中心'],
@@ -116,7 +116,7 @@ test('静态工作页验收清单覆盖当前原始路由', async () => {
         .filter(path => !omitted.has(path) && !path.includes(':'));
     expect(paths.sort()).toEqual([
         ...frontPages.map(page => page[0]), ...managementPages.map(page => page[0]),
-        '/my', '/accounts', '/device-move-preparations/new',
+        '/my', '/accounts',
     ].sort());
 });
 
@@ -210,10 +210,6 @@ for (const role of roles) {
                     await expectPageHeader(page, path, title);
                 });
             }
-            test.info().annotations.push({
-                type: 'device-coverage',
-                description: 'design-devices.spec.ts separately accepts DeviceCommandView, DeviceMoveCreateView and DeviceMovePreparationView at 1440/390px with persisted in-house stays, a READY synthetic bridge and successful physical-card results. No missing-record UUID is counted as successful coverage.',
-            });
         });
     }
 }

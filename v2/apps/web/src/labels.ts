@@ -11,7 +11,7 @@ export const capabilityLabels: Record<string, string> = {
   'inventory.manage': '维护与导入房源',
   'reservations.read': '查看预订与名单',
   'reservations.manage': '保存预订、分房、住宿操作与人工房卡',
-  'stay.settings.manage': '管理未到与逾期住宿规则',
+  'stay.settings.manage': '管理房卡失效时间',
   'blacklist.clearance': '附理由处理黑名单入住放行',
   'session.read': '查看自己的会话与岗位',
   'staff.read': '查看员工与岗位',

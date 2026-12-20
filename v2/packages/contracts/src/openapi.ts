@@ -172,12 +172,12 @@ const stayPaths = {
   '/api/key-cards/{cardId}/record-return': { post: stayWrite('recordCardReturn', 'RecordCardReturn', 'StayOperationResponse', [uuidParameter('cardId')]) },
   '/api/key-cards/{cardId}/record-void': { post: stayWrite('recordCardVoid', 'RecordCardVoid', 'StayOperationResponse', [uuidParameter('cardId')]) },
   '/api/key-cards/{cardId}/record-lost': { post: stayWrite('recordCardLost', 'RecordCardLost', 'StayOperationResponse', [uuidParameter('cardId')]) },
-  '/api/stay-settings': { get: reservationRead('readStaySettings', 'reservations.read', 'StaySettingsResponse'), put: { ...reservationWrite('updateStaySettings', 'stay.settings.manage', 'UpdateStaySettings', 'StaySettingsResponse', '200', []), description: '管理员版本控制配置；默认北京时间22:00未到处理开启、逾期自动退房关闭。人工卡使用明确录入的有效期；无配置不推定中午截止。' } },
+  '/api/stay-settings': { get: reservationRead('readStaySettings', 'reservations.read', 'StaySettingsResponse'), put: { ...reservationWrite('updateStaySettings', 'stay.settings.manage', 'UpdateStaySettings', 'StaySettingsResponse', '200', []), description: '管理员设置房卡离店失效时刻（北京时间）。人工卡使用明确录入的有效期；无配置不推定中午截止。' } },
   '/api/stay-worklist': { get: { ...reservationRead('readStayWorklist', 'reservations.read', 'StayWorklistResponse', [
     { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
     { name: 'after', in: 'query', schema: { type: 'string', maxLength: 1024 } },
-    { name: 'kind', in: 'query', schema: { type: 'string', enum: ['ARRIVAL', 'DEPARTURE', 'OVERDUE', 'NO_SHOW_BLOCKED', 'PENDING_RETURN'] } },
-  ]), description: '先筛选实际待办，再按住宿段、类别、人员稳定分页；PERSON逐人显示受保护历史姓名，按房预约人数未登记。游标绑定业务日、规则版本、筛选和每页数量；改变后须刷新。' } },
+    { name: 'kind', in: 'query', schema: { type: 'string', enum: ['ARRIVAL', 'DEPARTURE', 'OVERDUE', 'PENDING_RETURN'] } },
+  ]), description: '先筛选实际待办，再按住宿段、类别、人员稳定分页；PERSON逐人显示受保护历史姓名，按房预约人数未登记。游标绑定业务日、筛选和每页数量；改变后须刷新。' } },
 };
 const staySchemas = {
   CheckIn: jsonSchema(stays.CheckInSchema), CheckOut: jsonSchema(stays.CheckOutSchema), ExtendStay: jsonSchema(stays.ExtendStaySchema), MoveStay: jsonSchema(stays.MoveStaySchema),
@@ -399,7 +399,7 @@ export const openApiDocument = {
         { name: 'after', in: 'query', required: false, description: '本实体上一页的最后一条审计 ID。', schema: { type: 'string', format: 'uuid' } }],
       responses: { '200': response('AuditPage', '最多 100 条脱敏审计，下一页游标为空表示结束。'), ...errors } } },
     '/api/operations/health': { get: { operationId: 'readOperationsHealth', tags: ['IAM-02', 'OPS-04', 'OPS-06'], 'x-capability': 'audit.read', 'x-allowed-roles': ['ADMIN'],
-      security: protectedSecurity, responses: { '200': response('OperationsHealth', '按状态分组的发件箱条数及未解决住宿规则失败数量、最近发生时间；不含原始异常。'), ...errors } } },
+      security: protectedSecurity, responses: { '200': response('OperationsHealth', '备份、恢复状态和按状态分组的发件箱条数。'), ...errors } } },
   },
   components: {
     securitySchemes: {

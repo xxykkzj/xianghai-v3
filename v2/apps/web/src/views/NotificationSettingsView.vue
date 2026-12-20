@@ -192,7 +192,7 @@ onBeforeUnmount(() => {
         <section class="inventory-panel">
             <h2>安全通知模板</h2>
             <p v-pre>
-                可用变量：订单编号 {{ reservationReference }}、房号 {{ roomNumber }}、规则名 {{ ruleName }}、状态
+                可用变量：订单编号 {{ reservationReference }}、房号 {{ roomNumber }}、状态
                 {{ status }}、系统内链接 {{ internalLink }}、脱敏电话 {{ maskedPhone }}。
             </p>
             <p>不提供证件号码变量，不配置外部群机器人地址。预览仅使用合成资料，不实际发通知。</p>

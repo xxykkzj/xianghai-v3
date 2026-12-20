@@ -1,6 +1,5 @@
 import { expireDeviceCommandClaims } from './device-command-expiry.js';
 import { configureDeviceResultTransaction, type DeviceResultApplyOptions } from './device-result-transaction.js';
-import { MoveCommandContextSchema, validatePendingDeviceMove, applyDeviceMoveResult, deviceCommandRooms } from './device-move.js';
 import { validatePendingRoomCheckout, applyRoomCheckoutResult, cancelPendingRoomCheckouts } from './room-checkout.js';
 import { randomUUID } from 'node:crypto';
 import { sql, type Kysely, type Selectable, type Transaction } from 'kysely';
@@ -122,7 +121,6 @@ export async function createDeviceCommand(db:Tx,actorId:string,input:CreateDevic
 /** Room locks serialize issuance with stay changes and business binding. */
 export async function validatePendingDeviceCommand(db:Tx,command:Command):Promise<void> {
  if(command.kind==='CHECKOUT')return validatePendingRoomCheckout(db,command);
- if(MoveCommandContextSchema.safeParse(command.context).success)return validatePendingDeviceMove(db,command);
  const payload=DeviceCommandPayloadSchema.parse(command.payload);const room=command.room_id?await roomDetails(db,command.room_id):null;
  if(command.kind==='ISSUE'&&payload.kind==='ISSUE') { const context=issueContext.safeParse(command.context);if(!context.success||!command.room_stay_id)changed();const facts=await issueFacts(db,command.room_stay_id,command.id);
   if(facts.stay.room_id!==command.room_id||facts.stay.version!==context.data.stayVersion||facts.stay.during!==context.data.during||facts.expiry!==context.data.expiryLocalTime||facts.room.lock_code!==payload.lockCode||facts.issueKind!==payload.issueKind||facts.validFrom!==payload.validFrom||facts.validUntil!==payload.validUntil)changed();
@@ -134,7 +132,7 @@ export async function validatePendingDeviceCommand(db:Tx,command:Command):Promis
 }
 export async function authorizeOwnDeviceCommand(db:Tx,actorId:string,id:string) {
  const command=await db.selectFrom('device_command').selectAll().where('id','=',id).where('actor_id','=',actorId).executeTakeFirst();if(!command)throw new ApiFailure(404,'NOT_FOUND');
- const rooms=await deviceCommandRooms(db,command);const read=command.kind==='READ'?await db.selectFrom('device_command_result').select('result').where('command_id','=',id).executeTakeFirst():undefined;
+ const rooms=command.room_id?[command.room_id]:[];const read=command.kind==='READ'?await db.selectFrom('device_command_result').select('result').where('command_id','=',id).executeTakeFirst():undefined;
  const result=read?DeviceCommandResultSchema.parse(read.result):null;
  const codes=result?readLockCodes(result):[];if(codes.length) { const matches=await db.selectFrom('room').select('id').where('lock_code','in',codes).execute();rooms.push(...matches.map(r=>r.id)); }
  if(rooms.length)await lockReservationRooms(db,rooms);await requireDeskCommandAccess(db,actorId,command.desk_id);
@@ -180,7 +178,7 @@ export async function deviceCommandReceipt(runtime:Runtime,request:FastifyReques
 }
 /** Physical facts commit in the broker first. Business binding never rewrites or deletes them. */
 export async function applyDeviceCommandResult(db:Db,commandId:string,options:DeviceResultApplyOptions={}):Promise<void> {
- const initial=await db.selectFrom('device_command').selectAll().where('id','=',commandId).executeTakeFirst();if(!initial)return;if(initial.kind==='CHECKOUT')return applyRoomCheckoutResult(db,commandId,options);if(MoveCommandContextSchema.safeParse(initial.context).success)return applyDeviceMoveResult(db,commandId,options);
+ const initial=await db.selectFrom('device_command').selectAll().where('id','=',commandId).executeTakeFirst();if(!initial)return;if(initial.kind==='CHECKOUT')return applyRoomCheckoutResult(db,commandId,options);
  await db.transaction().execute(async tx=>{
   await configureDeviceResultTransaction(tx,options);
   await tx.selectFrom('staff').select('id').where('id','=',initial.actor_id).forShare().execute();if(initial.room_id)await lockReservationRooms(tx,[initial.room_id]);

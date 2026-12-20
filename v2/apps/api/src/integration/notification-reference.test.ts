@@ -26,28 +26,24 @@ beforeAll(async () => {
   await application.runtime.db.insertInto('task').values({ id: taskId, room_id: room.room, type: 'MAINTENANCE', description: '合成维修通知' }).execute();
 });
 afterAll(async () => { if (application) { await application.runtime.db.deleteFrom('notification_settings').execute(); await application.close(); } });
-const cases: { topic: NotificationTopic; eventTopic: string; kind: 'RESERVATION' | 'TASK' | 'APPROVAL' | 'PAYLOAD' }[] = [
+const cases: { topic: NotificationTopic; eventTopic: string; kind: 'RESERVATION' | 'TASK' | 'APPROVAL' }[] = [
   { topic: 'CHECK_IN', eventTopic: 'reservation.stays.checked_in', kind: 'RESERVATION' },
   { topic: 'CLEANING', eventTopic: 'reservation.stays.checked_out', kind: 'RESERVATION' },
   { topic: 'MAINTENANCE', eventTopic: 'task.create', kind: 'TASK' },
   { topic: 'APPROVAL_ATTENTION', eventTopic: 'approval.attention', kind: 'APPROVAL' },
-  { topic: 'NO_SHOW', eventTopic: 'stay.rule.no_show', kind: 'RESERVATION' },
-  { topic: 'OVERDUE', eventTopic: 'stay.rule.overdue', kind: 'RESERVATION' },
-  { topic: 'RULE_FAILURE', eventTopic: 'stay.rule.failed', kind: 'PAYLOAD' },
 ];
 for (const { topic, eventTopic, kind } of cases) {
 it(`NTF-01 NTF-03 M7-R1 ${topic}: fixed UUID survives database facts, provider delivery and real HTTP list/detail`, async () => {
   const id = randomUUID();
   const payload = kind === 'RESERVATION' ? { entityType: 'reservation', entityId: reservationId }
-    : kind === 'TASK' ? { taskId } : kind === 'APPROVAL' ? { approvalId, instanceReference: reference }
-    : { reservationReference: reference, ruleName: '逾期处理' };
+    : kind === 'TASK' ? { taskId } : { approvalId, instanceReference: reference };
   await application.runtime.db.insertInto('outbox').values({ id, topic: eventTopic, payload, last_error: null, completed_at: null }).execute();
   const before = provider.submissions().length;
   await deliverOutbox(application.runtime, id);
   const afterSend = await application.runtime.db.selectFrom('outbox').select(['state', 'last_error']).where('id', '=', id).executeTakeFirstOrThrow();
   expect(afterSend).toEqual({ state: 'PENDING', last_error: null });
   const sent = provider.submissions().at(-1)!; expect(provider.submissions()).toHaveLength(before + 1);
-  const link = kind === 'RESERVATION' ? `/reservations/${reservationId}` : kind === 'TASK' ? `/tasks/${taskId}` : kind === 'APPROVAL' ? `/approvals/${approvalId}` : `/notifications/${id}`;
+  const link = kind === 'RESERVATION' ? `/reservations/${reservationId}` : kind === 'TASK' ? `/tasks/${taskId}` : `/approvals/${approvalId}`;
   expect(sent.text).toContain(link);
   if (!['CLEANING', 'MAINTENANCE'].includes(topic)) expect(sent.text).toContain(reference);
   await deliverOutbox(application.runtime, id); await deliverOutbox(application.runtime, id);

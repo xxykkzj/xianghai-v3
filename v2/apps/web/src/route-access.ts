@@ -7,7 +7,6 @@ export function canVisit(path: string, has: (capability: Capability) => boolean)
     if (path === '/people/new') return has('people.manage');
     if (path.startsWith('/people')) return has('people.read');
     if (path.startsWith('/blacklists')) return has('blacklist.manage');
-    if (path.startsWith('/device-move-preparations')) return has('devices.commands') && has('reservations.manage');
     if (path.startsWith('/device-commands')) return has('devices.commands');
     if (path === '/devices') return has('devices.read');
     if (path.startsWith('/reports')) return has('reports.read');

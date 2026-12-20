@@ -2,7 +2,6 @@ import { startDeviceResultRecoveryWorker } from './device-result-recovery.js';
 import { personalDataConfig } from './personal-data.js';
 import { bootstrapDevelopment } from '@hms/uat-data';
 import { createDevelopmentApplication } from './dev-application.js';
-import { startStayRuleWorker } from './stay-rules.js';
 import { startApprovalStream } from './approval-stream.js';
 import { startApprovalWorker } from './approval-backfills.js';
 import { startOutboxWorker } from './outbox.js';
@@ -15,7 +14,6 @@ try {
     personalData: personalDataConfig(), origin: process.env['V2_DEV_ORIGIN'] ?? 'http://127.0.0.1:5173', secureCookies: false, scheduledJobs: true,
     developmentKey: requiredEnvironment('V2_DEV_SESSION_KEY'), logSink: safeLog });
   await startOutboxWorker(handle.runtime);
-  await startStayRuleWorker(handle.runtime);
   await startDeviceResultRecoveryWorker(handle.runtime);
   await startApprovalWorker(handle.runtime);
   const stream = handle.runtime.approvals?.stream ? startApprovalStream(handle.runtime) : undefined;

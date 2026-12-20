@@ -31,7 +31,7 @@ function fieldNames(names: readonly string[]): ReadonlySet<string> {
   return new Set(names.flatMap(name => [name, name.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`)]));
 }
 const uuidFields = fieldNames([
-  'preparationId', 'sourceStayId', 'sourceRoomId', 'targetStayId', 'targetRoomId',
+  'sourceStayId', 'sourceRoomId', 'targetStayId', 'targetRoomId',
   'intentId', 'sourceEventId', 'roomStayId', 'readCommandId', 'cardId',
   'deskId', 'deviceId', 'pairingId', 'commandId', 'targetDeviceId', 'keyCardId', 'replacesCardId',
   'id', 'actorId', 'entityId', 'requestId', 'reservationId', 'roomId', 'stayId', 'occupantId', 'memberId', 'personId',

@@ -33,11 +33,11 @@ export const KeyCardSchema = z.strictObject({
 });
 export const KeyCardsResponseSchema = z.strictObject({ cards: z.array(KeyCardSchema).max(2000) });
 export const LocalTimeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, '请填写有效的北京时间 HH:mm。');
-const SettingsFields = { noShowEnabled: z.boolean(), noShowLocalTime: LocalTimeSchema, overdueAutoCheckoutEnabled: z.boolean(), cardExpiryLocalTime: LocalTimeSchema.nullable() };
+const SettingsFields = { cardExpiryLocalTime: LocalTimeSchema.nullable() };
 export const StaySettingsSchema = z.strictObject({ version: VersionSchema, ...SettingsFields });
 export const UpdateStaySettingsSchema = z.strictObject({ expectedVersion: VersionSchema, ...SettingsFields, reason: StayReasonSchema });
 export const StaySettingsResponseSchema = z.strictObject({ settings: StaySettingsSchema });
-export const StayWorkKindSchema = z.enum(['ARRIVAL', 'DEPARTURE', 'OVERDUE', 'NO_SHOW_BLOCKED', 'PENDING_RETURN']);
+export const StayWorkKindSchema = z.enum(['ARRIVAL', 'DEPARTURE', 'OVERDUE', 'PENDING_RETURN']);
 export const StayWorklistQuerySchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   after: z.string().min(1).max(1024).regex(/^[A-Za-z0-9_-]+$/).optional(),

@@ -8,9 +8,8 @@ import type { ProviderApprovalForm } from '@hms/contracts/server';
 import { createWorkNotificationSimulator } from '@hms/simulators';
 import { createDevelopmentApplication } from '../dev-application.js';
 import { acceptApprovalEvent, processApprovalInbox } from '../approval-processing.js';
-import { runStayRules } from '../stay-rules.js';
 import { deliverOutbox } from '../outbox.js';
-import { fixture, checkin } from './stay-test-fixtures.js';
+import { fixture } from './stay-test-fixtures.js';
 import { syntheticApprovalForm, syntheticApprovalMapping } from '../../../../packages/domain/test/helpers/approval-form.js';
 
 const origin='http://127.0.0.1:5173', scopeId=randomUUID(), corpId=randomUUID();
@@ -48,14 +47,6 @@ it('NTF-01 NTF-03 STAY-01 STAY-02 HK-05 real check-in, checkout cleaning and mai
  const inKey=randomUUID();const entered=await write(`/reservations/${f.id}/stays/check-in`,{expectedVersion:1,selections:[{scope:'ROOM',stayId:f.stay,expectedStayVersion:1}],occurrence:{kind:'NOW'}},'POST',inKey);expect(entered.statusCode,entered.body).toBe(200);const state=StayOperationResponseSchema.parse(entered.json());const incoming=await eventForKey(inKey);expect(incoming.topic).toBe('reservation.stays.checked_in');await deliver(incoming.id,'CHECK_IN',`/reservations/${f.id}`,f.id);
  const outKey=randomUUID();const departed=await write(`/reservations/${f.id}/stays/check-out`,{expectedVersion:state.reservation.version,selections:[{scope:'ROOM',stayId:f.stay,expectedStayVersion:state.reservation.stays[0]!.version,capacityDisposition:'RELEASE',returnCardIds:[]}],occurrence:{kind:'NOW'}},'POST',outKey);expect(departed.statusCode,departed.body).toBe(200);expect(await app.runtime.db.selectFrom('task').select('id').where('room_id','=',f.room).where('type','=','CLEANING').execute()).toHaveLength(1);const cleaning=await eventForKey(outKey);expect(cleaning.topic).toBe('reservation.stays.checked_out');await deliver(cleaning.id,'CLEANING',`/reservations/${f.id}`,f.id);
  const room=await app.runtime.db.selectFrom('room').select(['version','number']).where('id','=',f.room).executeTakeFirstOrThrow(),repairKey=randomUUID();const repaired=await write('/tasks',{roomId:f.room,expectedRoomVersion:room.version,type:'MAINTENANCE',description:'合成房间检修',closure:null},'POST',repairKey);expect(repaired.statusCode,repaired.body).toBe(201);const repair=TaskResponseSchema.parse(repaired.json());const maintenance=await eventForKey(repairKey);expect(maintenance.topic).toBe('task.create');await deliver(maintenance.id,'MAINTENANCE',`/tasks/${repair.task.id}`,null,room.number);
-});
-it('NTF-01 NTF-03 STAY-07 STAY-08 real no-show and overdue rule producers send safe reservation links without changing notification-only occupancy',async()=>{
- await app.runtime.db.updateTable('stay_settings').set({no_show_enabled:true,no_show_local_time:'22:00',overdue_auto_checkout_enabled:false}).where('singleton','=',true).execute();
- const noShow=await fixture(),overdue=await fixture();await checkin(overdue);
- expect(await runStayRules(app.runtime,new Date('2099-06-01T14:00:00Z'),[noShow.id])).toMatchObject({failed:0,completed:1});
- expect(await runStayRules(app.runtime,new Date('2099-06-05T01:00:00Z'),[overdue.id])).toMatchObject({failed:0,completed:1});
- for(const [f,topic,raw] of [[noShow,'NO_SHOW','stay.rule.no_show'],[overdue,'OVERDUE','stay.rule.overdue']] as const){const events=await app.runtime.db.selectFrom('outbox').selectAll().where('topic','=',raw).where(sql<boolean>`payload->>'entityId' = ${f.stay}`).execute();expect(events).toHaveLength(f.occupants.length);for(const event of events)await deliver(event.id,topic,`/reservations/${f.id}`,f.id);}
- expect(await app.runtime.db.selectFrom('room_stay').select('status').where('id','=',overdue.stay).executeTakeFirstOrThrow()).toEqual({status:'IN_HOUSE'});
 });
 it('NTF-01 NTF-03 APR-04 a real invalid approval parsing pipeline durably notifies front desk without source personal data',async()=>{
  const {form}=syntheticApprovalForm([{name:'合成通知审批客',document:'',gender:'',phone:'19900000000'}]);form.instanceId=randomUUID();forms.set(form.instanceId,form);

@@ -7,7 +7,7 @@ import { useSession } from '../stores/session';
 import { RequestFailure } from '../api';
 const mocks = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('../api', async original => ({ ...(await original<typeof import('../api')>()), request: mocks.request }));
-const health = operationsHealthSchema.parse({ operations: { backup: { lastSucceededAt: null, lastAttemptAt: null, lastState: null, due: true }, restore: { lastSucceededAt: null, lastAttemptAt: null, lastState: null, due: true }, alerts: ['BACKUP_MISSING', 'RESTORE_MISSING'], automaticDeletionEnabled: false, recoveryRequired: false }, outbox: [], stayRules: { unresolvedFailures: 0, latestFailureAt: null } });
+const health = operationsHealthSchema.parse({ operations: { backup: { lastSucceededAt: null, lastAttemptAt: null, lastState: null, due: true }, restore: { lastSucceededAt: null, lastAttemptAt: null, lastState: null, due: true }, alerts: ['BACKUP_MISSING', 'RESTORE_MISSING'], automaticDeletionEnabled: false, recoveryRequired: false }, outbox: [] });
 beforeEach(() => { setActivePinia(createPinia()); useSession().session = { staff: { id: 'synthetic-admin', name: '合成管理员', status: 'ACTIVE' }, roles: ['ADMIN'], capabilities: capabilitiesForRoles(['ADMIN']), csrfToken: 'a'.repeat(32) }; mocks.request.mockReset(); });
 it('OPS-03 OPS-04 刷新失败清除上次健康状态，成功重读后显示真实结果', async () => {
  mocks.request.mockResolvedValueOnce(health).mockRejectedValueOnce(new RequestFailure('unknown', 'NETWORK_INTERRUPTED', '读取失败')).mockResolvedValueOnce(health);
@@ -27,7 +27,7 @@ it('OPS-04 IAM-04 当前审计权限消失立即清除运行资料且不发新�
  await reader.refresh(); useSession().clear(); expect(reader.value.value).toBeNull(); await reader.refresh(); expect(mocks.request).toHaveBeenCalledTimes(1); scope.stop();
 });
 it('OPS-03 OPS-04 缺失状态或未知告警不伪造健康结果', () => {
- expect(operationsHealthSchema.safeParse({ outbox: [], stayRules: health.stayRules }).success).toBe(false);
+ expect(operationsHealthSchema.safeParse({ outbox: [] }).success).toBe(false);
  expect(operationsHealthSchema.safeParse({ ...health, operations: { ...health.operations, alerts: ['UNKNOWN_PRIVATE_TEXT'] } }).success).toBe(false);
  expect(operationsHealthSchema.safeParse({ ...health, operations: { ...health.operations, automaticDeletionEnabled: true } }).success).toBe(false);
 });

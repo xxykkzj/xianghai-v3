@@ -15,21 +15,6 @@ export interface TaskSourceTable {
   occurred_at: DefaultTimestamp;
 }
 export interface StaySettingsTable {
-  singleton: Generated<boolean>; version: Generated<number>; no_show_enabled: Generated<boolean>;
-  no_show_local_time: Generated<string>; overdue_auto_checkout_enabled: Generated<boolean>;
+  singleton: Generated<boolean>; version: Generated<number>;
   card_expiry_local_time: Generated<string | null>; updated_by: Generated<string | null>; updated_at: DefaultTimestamp;
-}
-export interface StayRuleExecutionTable {
-  id: string; rule: 'NO_SHOW' | 'OVERDUE'; subject_kind: 'STAY' | 'OCCUPANT'; subject_id: string;
-  business_date: string; settings_version: number; outcome: 'APPLIED' | 'NOTIFIED' | 'BLOCKED';
-  event_id: Generated<string | null>; created_at: DefaultTimestamp;
-}
-
-/** Operational failure projection; execution outcomes remain append-only in stay_rule_execution. */
-export interface StayRuleFailureTable {
-  id: string; reservation_id: string; rule: 'NO_SHOW' | 'OVERDUE' | 'EVALUATION';
-  subject_kind: 'RESERVATION' | 'STAY' | 'OCCUPANT'; subject_id: string;
-  business_date: string; settings_version: Generated<number | null>; error_code: string;
-  first_seen_at: DefaultTimestamp; last_seen_at: DefaultTimestamp; attempts: Generated<number>;
-  resolved_at: OptionalTimestamp; notification_queued_at: OptionalTimestamp; notification_attempts: Generated<number>;
 }

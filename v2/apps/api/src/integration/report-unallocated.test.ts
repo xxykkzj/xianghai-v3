@@ -6,7 +6,6 @@ import { DashboardReportResponseSchema, ReservationResponseSchema, ReportExportR
 import { businessDateAt } from '@hms/domain';
 import { teamFixture } from './team-test-fixtures.js';
 import { reportDateOffset } from '../report-query.js';
-import { runStayRules } from '../stay-rules.js';
 let f:Awaited<ReturnType<typeof teamFixture>>;
 beforeAll(async()=>{f=await teamFixture();});afterAll(async()=>{await f?.app.close();});
 const today=()=>businessDateAt(new Date());
@@ -47,17 +46,10 @@ it('RPT-01 RPT-02 unallocated TEAM ROOM_BLOCK stays unknown regardless of roster
 
  const future=await f.read(`/reports/dashboard?date=${reportDateOffset(today(),1)}`);expect(DashboardReportResponseSchema.parse(future.json()).details.some(x=>x.metric==='PEOPLE_PENDING_ARRIVAL')).toBe(false);
 });
-it('RPT-01 STAY-07 actual 21:59/22:00 rule transition removes marked NO_SHOW, while untouched unallocated and before-mark pending remain',async()=>{
+it('RPT-01 STAY-05 excludes unused stays and keeps both assigned and unallocated pending arrivals',async()=>{
  const target=await room(),reserved=await assign(await order(),target),untouched=await order(),unused=await assign(await order(),await room());
- const original=await f.app.runtime.db.selectFrom('stay_settings').selectAll().where('singleton','=',true).executeTakeFirstOrThrow();
- try{
-  await f.app.runtime.db.updateTable('stay_settings').set({no_show_enabled:true,no_show_local_time:'22:00',overdue_auto_checkout_enabled:false}).where('singleton','=',true).execute();
   const mark=await f.write(`/reservations/${unused.id}/stays/${unused.stays[0]!.id}/unused`,{expectedVersion:unused.version,expectedStayVersion:unused.stays[0]!.version,reason:'合成纠正未使用',occurrence:{kind:'NOW'}});expect(mark.statusCode,mark.body).toBe(200);
-  const before=await runStayRules(f.app.runtime,new Date(`${today()}T21:59:59+08:00`),[reserved.id,untouched.id]);expect(before.failed).toBe(0);
-  const beforeReport=await report();expect(beforeReport.details.some(x=>x.metric==='PEOPLE_PENDING_ARRIVAL'&&x.reservationId===reserved.id)).toBe(true);
-  const after=await runStayRules(f.app.runtime,new Date(`${today()}T22:00:00+08:00`),[reserved.id,untouched.id]);expect(after.failed).toBe(0);
-  const afterReport=await report();expect(afterReport.details.some(x=>x.metric==='PEOPLE_PENDING_ARRIVAL'&&[reserved.id,unused.id].includes(x.reservationId??''))).toBe(false);
-  expect.soft(afterReport.details.some(x=>x.metric==='PEOPLE_PENDING_ARRIVAL'&&x.reservationId===untouched.id)).toBe(true);
-  expect((await f.app.runtime.db.selectFrom('room_stay_occupant').select('release_kind').where('reservation_id','=',reserved.id).execute()).map(x=>x.release_kind)).toEqual(['NO_SHOW']);
- }finally{await f.app.runtime.db.updateTable('stay_settings').set({no_show_enabled:original.no_show_enabled,no_show_local_time:original.no_show_local_time,overdue_auto_checkout_enabled:original.overdue_auto_checkout_enabled}).where('singleton','=',true).execute();}
+  const dashboard=await report();expect(dashboard.details.some(x=>x.metric==='PEOPLE_PENDING_ARRIVAL'&&x.reservationId===reserved.id)).toBe(true);
+  expect(dashboard.details.some(x=>x.metric==='PEOPLE_PENDING_ARRIVAL'&&x.reservationId===unused.id)).toBe(false);
+  expect.soft(dashboard.details.some(x=>x.metric==='PEOPLE_PENDING_ARRIVAL'&&x.reservationId===untouched.id)).toBe(true);
 });

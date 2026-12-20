@@ -1,15 +1,13 @@
 import { syntheticLabel } from '../../../../test/fixtures/synthetic-label.js';
-import { integrationPersonalDataConfig } from './personal-data-test-config.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { DeviceMovePreparationResponseSchema, DeviceMoveOperationReceiptSchema, DeskResponseSchema, CreateDevicePairingResponseSchema, PairDeviceResponseSchema, RoomCheckoutPreviewSchema, type MoveStayInput } from '@hms/contracts';
+import { DeskResponseSchema, CreateDevicePairingResponseSchema, PairDeviceResponseSchema, RoomCheckoutPreviewSchema } from '@hms/contracts';
 import { businessDateAt } from '@hms/domain';
 import type { EncryptedDraftPayload } from '@hms/domain/server';
 import { applyDeviceCommandResult } from '../device-command-business.js';
 import { claimCommandOnce, recordDeviceCommandResult } from '../device-command-broker.js';
 import { createDevelopmentApplication } from '../dev-application.js';
 import { requestHash } from '../security.js';
-import { asJson } from '../inventory-common.js';
 import { origin, staff, teamFixture } from './team-test-fixtures.js';
 
 let f: Awaited<ReturnType<typeof teamFixture>>, expiry: string | null;
@@ -50,17 +48,9 @@ async function fixture() {
   const authorization = `Device ${device.id}.${clientSecret}`;
   const heartbeat = await f.app.app.inject({ method: 'POST', url: '/api/bridge/heartbeat', headers: { authorization, 'idempotency-key': randomUUID() }, payload: { programVersion: '0.9.0', adapterState: 'READY', executingCommandId: null } });
   expect(heartbeat.statusCode, heartbeat.body).toBe(200);
-  const move: MoveStayInput = { scope: 'ROOM', expectedVersion: 1, expectedStayVersion: 1, targetRoomId: target, targetRoomVersion: 1, targetStayId: randomUUID(), allocationMode: 'EXCLUSIVE', targetManualCards: [], occurrence: { kind: 'NOW' }, reason: '合成设备换房' };
-  return { building, source, target, stay, reservation, desk, device, authorization, move, validFrom, validUntil };
+  return { building, source, target, stay, reservation, desk, device, authorization, validFrom, validUntil };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-async function prepare(value: Fixture, reason: string, key = randomUUID(), amount = 1) {
-  const body = { deskId: value.desk.id, amount, move: { ...value.move, reason } };
-  const path = `/reservations/${value.reservation}/stays/${value.stay}/device-move-preparations`;
-  const response = await f.write(path, body, f.front, 'POST', key);
-  expect(response.statusCode, response.body).toBe(201);
-  return { path, body, key, response, prep: DeviceMovePreparationResponseSchema.parse(response.json()).preparation };
-}
 async function issueResult(value: Fixture, id: string, kind: 'SUCCESS' | 'UNKNOWN', chip?: string) {
   expect((await claimCommandOnce(f.app.runtime.db, value.authorization, randomUUID(), true)).command?.id).toBe(id);
   await recordDeviceCommandResult(f.app.runtime.db, value.authorization, id, randomUUID(), { kind: 'ISSUE', outcome: kind, errorCode: kind === 'SUCCESS' ? null : 'NETWORK_TIMEOUT', cards: chip ? [{ chipSerial: chip, validFrom: value.validFrom, validUntil: value.validUntil }] : [] });
@@ -85,35 +75,6 @@ async function protectedAudit(entityId: string, action: string, reason: string, 
 async function receipt(key: string) { return f.app.runtime.db.selectFrom('idempotency').selectAll().where('key', '=', key).executeTakeFirstOrThrow(); }
 
 describe('IDC-04 OPS-01 DEV-05 device reasons use event-bound protection with real HTTP and PG', () => {
-  it('device MOVE prepare, lost-response receipt and final commit keep the original reason protected and the immutable intent unchanged', async () => {
-    const value = await fixture(), number = secret(), reason = explanation(number), prepared = await prepare(value, reason);
-    const saved = await f.app.runtime.db.selectFrom('device_move_preparation').selectAll().where('id', '=', prepared.prep.id).executeTakeFirstOrThrow();
-    const recovered = await f.read(`/device-move-operations/${prepared.key}`); expect(recovered.statusCode, recovered.body).toBe(200);
-    const read = await f.read(`/device-move-preparations/${prepared.prep.id}`); expect(read.statusCode, read.body).toBe(200);
-    clean(number, saved, prepared.response.json(), recovered.json(), read.json(), await receipt(prepared.key));
-    expect((await receipt(prepared.key)).request_hash).not.toBe(requestHash(prepared.body));
-    await protectedAudit(prepared.prep.id, 'device-move.prepared', reason);
-    await expect(f.app.runtime.db.updateTable('device_move_preparation').set({ reason_event_id: null }).where('id', '=', prepared.prep.id).execute()).rejects.toThrow();
-    expect((await f.write(prepared.path, prepared.body, f.front, 'POST', prepared.key)).json()).toEqual(prepared.response.json());
-    expect((await f.write(prepared.path, { ...prepared.body, move: { ...prepared.body.move, reason: '另一条合成理由' } }, f.front, 'POST', prepared.key)).statusCode).toBe(409);
-    await issueResult(value, prepared.prep.commandId, 'SUCCESS', randomUUID());
-    const restored = DeviceMoveOperationReceiptSchema.parse(recovered.json()); expect(restored.state).toBe('COMPLETED');
-    const current = DeviceMovePreparationResponseSchema.parse((await f.read(`/device-move-preparations/${prepared.prep.id}`)).json()).preparation;
-    const finalBody = { ...current.move, devicePreparationId: current.id }, finalKey = randomUUID();
-    for (const change of [{ reason: '不能替换原理由' }, { targetStayId: randomUUID() }, { expectedVersion: 2 }, { targetRoomVersion: 2 }]) {
-      const tampered = await f.write(`/reservations/${value.reservation}/stays/${value.stay}/move`, { ...finalBody, ...change });
-      expect(tampered.statusCode, tampered.body).toBe(409);
-    }
-    const moved = await f.write(`/reservations/${value.reservation}/stays/${value.stay}/move`, finalBody, f.front, 'POST', finalKey);
-    expect(moved.statusCode, moved.body).toBe(200);
-    expect((await f.write(`/reservations/${value.reservation}/stays/${value.stay}/move`, finalBody, f.front, 'POST', finalKey)).json()).toEqual(moved.json());
-    const operationId = moved.json<{ operation: { id: string } }>().operation.id;
-    const event = await f.app.runtime.db.selectFrom('reservation_event').selectAll().where('id', '=', operationId).executeTakeFirstOrThrow();
-    const details = event.details as unknown as { reasonProtected: EncryptedDraftPayload };
-    expect(f.app.runtime.personalData!.auditReasons.decrypt(details.reasonProtected, { eventId: event.id, actorId: staff.front })).toMatchObject({ reason });
-    clean(number, moved.json(), await receipt(finalKey), await f.app.runtime.db.selectFrom('room_stay').selectAll().where('reservation_id', '=', value.reservation).execute(), await f.app.runtime.db.selectFrom('stay_event').selectAll().where('room_stay_id', 'in', [value.stay, value.move.targetStayId]).execute(), await f.app.runtime.db.selectFrom('reservation_event').selectAll().where('reservation_id', '=', value.reservation).execute());
-  });
-
   it('ordinary unknown ISSUE registration protects arbitrary passport text in reconciliation, card event and audit while retaining same-key recovery', async () => {
     const value = await fixture(), number = secret(), reason = explanation(number);
     const created = await f.write('/device-commands', { kind: 'ISSUE', deskId: value.desk.id, roomStayId: value.stay, expectedStayVersion: 1, amount: 1 }); expect(created.statusCode, created.body).toBe(201);
@@ -127,25 +88,6 @@ describe('IDC-04 OPS-01 DEV-05 device reasons use event-bound protection with re
     expect((await receipt(key)).request_hash).not.toBe(requestHash(body));
     expect((await f.write(`/device-commands/${id}/reconciliations`, body, f.front, 'POST', key)).json()).toEqual(done.json());
     expect((await f.write(`/device-commands/${id}/reconciliations`, { ...body, reason: '不同理由仍必须冲突' }, f.front, 'POST', key)).statusCode).toBe(409);
-  });
-
-  it('MOVE pre-commit registration and consumed-card recovery protect both reason paths without changing physical facts', async () => {
-    const value = await fixture(), prepared = await prepare(value, '合成已核对换房', randomUUID(), 2); await issueResult(value, prepared.prep.commandId, 'UNKNOWN');
-    const firstNumber = secret(), firstReason = explanation(firstNumber), firstRead = await observedRead(value, value.target, randomUUID());
-    const registered = await f.write(`/device-move-preparations/${prepared.prep.id}/reconciliations`, { commandId: prepared.prep.commandId, readCommandId: firstRead, decision: 'REGISTER_CARD', reason: firstReason, confirmedPhysicalReview: true }); expect(registered.statusCode, registered.body).toBe(201);
-    clean(firstNumber, registered.json(), await f.app.runtime.db.selectFrom('device_move_reconciliation').selectAll().where('preparation_id', '=', prepared.prep.id).execute());
-    await protectedAudit(prepared.prep.id, 'device-move.reconciled', firstReason);
-    const input = { ...DeviceMovePreparationResponseSchema.parse(registered.json()).preparation.move, devicePreparationId: prepared.prep.id };
-    const preview = await f.write(`/reservations/${value.reservation}/stays/${value.stay}/move/preview`, input); expect(preview.statusCode, preview.body).toBe(200);
-    const cardRisk = preview.json<{ cardRisk: { snapshot: string } }>().cardRisk;
-    const moved = await f.write(`/reservations/${value.reservation}/stays/${value.stay}/move`, { ...input, cardRiskConfirmation: { snapshot: cardRisk.snapshot, confirmed: true } }); expect(moved.statusCode, moved.body).toBe(200);
-    const secondNumber = secret(), secondReason = explanation(secondNumber), readCommandId = await observedRead(value, value.target, randomUUID());
-    const current = DeviceMovePreparationResponseSchema.parse((await f.read(`/device-move-preparations/${prepared.prep.id}`)).json()).preparation;
-    const key = randomUUID(), body = { commandId: prepared.prep.commandId, readCommandId, expectedTargetStayVersion: current.currentTargetStayVersion, confirmedPhysicalReview: true, reason: secondReason };
-    const recovered = await f.write(`/device-move-preparations/${prepared.prep.id}/recoveries`, body, f.front, 'POST', key); expect(recovered.statusCode, recovered.body).toBe(201);
-    const cards = await f.app.runtime.db.selectFrom('key_card').selectAll().where('room_stay_id', '=', value.move.targetStayId).execute(); expect(cards).toHaveLength(2);
-    clean(secondNumber, recovered.json(), await receipt(key), await f.app.runtime.db.selectFrom('device_move_reconciliation').selectAll().where('preparation_id', '=', prepared.prep.id).execute(), await f.app.runtime.db.selectFrom('key_card_event').selectAll().where('key_card_id', 'in', cards.map(c => c.id)).execute());
-    await protectedAudit(prepared.prep.id, 'device-move.consumed-card.recovered', secondReason);
   });
 
   it('manual whole-room completion retains an encrypted reason and no plaintext card-event or recoverable receipt copy', async () => {
@@ -184,42 +126,5 @@ describe('IDC-04 OPS-01 DEV-05 device reasons use event-bound protection with re
       expect((await f.app.runtime.db.selectFrom('device').select('revoked_at').where('id', '=', value.device.id).executeTakeFirstOrThrow()).revoked_at).toBeNull();
     } finally { await app.close(); }
     const response = await f.write(`/devices/${value.device.id}/revoke`, body, f.admin, 'POST', key); expect(response.statusCode, response.body).toBe(200);
-  });
-
-  it('an unavailable old reason key makes prepared MOVE preview and final fail with uncached 503, preserving the original room and same-key retry', async () => {
-    const value = await fixture(), number = secret(), prepared = await prepare(value, explanation(number));
-    await issueResult(value, prepared.prep.commandId, 'SUCCESS', randomUUID());
-    const current = DeviceMovePreparationResponseSchema.parse((await f.read(`/device-move-preparations/${prepared.prep.id}`)).json()).preparation;
-    const body = { ...current.move, devicePreparationId: current.id }, key = randomUUID();
-    const broken = await createDevelopmentApplication({ connectionString: inject('databaseUrl'), origin, secureCookies: false, developmentKey: 'synthetic-device-reason-wrong-keys-session-key', personalData: { ...integrationPersonalDataConfig(), draftEncryptionKeys: { ...integrationPersonalDataConfig().draftEncryptionKeys, 'synthetic-v1': Buffer.alloc(32, 99) } } });
-    try {
-      for (const suffix of ['/preview', '']) {
-        const response = await broken.app.inject({ method: 'POST', url: `/api/reservations/${value.reservation}/stays/${value.stay}/move${suffix}`, payload: body, headers: { origin, cookie: f.front.cookie, 'x-csrf-token': f.front.csrf, 'idempotency-key': key } });
-        expect(response.statusCode, response.body).toBe(503); clean(number, response.json());
-        expect(await f.app.runtime.db.selectFrom('idempotency').select('key').where('key', '=', key).execute()).toEqual([]);
-      }
-      expect((await f.app.runtime.db.selectFrom('room_stay').select('status').where('id', '=', value.stay).executeTakeFirstOrThrow()).status).toBe('IN_HOUSE');
-      expect(await f.app.runtime.db.selectFrom('room_stay').select('id').where('id', '=', value.move.targetStayId).execute()).toEqual([]);
-    } finally { await broken.close(); }
-    const response = await f.write(`/reservations/${value.reservation}/stays/${value.stay}/move`, body, f.front, 'POST', key); expect(response.statusCode, response.body).toBe(200);
-  });
-
-  it('legacy prepared MOVE and successful receipt are safely projected without rewriting immutable history, and still complete the same original intent', async () => {
-    const value = await fixture(), db = f.app.runtime.db, number = secret(), reason = explanation(number), id = randomUUID(), commandId = randomUUID(), key = randomUUID();
-    const move = { ...value.move, reason }, body = { deskId: value.desk.id, amount: 1, move };
-    await db.insertInto('device_move_preparation').values({ id, actor_id: staff.front, desk_id: value.desk.id, reservation_id: value.reservation, source_stay_id: value.stay, source_room_id: value.source, target_room_id: value.target, target_stay_id: value.move.targetStayId, move: asJson(move), move_hash: requestHash(move), during: `[${businessDateAt(new Date())},${businessDateAt(new Date(Date.now() + 3 * 86400000))})`, lock_code: value.target, expiry_local_time: '12:00' }).execute();
-    await db.insertInto('device_command').values({ id: commandId, actor_id: staff.front, desk_id: value.desk.id, target_device_id: value.device.id, room_id: value.target, kind: 'ISSUE', payload: asJson({ kind: 'ISSUE', lockCode: value.target, amount: 1, issueKind: 'NEW', validFrom: value.validFrom, validUntil: value.validUntil }), context: { kind: 'MOVE', preparationId: id } }).execute();
-    await db.insertInto('device_move_command').values({ command_id: commandId, preparation_id: id }).execute();
-    const live = await f.read(`/device-move-preparations/${id}`); expect(live.statusCode, live.body).toBe(200); clean(number, live.json());
-    const preparation = DeviceMovePreparationResponseSchema.parse(live.json()).preparation;
-    const oldResponse = asJson({ preparation: { ...preparation, move } });
-    await db.insertInto('idempotency').values({ actor_id: staff.front, operation: `device-move.prepare:${value.reservation}:${value.stay}`, key, request_hash: requestHash(body), response: oldResponse, status_code: 201 }).execute();
-    const recovered = await f.read(`/device-move-operations/${key}`); expect(recovered.statusCode, recovered.body).toBe(200); clean(number, recovered.json());
-    const replay = await f.write(`/reservations/${value.reservation}/stays/${value.stay}/device-move-preparations`, body, f.front, 'POST', key); expect(replay.statusCode, replay.body).toBe(201); clean(number, replay.json());
-    expect((await receipt(key)).response).toEqual(oldResponse);
-    expect((await db.selectFrom('device_move_preparation').select('move').where('id', '=', id).executeTakeFirstOrThrow()).move).toEqual(move);
-    expect((await f.write(`/reservations/${value.reservation}/stays/${value.stay}/device-move-preparations`, { ...body, move: { ...move, reason: '不能替换历史理由' } }, f.front, 'POST', key)).statusCode).toBe(409);
-    await issueResult(value, commandId, 'SUCCESS', randomUUID());
-    const final = await f.write(`/reservations/${value.reservation}/stays/${value.stay}/move`, { ...preparation.move, devicePreparationId: id }); expect(final.statusCode, final.body).toBe(200); clean(number, final.json());
   });
 });

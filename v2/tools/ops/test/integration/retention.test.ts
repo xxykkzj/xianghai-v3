@@ -47,23 +47,19 @@ describe('OPS-04 IDC-04 controlled retention keeps operation identities and immu
   await expect(database.pool.query('DELETE FROM reservation_draft WHERE id=$1',[draft.id])).rejects.toThrow('RETENTION_TOMBSTONE_REQUIRED');
   expect((await f.app.runtime.db.selectFrom('retention_policy').select('auto_delete_enabled').executeTakeFirstOrThrow()).auto_delete_enabled).toBe(false);
  });
- it('clears expired inventory preview and only old unreferenced PNGs, preserving referenced plans and terminal outbox FK history',async()=>{
+ it('clears expired inventory preview and only old unreferenced PNGs, preserving referenced plans and terminal outbox rows',async()=>{
   const batchId=randomUUID(),unused=randomUUID(),used=randomUUID(),building=randomUUID(),floor=randomUUID();
   const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64');
   for(const id of [unused,used])await f.app.runtime.db.insertInto('plan_asset').values({id,data:bytes,digest:createHash('sha256').update(bytes).digest('hex'),content_type:'image/png',width:1,height:1,created_by:staff.admin,created_at:new Date('1900-01-01Z')}).execute();
   await f.app.runtime.db.insertInto('building').values({id:building,name:'合成清理楼'+building.replace(/[0-9-]/g,''),key_mode:'NONE'}).execute();
   await f.app.runtime.db.insertInto('floor').values({id:floor,building_id:building,name:'合成保留图层',plan_asset_id:used}).execute();
   await database.pool.query("INSERT INTO inventory_import_batch(id,actor_id,content_hash,normalized_rows,preview,expected_versions,created_at,expires_at) VALUES($1,$2,$3,$4::jsonb,'{\"rows\":[]}'::jsonb,'[]','1900-01-01','1900-12-01')",[batchId,staff.front,'c'.repeat(64),JSON.stringify([{name:'合成过期预览'}])]);
-  const reservation=await f.create({...teamPayload(),source:'FRONT_DESK'}),resolved=randomUUID(),unresolved=randomUUID();
-  await f.app.runtime.db.transaction().execute(async db=>{for(const [id,done] of [[resolved,true],[unresolved,false]] as const){
-   await db.insertInto('outbox').values({id,topic:'stay.rule.failure',payload:{reservationId:reservation.id},state:'SENT',completed_at:new Date('1900-12-01Z')}).execute();
-   await db.insertInto('stay_rule_failure').values({id,reservation_id:reservation.id,rule:'EVALUATION',subject_kind:'RESERVATION',subject_id:reservation.id,business_date:done?'1900-01-01':'1900-01-02',error_code:'SYNTHETIC_ERROR',resolved_at:done?new Date('1900-12-01Z'):null}).execute();
-  }});
+  const reservation=await f.create({...teamPayload(),source:'FRONT_DESK'}),resolved=randomUUID();
+  await f.app.runtime.db.insertInto('outbox').values({id:resolved,topic:'reservation.stays.checked_in',payload:{reservationId:reservation.id},state:'SENT',completed_at:new Date('1900-12-01Z')}).execute();
   const preview=await previewRetention(database.pool,staff.admin,cutoff,key);await applyRetention(database.pool,staff.admin,{id:preview.id,snapshot:preview.snapshot,confirmed:true},key);
   expect(await f.app.runtime.db.selectFrom('plan_asset').select('id').where('id','=',unused).execute()).toEqual([]);expect(await f.app.runtime.db.selectFrom('plan_asset').select('id').where('id','=',used).execute()).toHaveLength(1);
   expect((await f.app.runtime.db.selectFrom('inventory_import_batch').selectAll().where('id','=',batchId).executeTakeFirstOrThrow()).normalized_rows).toEqual([]);
-  expect((await f.app.runtime.db.selectFrom('outbox').select('payload').where('id','=',resolved).executeTakeFirstOrThrow()).payload).toMatchObject({retired:true});expect((await f.app.runtime.db.selectFrom('outbox').select('payload').where('id','=',unresolved).executeTakeFirstOrThrow()).payload).toEqual({reservationId:reservation.id});
-  expect(await f.app.runtime.db.selectFrom('stay_rule_failure').select('id').where('id','in',[resolved,unresolved]).execute()).toHaveLength(2);
+  expect((await f.app.runtime.db.selectFrom('outbox').select('payload').where('id','=',resolved).executeTakeFirstOrThrow()).payload).toMatchObject({retired:true});
  });
 
  it('a mid-apply failure rolls back cleared payloads and leaves the exact preview available for retry',async()=>{

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { IdSchema, VersionSchema } from './inventory.js';
 import { personalText } from './reservations.js';
 import { apiErrorSchema, isSafeApiErrorMessage } from './errors.js';
-export const NOTIFICATION_TOPICS=['CHECK_IN','CLEANING','MAINTENANCE','APPROVAL_ATTENTION','NO_SHOW','OVERDUE','RULE_FAILURE'] as const;
+export const NOTIFICATION_TOPICS=['CHECK_IN','CLEANING','MAINTENANCE','APPROVAL_ATTENTION'] as const;
 /** System references are validated structurally; UUID digit runs are not phone fields. */
 export const SystemReservationReferenceSchema = z.string().max(39).refine(value => value.startsWith('XH-') && IdSchema.safeParse(value.slice(3)).success, '订单编号格式无效。');
 export const NotificationBusinessReferenceSchema = z.string().min(1).max(200).refine(value =>
@@ -14,7 +14,7 @@ export const NotificationInternalLinkSchema = z.string().max(100).refine(value =
 export const NotificationTopicSchema=z.enum(NOTIFICATION_TOPICS);
 export const NotificationStateSchema=z.enum(['PENDING','SENT','FAILED','UNKNOWN','SKIPPED']);
 export const NotificationPhaseSchema=z.enum(['UNPREPARED','READY','SUBMITTING','AWAITING_RESULT','COMPLETE']);
-export const NOTIFICATION_TEMPLATE_VARIABLES=['reservationReference','roomNumber','ruleName','status','internalLink','maskedPhone'] as const;
+export const NOTIFICATION_TEMPLATE_VARIABLES=['reservationReference','roomNumber','status','internalLink','maskedPhone'] as const;
 export const NotificationTemplateTextSchema=personalText(2000).min(1).refine(text=>{
  const stripped=text.replace(/\{\{([A-Za-z][A-Za-z0-9]*)\}\}/g,(_match:string,key:string)=>(NOTIFICATION_TEMPLATE_VARIABLES as readonly string[]).includes(key)?'':'{');
  return !/[{}]/.test(stripped);

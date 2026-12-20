@@ -1,7 +1,7 @@
 import type { Generated } from 'kysely';
 import type { DefaultTimestamp, JsonValue } from './types.js';
 import type { OptionalTimestamp } from './inventory-types.js';
-export type NotificationTopic='CHECK_IN'|'CLEANING'|'MAINTENANCE'|'APPROVAL_ATTENTION'|'NO_SHOW'|'OVERDUE'|'RULE_FAILURE';
+export type NotificationTopic='CHECK_IN'|'CLEANING'|'MAINTENANCE'|'APPROVAL_ATTENTION';
 export type NotificationPhase='UNPREPARED'|'READY'|'SUBMITTING'|'AWAITING_RESULT'|'COMPLETE';
 export interface NotificationSettingsTable {singleton:Generated<boolean>;version:Generated<number>;recipient_staff_ids:Generated<string[]>;updated_by:Generated<string|null>;updated_at:DefaultTimestamp}
 export interface NotificationTemplateTable {topic:NotificationTopic;version:Generated<number>;enabled:Generated<boolean>;text:string;updated_by:Generated<string|null>;updated_at:DefaultTimestamp}

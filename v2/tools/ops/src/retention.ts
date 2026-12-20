@@ -17,7 +17,7 @@ async function collect(client:PoolClient,cutoff:Date,key:Uint8Array):Promise<Man
   plan_asset:'created_at<=$1 AND NOT EXISTS(SELECT 1 FROM floor f WHERE f.plan_asset_id=t.id)',
   team_roster_import_batch:'retired_at IS NULL AND expires_at<=$1',
   reservation_draft:"retired_at IS NULL AND updated_at<=$1 AND NOT EXISTS(SELECT 1 FROM team_roster_import_batch b WHERE b.draft_id=t.id AND b.retired_at IS NULL AND b.expires_at>$1)",
-  outbox:"state IN ('SENT','SKIPPED') AND completed_at<=$1 AND NOT payload ? 'retired' AND NOT EXISTS(SELECT 1 FROM stay_rule_failure f WHERE f.id=t.id AND (f.resolved_at IS NULL OR f.resolved_at>$1)) AND NOT EXISTS(SELECT 1 FROM notification_delivery d WHERE d.outbox_id=t.id AND d.phase<>'COMPLETE')",
+  outbox:"state IN ('SENT','SKIPPED') AND completed_at<=$1 AND NOT payload ? 'retired' AND NOT EXISTS(SELECT 1 FROM notification_delivery d WHERE d.outbox_id=t.id AND d.phase<>'COMPLETE')",
  };
  const entries:Entry[]=[];
  for(const table of resources){
@@ -50,7 +50,7 @@ export async function applyRetention(pool:Pool,actorId:string,input:{id:string;s
   if(run.state==='COMPLETED'){await client.query('COMMIT');return {id:input.id,state:'COMPLETED' as const,replayed:true};}
   // Explicit maintenance command fails immediately if active work holds any resource;
   // it never waits while holding partial locks against a front-desk transaction.
-  await client.query('LOCK TABLE inventory_import_batch,plan_asset,floor,team_roster_import_batch,reservation_draft,idempotency,outbox,stay_rule_failure,notification_delivery IN ACCESS EXCLUSIVE MODE NOWAIT');
+  await client.query('LOCK TABLE inventory_import_batch,plan_asset,floor,team_roster_import_batch,reservation_draft,idempotency,outbox,notification_delivery IN ACCESS EXCLUSIVE MODE NOWAIT');
   const current=await collect(client,run.cutoff,key);
   if(fingerprint(key,JSON.stringify({actorId,cutoff:run.cutoff.toISOString(),manifest:current}))!==input.snapshot)throw new Error('RETENTION_SNAPSHOT_STALE');
   await client.query("SELECT set_config('hms.retention_run',$1,true)",[input.id]);

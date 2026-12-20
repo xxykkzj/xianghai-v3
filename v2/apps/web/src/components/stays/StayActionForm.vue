@@ -14,14 +14,14 @@ import StayRoomPicker from './StayRoomPicker.vue';
 import StayIssues from './StayIssues.vue';
 import DepartureDevicePanel from './DepartureDevicePanel.vue';
 import type {DepartureDeskSelection} from '../../stays/departure-device';
-const props = defineProps<{ reservation: Reservation; stay: RoomStay; action: 'CHECK_IN'|'CHECK_OUT'|'EXTEND'|'MOVE'|'UNUSED'|'CARDS'; cards: readonly KeyCard[]; disabled: boolean; devicePreparationMode?:boolean; deviceSubmissionReady?:boolean;writeFailure?:RequestFailure|null }>();
-const emit = defineEmits<{ submit: [command: { url: string; body: unknown }]; close: []; prepareMove:[body:unknown]; targetChange:[roomId:string|null]; planChange:[] }>();
+const props = defineProps<{ reservation: Reservation; stay: RoomStay; action: 'CHECK_IN'|'CHECK_OUT'|'EXTEND'|'MOVE'|'UNUSED'|'CARDS'; cards: readonly KeyCard[]; disabled: boolean; writeFailure?:RequestFailure|null }>();
+const emit = defineEmits<{ submit: [command: { url: string; body: unknown }]; close: []; }>();
 const session = useSession();
 const scope = ref<'ROOM'|'PEOPLE'>('ROOM'); const occupantIds = ref<string[]>([]); const returnCardIds = ref<string[]>([]); const capacity = ref<''|'KEEP'|'RELEASE'>('');
 const reason = ref(''); const newTo = ref(props.stay.during.to); const backfill = ref(false); const occurredAt = ref(''); const backfillReason = ref('');
 const manualCards = ref(props.action === 'CARDS' ? [emptyManualCard()] : []);
 const deviceCheckouts=ref<DepartureDeskSelection[]>([]);
-const departureInput=computed(()=>!backfill.value&&!props.devicePreparationMode&&['CHECK_OUT','MOVE'].includes(props.action)&&!props.stay.capacityRetained&&!(props.action==='MOVE'&&target.value?.keyMode==='DEVICE')?{operation:props.action==='MOVE'?'MOVE':'CHECK_OUT',expectedVersion:props.reservation.version,selections:[{stayId:props.stay.id,expectedStayVersion:props.stay.version,scope:scope.value,...(scope.value==='PEOPLE'?{occupantIds:occupantIds.value}:{})}],occurrence:{kind:'NOW'}}:null);
+const departureInput=computed(()=>!backfill.value&&['CHECK_OUT','MOVE'].includes(props.action)&&!props.stay.capacityRetained&&!(props.action==='MOVE'&&target.value?.keyMode==='DEVICE')?{operation:props.action==='MOVE'?'MOVE':'CHECK_OUT',expectedVersion:props.reservation.version,selections:[{stayId:props.stay.id,expectedStayVersion:props.stay.version,scope:scope.value,...(scope.value==='PEOPLE'?{occupantIds:occupantIds.value}:{})}],occurrence:{kind:'NOW'}}:null);
 const target = shallowRef<{ id: string; version: number; keyMode: ReturnType<typeof BuildingSchema.parse>['keyMode'] } | null>(null);
 const allocationMode = ref(props.stay.allocationMode); const targetStayId = crypto.randomUUID();
 const preview = shallowRef<ReturnType<typeof StayPreviewResponseSchema.parse> | null>(null); const previewBody = shallowRef<unknown>(null); const checking = ref(false); const failure = shallowRef<RequestFailure | null>(null);
@@ -41,7 +41,7 @@ const roomCardsCleared = ref(false);
 const formBlocked = computed(() => props.disabled || checking.value || (requiresReason.value && !reason.value.trim()) || (scope.value === 'PEOPLE' && !occupantIds.value.length) || (chooseCapacity.value && !capacity.value) || (!!clearance.value && !roomCardsCleared.value));
 function showClearance(error: RequestFailure | null | undefined) {
   const room = roomCardsToClear(error).find(item => item.stayId === props.stay.id);
-  if (!room || props.devicePreparationMode || (props.action === 'CHECK_OUT' && scope.value !== 'ROOM')) return;
+  if (!room || (props.action === 'CHECK_OUT' && scope.value !== 'ROOM')) return;
   clearance.value = room;
   roomCardsCleared.value = false;
 }
@@ -74,10 +74,6 @@ async function check() {
 }
 function submit() {
   if (formBlocked.value) return; failure.value = null;
-  if(props.action==='MOVE'&&target.value?.keyMode==='DEVICE'){
-    if(!props.devicePreparationMode||!props.deviceSubmissionReady||backfill.value)return;
-    try{emit('prepareMove',body());}catch(error:unknown){failure.value=validation(error);}return;
-  }
   try {
     const data = body();
     if (['EXTEND','MOVE'].includes(props.action) && (!preview.value?.allowed
@@ -87,11 +83,10 @@ function submit() {
   }
   catch (error: unknown) { failure.value = validation(error); }
 }
-function changeTarget(room: typeof target.value) { target.value = room; manualCards.value = room?.keyMode === 'MANUAL' ? [emptyManualCard()] : []; emit('targetChange',room?.id??null); }
+function changeTarget(room: typeof target.value) { target.value = room; manualCards.value = room?.keyMode === 'MANUAL' ? [emptyManualCard()] : []; }
 function resetPlan() {
   ++sequence; checking.value = false; preview.value = null; previewBody.value = null;
   attemptedWrite.value = false; clearance.value = undefined; roomCardsCleared.value = false;
-  emit('planChange');
 }
 watch([scope,occupantIds,returnCardIds,capacity,reason,newTo,backfill,occurredAt,backfillReason,manualCards,target,allocationMode], resetPlan, { deep:true });
 watch(deviceCheckouts, resetPlan, { deep:true, flush:'sync' });
@@ -117,14 +112,14 @@ onBeforeUnmount(() => { ++sequence; });
     <fieldset v-if="chooseCapacity" :disabled="disabled || checking"><legend>包房最后一人离开后的容量</legend><label class="checkbox-label"><input v-model="capacity" type="radio" value="KEEP" :disabled="reservation.status === 'PARTIALLY_CANCELLED'" />保留本房预留容量</label><label class="checkbox-label"><input v-model="capacity" type="radio" value="RELEASE" />结束本房并释放容量</label><p v-if="reservation.status === 'PARTIALLY_CANCELLED'" class="muted">部分取消的订单不能在最后一人离开后继续保留包房。</p></fieldset>
     <fieldset v-if="action === 'CHECK_OUT' && outstanding.length" :disabled="disabled || checking"><legend>退房后待收回的原卡</legend><p v-if="scope === 'ROOM' || occupantIds.length === eligible.length">整房或最后一人离开后，全部未处理原卡继续保留在待收回清单。</p><template v-else><p>卡没有个人归属记录，请明确选择本次要待收回的卡；不推断持卡人。</p><label v-for="card in outstanding" :key="card.id" class="checkbox-label"><input v-model="returnCardIds" type="checkbox" :value="card.id" />{{ cardIdentityLabel(card) }} · 原房间 {{ card.roomNumber }}</label></template></fieldset>
     <label v-if="action === 'EXTEND'">新的离开日期<input v-model="newTo" type="date" :disabled="disabled || checking" /></label>
-    <div v-if="action === 'MOVE'"><StayRoomPicker :date="stay.during.from" :disabled="disabled || checking" @change="changeTarget" /><label>目标用房方式<select v-model="allocationMode" :disabled="disabled || checking"><option value="EXCLUSIVE">包房 · 空床保留</option><option value="SHARED" :disabled="reservation.mode === 'ROOM_BLOCK'">拼房 · 同性别合住</option></select></label><p v-if="target?.keyMode === 'MANUAL'" class="verification-note">目标房为人工模式：先完成真实线下制卡，再与换房一次提交。若换房拒绝或结果未知，原住宿不能视为已结束，已制实体卡须核对。</p><p v-if="target?.keyMode === 'DEVICE'" class="verification-note">设备换房先准备目标房卡，再明确确认换房；准备制卡不会结束原住宿。<RouterLink v-if="!devicePreparationMode" :to="{path:'/device-move-preparations/new',query:{reservationId:reservation.id,stayId:stay.id}}">进入设备换房准备</RouterLink></p><p v-if="devicePreparationMode && target && target.keyMode !== 'DEVICE'" class="verification-note">此入口仅用于设备目标房。人工或无门锁目标请返回原住宿办理。</p></div>
+    <div v-if="action === 'MOVE'"><StayRoomPicker :date="stay.during.from" :disabled="disabled || checking" @change="changeTarget" /><label>目标用房方式<select v-model="allocationMode" :disabled="disabled || checking"><option value="EXCLUSIVE">包房 · 空床保留</option><option value="SHARED" :disabled="reservation.mode === 'ROOM_BLOCK'">拼房 · 同性别合住</option></select></label><p v-if="target?.keyMode === 'MANUAL'" class="verification-note">目标房为人工模式：先完成真实线下制卡，再与换房一次提交。若换房拒绝或结果未知，原住宿不能视为已结束，已制实体卡须核对。</p><p v-if="target?.keyMode === 'DEVICE'" class="verification-note">暂不支持换到设备模式的房间，请另选人工登记或无门锁的房间。</p></div>
     <ManualCardsEditor v-if="action === 'CARDS' || (action === 'MOVE' && target?.keyMode === 'MANUAL')" v-model="manualCards" :disabled="disabled || checking" :replacement-options="action === 'CARDS' ? outstanding.map(card => ({ id:card.id,label:`${cardIdentityLabel(card)} · 原卡` })) : []" />
     <label v-if="requiresReason">办理原因<input v-model="reason" maxlength="500" autocomplete="off" :disabled="disabled || checking" /></label>
     <p v-if="action === 'UNUSED'" class="verification-note">{{ stay.status === 'CHECKED_OUT' ? '只更正此条历史与统计；原退房和清扫记录保留，不改变房间的新住客。' : '确认此段实际没有使用。将释放相应占用，不生成清扫；未处理房卡必须先处理。' }}</p>
     <OccurrenceFields v-model:backfill="backfill" v-model:occurred-at="occurredAt" v-model:reason="backfillReason" :disabled="disabled || checking" />
-    <DepartureDevicePanel v-if="action==='CHECK_OUT'||(action==='MOVE'&&!devicePreparationMode)" v-model="deviceCheckouts" :reservation-id="reservation.id" :input="departureInput" :write-failure="writeFailure??null" :disabled="disabled||checking"/>
-    <div v-if="action === 'EXTEND' || (action === 'MOVE' && !devicePreparationMode && target?.keyMode !== 'DEVICE')" class="form-actions"><el-button :disabled="formBlocked" :loading="checking" @click="check">{{ action === 'MOVE' ? '核查换房' : '核查续住' }}</el-button></div>
+    <DepartureDevicePanel v-if="action==='CHECK_OUT'||action==='MOVE'" v-model="deviceCheckouts" :reservation-id="reservation.id" :input="departureInput" :write-failure="writeFailure??null" :disabled="disabled||checking"/>
+    <div v-if="action === 'EXTEND' || (action === 'MOVE' && target?.keyMode !== 'DEVICE')" class="form-actions"><el-button :disabled="formBlocked" :loading="checking" @click="check">{{ action === 'MOVE' ? '核查换房' : '核查续住' }}</el-button></div>
     <section v-if="preview" data-testid="stay-preview" class="confirm-panel"><h3>{{ preview.allowed ? '方案已核查，可以确认' : '当前方案不能确认' }}</h3><StayIssues :issues="preview.issues" /><p>提交仍会核查最新事实，不改变其他未选住宿段。</p></section>
-    <slot v-if="devicePreparationMode" name="device-controls"/><p v-if="devicePreparationMode && backfill" class="verification-note">历史补记不能立即给当前门锁制卡。请返回原住宿核对历史记录。</p><div v-if="devicePreparationMode" class="form-actions"><el-button type="primary" :disabled="formBlocked || !deviceSubmissionReady || target?.keyMode !== 'DEVICE' || backfill" @click="submit">提交目标房制卡准备</el-button></div><div v-else class="form-actions"><el-button v-if="!['EXTEND','MOVE'].includes(action) || (preview?.allowed && target?.keyMode !== 'DEVICE')" type="primary" :disabled="formBlocked" @click="submit">{{ action === 'CHECK_IN' ? '确认办理入住' : action === 'CHECK_OUT' ? (releasingCapacity ? '确认释放保留容量' : '确认办理退房') : action === 'EXTEND' ? '确认续住' : action === 'MOVE' ? '确认换房' : action === 'UNUSED' ? '确认未使用' : '确认登记已制卡' }}</el-button></div>
+    <div class="form-actions"><el-button v-if="!['EXTEND','MOVE'].includes(action) || (preview?.allowed && target?.keyMode !== 'DEVICE')" type="primary" :disabled="formBlocked" @click="submit">{{ action === 'CHECK_IN' ? '确认办理入住' : action === 'CHECK_OUT' ? (releasingCapacity ? '确认释放保留容量' : '确认办理退房') : action === 'EXTEND' ? '确认续住' : action === 'MOVE' ? '确认换房' : action === 'UNUSED' ? '确认未使用' : '确认登记已制卡' }}</el-button></div>
   </section>
 </template>

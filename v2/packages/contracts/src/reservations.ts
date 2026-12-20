@@ -111,7 +111,6 @@ export const ReservationApprovalSchema = z.strictObject({
 });
 const ReservationFields = { approval: ReservationApprovalSchema.nullable().optional(), id: IdSchema, reference: z.string().min(1).max(100), version: VersionSchema, ...DraftFields, team: TeamMetadataSchema.nullable().default(null), status: ReservationStatusSchema, lastCancellationEventId: IdSchema.nullable() };
 export const ReservationSchema = z.strictObject({
-  migrationRoomDemands: z.array(z.strictObject({ id: IdSchema, roomTypeId: IdSchema, roomTypeName: z.string(), during: DateRangeSchema, roomCount: z.number().int().positive(), gender: PersonGenderSchema.nullable(), state: z.enum(['UNALLOCATED','ALLOCATED','CANCELLED']), version: VersionSchema })).optional(),
   ...ReservationFields, members: z.array(ReservationMemberSchema).max(500), stays: z.array(RoomStaySchema),
   unassignedMemberIds: z.array(IdSchema).max(500), warnings: z.array(ReservationWarningSchema).max(2000),
 });
