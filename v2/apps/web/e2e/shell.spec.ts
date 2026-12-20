@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { DraftResponseSchema, ReservationResponseSchema, RoomResponseSchema, TaskResponseSchema } from '@hms/contracts';
+import { CardBatchResponseSchema, DraftResponseSchema, ReservationResponseSchema, RoomResponseSchema, TaskResponseSchema } from '@hms/contracts';
 import { expectDashboardDetailsFit, reportLogin, reportWrite } from './helpers/reports.js';
 import { accountMenu, logout } from './helpers/session.js';
 
@@ -104,16 +104,29 @@ for (const role of roles) {
             await expect(page.getByTestId('today-summary')).toBeVisible();
             await expect(page.getByTestId('frontdesk-worklist')).toBeVisible();
             await expect(page.getByTestId('today-summary').locator('.kpi-item')).toHaveCount(6);
-            const greeting = await page.getByRole('heading', { name: `${role.name}，您好`, exact: true }).boundingBox();
-            const numbers = await page.getByTestId('today-summary').locator('.kpi-strip').boundingBox();
-            const workHeader = await page.getByTestId('frontdesk-worklist').getByRole('heading').first().boundingBox();
-            const columns = page.getByTestId('worklist-table').locator('.el-table__header-wrapper');
-            await expect(columns).toBeVisible();
-            const tableHeader = await columns.boundingBox();
-            if (!greeting || !numbers || !workHeader || !tableHeader) throw new Error('Missing real homepage geometry');
-            for (const area of [greeting, numbers, workHeader, tableHeader]) {
-                expect(area.y).toBeGreaterThanOrEqual(80);
-                expect(area.y + area.height, 'Greeting, six numbers and work header fit the 900px first viewport').toBeLessThanOrEqual(900);
+            const batchIds = [];
+            for (const number of [1, 2, 3]) {
+                const { batch } = CardBatchResponseSchema.parse(await reportWrite(page, '/card-batches', {
+                    recipientName: '合成首屏领卡人 ' + role.file + '-' + number, purpose: 'VISITOR', cardCount: 1, expiresOn: '2099-12-31',
+                }));
+                batchIds.push(batch.id);
+            }
+            await page.reload();
+            const ledger = page.getByTestId('card-ledger');
+            const columns = ledger.locator('.el-table__header-wrapper');
+            await expect(columns.getByRole('columnheader', { name: '领卡人', exact: true })).toBeVisible();
+            const firstScreen = [
+                page.getByTestId('home-greeting'),
+                ledger.getByRole('button', { name: '登记房卡', exact: true }),
+                columns,
+                ...batchIds.map(id => ledger.getByTestId('ledger-batch-' + id)),
+            ];
+            for (const item of firstScreen) {
+                await expect(item).toBeVisible();
+                await expect.poll(async () => {
+                    const area = await item.boundingBox();
+                    return !!area && area.y >= 80 && area.y + area.height <= 900;
+                }, { message: '问候、登记按钮、台账表头和前三条合成批次应在 900px 首屏内' }).toBe(true);
             }
         } else await expect(page.getByTestId('housekeeping-home')).toBeVisible();
         await screenshot(page, `${role.file}-desktop-home.png`);

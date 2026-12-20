@@ -13,6 +13,7 @@ const metrics: readonly [ReportDashboardMetric, string][] = [
   ['PEOPLE_PENDING_DEPARTURE', '应离未离'], ['PEOPLE_OVERDUE', '逾期'],
   ['ROOMS_AVAILABLE', '可用房间'], ['ROOMS_NEEDS_CLEANING', '待清扫房间'],
 ];
+const homeSummary = (page: Page) => page.getByTestId('home-today-statistics').getByTestId('today-summary');
 function day(offset = 0) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   return new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10);
@@ -55,7 +56,7 @@ async function homeSnapshot(page: Page, action: () => Promise<unknown>, expected
   const response = await responsePromise;
   expect(response.status()).toBe(200);
   const snapshot = DashboardReportResponseSchema.parse(await response.json());
-  await expect(page.getByTestId('today-summary')).toHaveAttribute('aria-busy', 'false');
+  await expect(homeSummary(page)).toHaveAttribute('aria-busy', 'false');
   return snapshot;
 }
 
@@ -65,7 +66,7 @@ test('上海跨日刷新后问候日期与真实统计快照一致，失败和�
     timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', weekday: 'long',
   }).format(new Date(`${date}T12:00:00+08:00`));
   const greetingDate = page.getByTestId('home-business-date');
-  const summary = page.getByTestId('today-summary');
+  const summary = homeSummary(page);
   await page.clock.setFixedTime(new Date(`${previousDate}T23:59:50+08:00`));
   const previous = await homeSnapshot(page, () => reportLogin(page), previousDate);
   expect(previous.query.date).toBe(previousDate);
@@ -143,7 +144,11 @@ for (const width of [1440, 390]) {
     const current = snapshot.metrics.PEOPLE_CURRENT;
     expect(current.value).toBeNull(); expect(current.knownValue).toBeGreaterThanOrEqual(2);
     expect(current.unknownCount).toBeGreaterThanOrEqual(1);
-    const summary = page.getByTestId('today-summary');
+    const summary = homeSummary(page);
+    expect(await page.getByTestId('home-today-statistics').evaluate(section => {
+      const ledger = document.querySelector('[data-testid="card-ledger"]');
+      return !!ledger && !!(ledger.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING);
+    })).toBe(true);
     await expect(summary.locator('.kpi-item')).toHaveCount(6);
     await expect(summary.locator('.kpi-item button')).toHaveCount(0);
     await expect(summary.getByRole('link', { name: '完整统计', exact: true })).toHaveAttribute('href', '/reports');
@@ -187,7 +192,7 @@ for (const width of [1440, 390]) {
 test('今日统计读取失败清旧值，403重新核验身份，恢复仍读真实今日快照', async ({ page }) => {
   await reportLogin(page);
   await homeSnapshot(page, () => page.goto('/'));
-  const summary = page.getByTestId('today-summary');
+  const summary = homeSummary(page);
   for (const status of [503, 403]) {
     await page.route('**/api/reports/dashboard?**', route => route.fulfill({
       status, contentType: 'application/json',

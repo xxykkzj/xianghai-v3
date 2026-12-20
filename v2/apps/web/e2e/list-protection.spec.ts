@@ -102,9 +102,15 @@ test('KEY-09 房卡新读取失败冻结旧行的新登记，原UUID核对入口
   const recover = page.getByRole('button', { name: '用原请求核对', exact: true });
   await expect(recover).toBeVisible();
   const receipt = page.waitForResponse(response => new URL(response.url()).pathname === `/api/reservation-operations/${key}` && response.request().method() === 'GET');
+  const sealed = page.waitForResponse(response => new URL(response.url()).pathname === `/api/reservation-operations/${key}/abandon-card` && response.request().method() === 'POST');
   await recover.click(); const response = await receipt;
   expect(response.ok()).toBe(true); expect(await response.json()).toMatchObject({ state: 'NOT_FOUND' });
-  await expect(page.getByRole('alert').filter({ has: recover })).toContainText('尚未找到处理回执');
-  expect(await page.evaluate(storageKey => sessionStorage.getItem(storageKey), storageKey)).toBe(key);
+  const sealResponse = await sealed;
+  expect(sealResponse.request().headers()['idempotency-key']).toBe(key);
+  expect(sealResponse.ok()).toBe(true);
+  expect(await sealResponse.json()).toMatchObject({ state: 'COMPLETED', status: 409, body: { code: 'OPERATION_ABANDONED' } });
+  await expect(page.getByRole('alert').filter({ hasText: '上次操作没有送达，请重新办理' })).toBeVisible();
+  await expect(recover).toHaveCount(0);
+  expect(await page.evaluate(storageKey => sessionStorage.getItem(storageKey), storageKey)).toBeNull();
   expect(writes).toEqual([]);
 });

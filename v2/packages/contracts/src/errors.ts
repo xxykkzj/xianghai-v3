@@ -81,6 +81,7 @@ export const errorMessages = {
   CSRF_INVALID: '页面验证信息已失效，请刷新页面后重新提交。',
   IDEMPOTENCY_REQUIRED: '缺少本次操作的请求编号，请刷新页面后重新提交。',
   IDEMPOTENCY_CONFLICT: '同一操作编号对应的内容已改变，请核对原操作结果后再办理。',
+  OPERATION_ABANDONED: '已放弃',
   NOT_FOUND: '指定的记录不存在或已不可访问，请刷新列表核对。',
   INTERNAL_ERROR: '服务暂时无法完成请求，请凭请求编号联系管理员并刷新核对。',
   DEV_LOGIN_DISABLED: '当前环境未开放开发登录，请使用正式登录入口。',

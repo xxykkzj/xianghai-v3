@@ -66,6 +66,7 @@ export * from './device-move.js';
 export * from './departure-device.js';
 
 export * from './people.js';
+export * from './stay-history.js';
 
 export { containsSensitivePersonalText, replaceSensitivePersonalText } from './privacy-text.js';
 
