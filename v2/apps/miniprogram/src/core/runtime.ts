@@ -1,4 +1,5 @@
 import { apiErrorSchema as ApiErrorSchema } from '@hms/contracts/errors';
+import { TaskCompleteSchema, TaskResponseSchema } from '@hms/contracts/housekeeping';
 // Native engines can expose a stub Function constructor; use Zod's interpreter for every validation.
 export const nativeParseOptions = { jitless: true } as const;
 export type Schema<T> = { parse(value: unknown, options?: { jitless: boolean }): T };
@@ -59,20 +60,82 @@ export type OperationReceipt = {state:'NOT_FOUND'}|{state:'COMPLETED';status:num
 export class NativeOperation {
   pending:string|null=null;busy=false;failure:MiniFailure|null=null;success='';
   private memory:{path:string;body:unknown;schema:Schema<unknown>}|null=null;
+  private restoredCompletion: unknown;
   private alive=true;
-  constructor(private readonly api:MiniClient,private readonly storageKey:string,private readonly receiptPath:(key:string)=>string,private readonly receiptSchema:Schema<OperationReceipt>,private readonly accept:(body:unknown)=>void,private readonly changed:()=>void){
-    try{const key=api.platform.storage.get(storageKey);if(key!==null){if(!/^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(key))throw new Error('key');this.pending=key;this.failure=new MiniFailure('unknown','OUTCOME_UNKNOWN','上次提交结果尚未确认，请先核对原操作。');}}catch{this.failure=new MiniFailure('rejected','RECOVERY_UNAVAILABLE','无法读取本机核对编号，请联系管理员。');}
+  constructor(private readonly api:MiniClient,private readonly storageKey:string,private readonly receiptPath:(key:string)=>string,private readonly receiptSchema:Schema<OperationReceipt>,private readonly accept:(body:unknown)=>void,private readonly changed:()=>void,private readonly completionPath?:string){
+    try {
+      const stored = api.platform.storage.get(storageKey);
+      if (stored === null) return;
+      let key: unknown = stored;
+      if (completionPath && stored.startsWith('{')) {
+        const record = JSON.parse(stored) as { key?: unknown; action?: unknown; expectedVersion?: unknown };
+        key = record.key;
+        if (record.action === 'complete') {
+          const input = TaskCompleteSchema.safeParse({ expectedVersion: record.expectedVersion, confirmed: true }, nativeParseOptions);
+          if (input.success) this.restoredCompletion = input.data;
+        }
+      }
+      if (typeof key !== 'string' || !/^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(key)) throw new Error('key');
+      this.pending=key;this.failure=new MiniFailure('unknown','OUTCOME_UNKNOWN','上次提交结果尚未确认，请先核对原操作。');
+    } catch { this.failure=new MiniFailure('rejected','RECOVERY_UNAVAILABLE','无法读取本机核对编号，请联系管理员。'); }
   }
   get blocked():boolean{return !this.alive||this.busy||this.pending!==null||this.failure?.code==='RECOVERY_UNAVAILABLE';}
   private notify():void{if(this.alive)this.changed();}
-  private clear():void{try{this.api.platform.storage.remove(this.storageKey);this.pending=null;this.memory=null;}catch{throw new MiniFailure('rejected','RECOVERY_UNAVAILABLE','服务器结果已确认，但本机核对编号无法清理。请保留编号并联系管理员。');}}
+  private clear():void{try{this.api.platform.storage.remove(this.storageKey);this.pending=null;this.memory=null;this.restoredCompletion=undefined;}catch{throw new MiniFailure('rejected','RECOVERY_UNAVAILABLE','服务器结果已确认，但本机核对编号无法清理。请保留编号并联系管理员。');}}
   private complete(body:unknown):void{this.accept(body);this.clear();this.failure=null;this.success='操作已确认，任务已更新。';}
-  private reject(error:unknown,receipt=false):void{this.failure=failureOf(error);if(receipt&&this.failure.status!==401&&this.failure.status!==403){this.failure=new MiniFailure('unknown',this.failure.code,'尚未确认原操作结果，请继续核对。'+this.failure.message,this.failure.status);return;}if(this.failure.kind==='rejected'&&![401,403].includes(this.failure.status??0)&&this.failure.code!=='RECOVERY_UNAVAILABLE'&&this.failure.code!=='IDEMPOTENCY_CONFLICT'){try{this.clear();}catch(e:unknown){this.failure=failureOf(e);}}}
-  async run(path:string,body:unknown,schema:Schema<unknown>,confirmation?:{title:string;message:string}):Promise<void>{
-    if(this.blocked)return;this.busy=true;this.failure=null;this.success='';this.notify();
-    try{if(confirmation&&!await this.api.platform.confirm(confirmation.title,confirmation.message))return;if(!this.alive)return;const key=await createOperationId(this.api.platform);if(!this.alive)return;try{this.api.platform.storage.set(this.storageKey,key);}catch{throw new MiniFailure('rejected','RECOVERY_UNAVAILABLE','无法保存核对编号，尚未提交。请恢复存储后再试。');}this.pending=key;this.memory={path,body,schema};const result=await this.api.send(path,body,schema,key);if(this.alive)this.complete(result);}catch(error:unknown){if(this.alive)this.reject(error);}finally{this.busy=false;this.notify();}
+  private reject(error:unknown,receipt=false):void{
+    this.failure=failureOf(error);
+    if(receipt&&this.failure.status!==401&&this.failure.status!==403){this.failure=new MiniFailure('unknown',this.failure.code,'尚未确认原操作结果，请继续核对。'+this.failure.message,this.failure.status);return;}
+    if(this.failure.code==='OPERATION_ABANDONED')this.failure=new MiniFailure('rejected',this.failure.code,'上次操作没有送达，请重新办理',this.failure.status);
+    if(this.failure.kind==='rejected'&&![401,403].includes(this.failure.status??0)&&this.failure.code!=='RECOVERY_UNAVAILABLE'&&this.failure.code!=='IDEMPOTENCY_CONFLICT'){try{this.clear();}catch(e:unknown){this.failure=failureOf(e);}}
   }
-  async reconcile():Promise<void>{if(!this.alive||!this.pending||this.busy)return;this.busy=true;this.failure=null;this.notify();try{if(this.memory){const result=await this.api.send(this.memory.path,this.memory.body,this.memory.schema,this.pending);if(this.alive)this.complete(result);}else{const receipt=await this.api.read(this.receiptPath(this.pending),this.receiptSchema).promise;if(!this.alive)return;if(receipt.state==='NOT_FOUND'){this.failure=new MiniFailure('unknown','OUTCOME_UNKNOWN','尚未找到回执，不能判定原操作未执行。请稍后继续核对。');}else if(receipt.status>=400){const error=ApiErrorSchema.parse(receipt.body,nativeParseOptions);this.reject(new MiniFailure(receipt.status>=500?'unknown':'rejected',error.code,error.message,receipt.status));}else this.complete(receipt.body);}}catch(error:unknown){if(this.alive)this.reject(error,true);}finally{this.busy=false;this.notify();}}
+  async run(path:string,body:unknown,schema:Schema<unknown>,confirmation?:{title:string;message:string;roomNumber?:string}):Promise<void>{
+    if(this.blocked)return;this.busy=true;this.failure=null;this.success='';this.notify();
+    try {
+      if (confirmation && !await this.api.platform.confirm(confirmation.title,confirmation.message)) return;
+      if (!this.alive) return;
+      const key = await createOperationId(this.api.platform);
+      if (!this.alive) return;
+      try {
+        const stored = path === this.completionPath
+          ? JSON.stringify({ key, action: 'complete', roomNumber: confirmation?.roomNumber ?? '', at: new Date().toISOString(), expectedVersion: TaskCompleteSchema.parse(body, nativeParseOptions).expectedVersion })
+          : key;
+        this.api.platform.storage.set(this.storageKey, stored);
+      } catch { throw new MiniFailure('rejected','RECOVERY_UNAVAILABLE','无法保存核对编号，尚未提交。请恢复存储后再试。'); }
+      this.pending=key;this.memory={path,body,schema};
+      await this.transmit(this.memory,key);
+    } catch(error:unknown) {if(this.alive)this.reject(error);} finally {this.busy=false;this.notify();}
+  }
+  private async transmit(input:NonNullable<NativeOperation['memory']>,key:string):Promise<void>{
+    try { const result=await this.api.send(input.path,input.body,input.schema,key);if(this.alive)this.complete(result); }
+    catch(error:unknown) { if(this.alive)this.reject(error); }
+  }
+  async reconcile():Promise<void>{
+    if (!this.alive || !this.pending || this.busy) return;
+    const key = this.pending;
+    this.busy=true;this.failure=null;this.notify();
+    try {
+      if (this.memory && !this.completionPath) { await this.transmit(this.memory,key); return; }
+      const path=this.receiptPath(key);
+      let receipt=await this.api.read(path,this.receiptSchema).promise;
+      if (!this.alive) return;
+      if (receipt.state === 'NOT_FOUND' && this.completionPath) {
+        const original = this.memory ?? (this.restoredCompletion === undefined ? null : {
+          path: this.completionPath, body: this.restoredCompletion, schema: TaskResponseSchema,
+        });
+        if (original) { await this.transmit(original,key); return; }
+        receipt = await this.api.send(path+'/abandon',{},this.receiptSchema,key);
+        if (!this.alive) return;
+      }
+      if (receipt.state === 'NOT_FOUND') {
+        this.failure=new MiniFailure('unknown','OUTCOME_UNKNOWN','尚未找到回执，不能判定原操作未执行。请稍后继续核对。');
+      } else if (receipt.status >= 400) {
+        const error=ApiErrorSchema.parse(receipt.body,nativeParseOptions);
+        this.reject(new MiniFailure(receipt.status>=500?'unknown':'rejected',error.code,error.message,receipt.status));
+      } else this.complete(receipt.body);
+    } catch(error:unknown) { if(this.alive)this.reject(error,true); }
+    finally { this.busy=false;this.notify(); }
+  }
   invalidate(failure:MiniFailure):void{this.alive=false;this.memory=null;this.busy=false;this.failure=failure;this.success='';}
   dispose():void{this.alive=false;this.memory=null;}
 }

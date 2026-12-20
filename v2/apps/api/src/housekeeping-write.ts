@@ -15,7 +15,7 @@ import { initialTaskActor, authenticateTaskActor, type TaskActor } from './task-
 import { completionCapability, requireTaskCapability, requireEligibleAssignee, roomOccupied, taskResponse, type TaskRow } from './housekeeping-read.js';
 export type TaskOperation = 'create' | 'claim' | 'start' | 'complete' | 'assign' | 'cancel';
 const scope = (actor: TaskActor) => createHash('sha256').update(JSON.stringify([actor.id, actor.audience, actor.audience === 'MINIPROGRAM' ? actor.bindingId : null])).digest('hex').slice(0, 24);
-const namespace = (actor: TaskActor, operation: TaskOperation, id?: string) => `task.${scope(actor)}.${operation}${id ? `:${id}` : ''}`;
+const namespace = (actor: TaskActor, operation: TaskOperation | 'abandoned', id?: string) => `task.${scope(actor)}.${operation}${id ? `:${id}` : ''}`;
 const capability = (operation: TaskOperation, task?: TaskRow): Capability => operation === 'create' || operation === 'assign' || operation === 'cancel' ? 'tasks.manage' : operation === 'claim' ? 'tasks.claim' : operation === 'start' ? 'tasks.start' : completionCapability(task!.type);
 function authorize(actor: TaskActor, operation: TaskOperation, task?: TaskRow) {
   requireTaskCapability(actor, capability(operation, task));
@@ -54,6 +54,10 @@ export async function writeTask(runtime: Runtime, facts: InventoryFactsSource, r
     const existing = id ? await db.selectFrom('task').selectAll().where('id', '=', id).executeTakeFirst() : undefined;
     if (id && !existing) throw new ApiFailure(404, 'NOT_FOUND');
     authorize(actor, operation, existing);
+    if (id && actor.audience === 'MINIPROGRAM') {
+      const sealed = await db.selectFrom('idempotency').select(['response', 'status_code']).where('actor_id', '=', actor.id).where('key', '=', key).where('operation', '=', namespace(actor, 'abandoned', id)).executeTakeFirst();
+      if (sealed) return { status: sealed.status_code, body: sealed.response };
+    }
     return idempotent(db, actor.id, namespace(actor, operation, id), key, input, async () => {
       await sql`savepoint housekeeping_write`.execute(db);
       try {
@@ -115,15 +119,35 @@ async function changeTask(db: Transaction<Database>, actor: TaskActor, operation
   await db.updateTable('room').set({ version: sql<number>`version+1`, updated_at: now }).where('id', '=', task.room_id).execute();
   return id;
 }
-export async function taskReceipt(runtime: Runtime, request: FastifyRequest, key: string, id?: string) {
-  const actor = await authenticateTaskActor(runtime.db, request); requireTaskCapability(actor, id ? 'tasks.read' : 'tasks.manage');
+async function readTaskReceipt(db: Runtime['db'], request: FastifyRequest, key: string, id?: string, abandon = false) {
+  const actor = await authenticateTaskActor(db, request); requireTaskCapability(actor, id ? 'tasks.read' : 'tasks.manage');
   if (!id && actor.audience !== 'WEB') throw new ApiFailure(403, 'FORBIDDEN');
-  const task = id ? await runtime.db.selectFrom('task').selectAll().where('id', '=', id).executeTakeFirst() : undefined;
+  const task = id ? await db.selectFrom('task').selectAll().where('id', '=', id).executeTakeFirst() : undefined;
   if (id && !task) throw new ApiFailure(404, 'NOT_FOUND');
   const actions: TaskOperation[] = id ? ['claim', 'start', 'complete', 'assign', 'cancel'] : ['create'];
-  for (const action of actions) {
-    const row = await runtime.db.selectFrom('idempotency').select(['response', 'status_code']).where('actor_id', '=', actor.id).where('key', '=', key).where('operation', '=', namespace(actor, action, id)).executeTakeFirst();
-    if (row) { authorize(actor, action, task); return TaskOperationReceiptSchema.parse({ state: 'COMPLETED', status: row.status_code, body: row.response }); }
+  const operations = actions.map(action => namespace(actor, action, id));
+  if (id && actor.audience === 'MINIPROGRAM') operations.push(namespace(actor, 'abandoned', id));
+  const rows = await db.selectFrom('idempotency').select(['operation', 'response', 'status_code']).where('actor_id', '=', actor.id).where('key', '=', key).where('operation', 'in', operations).execute();
+  for (const [index, operation] of operations.entries()) {
+    const row = rows.find(entry => entry.operation === operation);
+    if (row) { authorize(actor, actions[index] ?? 'complete', task); return TaskOperationReceiptSchema.parse({ state: 'COMPLETED', status: row.status_code, body: row.response }); }
   }
+  if (abandon) authorize(actor, 'complete', task);
   return { state: 'NOT_FOUND' as const };
+}
+export function taskReceipt(runtime: Runtime, request: FastifyRequest, key: string, id?: string) {
+  return readTaskReceipt(runtime.db, request, key, id);
+}
+export function abandonTaskOperation(runtime: Runtime, request: FastifyRequest, key: string, id: string) {
+  const initial = initialTaskActor(request);
+  return runtime.db.transaction().execute(async db => {
+    // The original write and the seal both hold this lock through commit.
+    await db.selectFrom('staff').select('id').where('id', '=', initial.id).forUpdate().execute();
+    const receipt = await readTaskReceipt(db, request, key, id, true);
+    if (receipt.state === 'COMPLETED') return receipt;
+    const outcome = await idempotent(db, initial.id, namespace(initial, 'abandoned', id), key, {}, async () => ({
+      status: 409, body: asJson(createApiError('OPERATION_ABANDONED', request.id)),
+    }));
+    return TaskOperationReceiptSchema.parse({ state: 'COMPLETED', ...outcome });
+  });
 }

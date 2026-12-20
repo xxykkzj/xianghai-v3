@@ -1,12 +1,29 @@
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef } from 'vue';
-import { ApiErrorSchema, OperationReceiptSchema } from '@hms/contracts';
+import { ApiErrorSchema, IdSchema, OperationReceiptSchema, RecordCardReturnSchema, StayOperationResponseSchema } from '@hms/contracts';
 import { request, RequestFailure, toFailure, type Schema } from '../api';
 import { useSession } from '../stores/session';
 
-/** Only the operation UUID survives refresh. Sensitive request bodies stay in memory. */
-export function useProtectedOperation(scope: string, recovered: (body: unknown) => Promise<void>, receiptOptions?: { url: (key: string) => string; schema: Schema<{ state: 'NOT_FOUND' } | { state: 'COMPLETED'; status: number; body: unknown }>; allowReentry?: (url: string, method: 'POST' | 'PUT') => boolean }) {
+type PendingCard = {
+  action: 'RETURN' | 'VOID' | 'LOST' | 'PRINTED_NUMBER';
+  roomNumber: string;
+  replay?: { cardId: string; expectedVersion: number };
+};
+type PendingRequest = { url: string; body: unknown; schema: Schema<unknown>; method: 'POST' | 'PUT' };
+function cardReplay(value: string | null): PendingRequest | null {
+  try {
+    const { action, replay } = JSON.parse(value ?? '{}') as Partial<PendingCard>;
+    if (action !== 'RETURN' || !replay) return null;
+    const cardId = IdSchema.parse(replay.cardId);
+    const body = RecordCardReturnSchema.parse({ expectedVersion: replay.expectedVersion, occurrence: { kind: 'NOW' }, confirmedReturned: true });
+    return { url: `/api/key-cards/${cardId}/record-return`, method: 'POST', body, schema: StayOperationResponseSchema };
+  } catch { return null; }
+}
+
+export function useProtectedOperation(scope: string, recovered: (body: unknown) => Promise<void>, receiptOptions?: { url?: (key: string) => string; schema?: Schema<{ state: 'NOT_FOUND' } | { state: 'COMPLETED'; status: number; body: unknown }>; allowReentry?: (url: string, method: 'POST' | 'PUT') => boolean; recoverCard?: boolean }) {
   const session = useSession();
   const storageKey = `hms:reservation-operation:${session.session?.staff.id}:${scope}`;
+  const cardPrefix = storageKey + ':';
+  const recoverCard = receiptOptions?.recoverCard;
   const pendingKey = ref<string | null>(null);
   const failure = shallowRef<RequestFailure | null>(null);
   const busy = ref(false);
@@ -17,21 +34,32 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
   const active = () => alive && session.epoch === sessionEpoch;
   const canReenterRequest = computed(() => active() && !!receiptOptions?.allowReentry && receiptMissing.value && pendingKey.value !== null && !busy.value);
   const blocked = computed(() => !active() || busy.value || (pendingKey.value !== null && !canReenterRequest.value) || failure.value?.code === 'RECOVERY_UNAVAILABLE');
-  const canReenterDraft = computed(() => active() && receiptMissing.value && pendingKey.value !== null && !busy.value);
-  let inMemory: { url: string; body: unknown; schema: Schema<unknown>; method: 'POST' | 'PUT' } | null = null;
+  const canReenterDraft = computed(() => !recoverCard && active() && receiptMissing.value && pendingKey.value !== null && !busy.value);
+  let inMemory: PendingRequest | null = null;
+  let persistedCardKey: string | null = null;
   if (getCurrentScope()) onScopeDispose(() => { alive = false; inMemory = null; });
-  try {
-    const value = sessionStorage.getItem(storageKey);
+  function readPending() {
+    let value = sessionStorage.getItem(storageKey);
+    if (recoverCard && value === null) {
+      // Each tab writes its own key so simultaneous submissions cannot overwrite a pending record.
+      persistedCardKey = Object.keys(localStorage).find(key => key.startsWith(cardPrefix)) ?? null;
+      value = persistedCardKey?.slice(cardPrefix.length) ?? null;
+    }
     if (value !== null) {
       if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) throw new Error('Invalid operation');
       pendingKey.value = value;
-      failure.value = new RequestFailure('unknown', 'OUTCOME_UNKNOWN', '上次提交结果尚未确认。名单原文没有存入浏览器，请先核对服务端回执。');
+      failure.value ??= new RequestFailure('unknown', 'OUTCOME_UNKNOWN', recoverCard ? '上次房卡操作尚未确认，请核对原操作。' : '上次提交结果尚未确认。名单原文没有存入浏览器，请先核对服务端回执。');
     }
-  } catch {
+  }
+  try { readPending(); } catch {
     failure.value = new RequestFailure('rejected', 'RECOVERY_UNAVAILABLE', '无法读取操作核对编号。请保留本机资料并联系管理员核对。');
   }
   function clear() {
-    try { sessionStorage.removeItem(storageKey); pendingKey.value = null; inMemory = null; receiptMissing.value = false; }
+    try {
+      if (persistedCardKey) localStorage.removeItem(persistedCardKey);
+      else sessionStorage.removeItem(storageKey);
+      persistedCardKey = null; pendingKey.value = null; inMemory = null; receiptMissing.value = false;
+    }
     catch { throw new RequestFailure('rejected', 'RECOVERY_UNAVAILABLE', '服务器结果已确认，但本机核对编号无法清理。请保留编号并联系管理员。'); }
   }
   async function accept(body: unknown) {
@@ -39,8 +67,16 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
     try { await recovered(body); }
     catch { failure.value = new RequestFailure('rejected', 'REFRESH_FAILED', '提交已经确认，重新读取资料失败，请刷新核对最新记录。'); }
   }
+  function nextCard() {
+    if (!recoverCard || pendingKey.value || !active()) return;
+    try { readPending(); }
+    catch { failure.value = new RequestFailure('rejected', 'RECOVERY_UNAVAILABLE', '无法读取操作核对编号。请保留本机资料并联系管理员核对。'); }
+  }
   async function rejected(error: unknown, definitiveWrite = true) {
-    failure.value = toFailure(error);
+    const originalFailure = toFailure(error);
+    failure.value = originalFailure.code === 'OPERATION_ABANDONED' && definitiveWrite
+      ? new RequestFailure('rejected', originalFailure.code, '上次操作没有送达，请重新办理', originalFailure.requestId, originalFailure.httpStatus)
+      : originalFailure;
     // A conflicting re-entry must recover the original receipt, never replay the changed body.
     if (failure.value.code === 'IDEMPOTENCY_CONFLICT') { inMemory = null; receiptMissing.value = false; }
     if (failure.value.code === 'IDEMPOTENCY_CONFLICT' || (!definitiveWrite && ![401, 403].includes(failure.value.httpStatus ?? 0) && failure.value.code !== 'RECOVERY_UNAVAILABLE')) {
@@ -61,15 +97,22 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
       const result = await request(inMemory.url, inMemory.schema, { method: inMemory.method, body: inMemory.body, csrfToken, idempotencyKey: pendingKey.value });
       if (active()) await accept(result);
     } catch (error: unknown) { if (active()) await rejected(error); }
-    finally { busy.value = false; }
+    finally { busy.value = false; nextCard(); }
   }
-  async function run(url: string, body: unknown, schema: Schema<unknown>, method: 'POST' | 'PUT' = 'POST') {
+  async function run(url: string, body: unknown, schema: Schema<unknown>, method: 'POST' | 'PUT' = 'POST', card?: PendingCard) {
+    nextCard();
     if (blocked.value) return;
     if (pendingKey.value) {
       if (!canReenterRequest.value || !receiptOptions?.allowReentry?.(url, method)) return;
     } else {
       const key = crypto.randomUUID();
-      try { sessionStorage.setItem(storageKey, key); }
+      try {
+        if (recoverCard && card) {
+          const name = cardPrefix + key;
+          localStorage.setItem(name, JSON.stringify({ ...card, at: new Date().toISOString() }));
+          persistedCardKey = name;
+        } else sessionStorage.setItem(storageKey, key);
+      }
       catch { failure.value = new RequestFailure('rejected', 'RECOVERY_STORAGE_FULL', '浏览器无法保存核对编号，尚未提交。请恢复浏览器存储后再试。'); return; }
       pendingKey.value = key;
     }
@@ -79,11 +122,22 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
   }
   async function reconcile() {
     if (!active() || !pendingKey.value || busy.value) return;
-    if (inMemory) { await send(); return; }
+    if (inMemory && !recoverCard) { await send(); return; }
     busy.value = true; failure.value = null; receiptMissing.value = false;
     try {
-      const receipt = await request(receiptOptions?.url(pendingKey.value) ?? `/api/reservation-operations/${pendingKey.value}`, receiptOptions?.schema ?? OperationReceiptSchema);
+      const key = pendingKey.value;
+      const url = receiptOptions?.url?.(key) ?? `/api/reservation-operations/${key}`;
+      const schema = receiptOptions?.schema ?? OperationReceiptSchema;
+      let receipt = await request(url, schema);
       if (!active()) return;
+      if (receipt.state === 'NOT_FOUND' && recoverCard) {
+        inMemory ??= persistedCardKey ? cardReplay(localStorage.getItem(persistedCardKey)) : null;
+        if (inMemory) { busy.value = false; await send(); return; }
+        const csrfToken = session.session?.csrfToken;
+        if (!csrfToken) throw new RequestFailure('rejected', 'AUTH_REQUIRED', '请重新登录后核对原操作。', undefined, 401);
+        receipt = await request(url + '/abandon-card', schema, { method: 'POST', body: {}, csrfToken, idempotencyKey: key });
+        if (!active()) return;
+      }
       if (receipt.state === 'NOT_FOUND') {
         receiptMissing.value = true;
         failure.value = new RequestFailure('unknown', 'OUTCOME_UNKNOWN', '尚未找到处理回执，不能判定原操作未执行。请稍后再核对；名单草稿可重新读取服务端已保存版本。');
@@ -96,7 +150,7 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
       }
       await accept(receipt.body);
     } catch (error: unknown) { if (active()) await rejected(error, false); }
-    finally { busy.value = false; }
+    finally { busy.value = false; nextCard(); }
   }
   async function retryDraft(url: string, body: unknown, schema: Schema<unknown>) {
     if (!active() || !canReenterDraft.value || !/^\/api\/(?:reservation-drafts|approval-correction-drafts)\/[a-f\d-]{36}$/.test(url)) return;
