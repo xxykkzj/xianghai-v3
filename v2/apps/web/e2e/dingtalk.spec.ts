@@ -121,7 +121,8 @@ test('IAM-01 IAM-02 IAM-05：合成钉钉H5与PC入口均不访问真实域名�
     await page.getByRole('button', { name: '电脑钉钉扫码登录', exact: true }).click();
     await page.getByLabel('钉钉合成身份', { exact: true }).selectOption({ label: '合成前台' });
     await page.getByRole('button', { name: '使用合成钉钉身份登录', exact: true }).click();
-    await expect(page.getByRole('navigation', { name: '工作导航', exact: true }).getByRole('link', { name: '住宿审批', exact: true })).toBeVisible();
+    await page.getByRole('navigation', { name: '工作导航', exact: true }).getByRole('button', { name: '更多', exact: true }).click();
+    await expect(page.getByRole('navigation', { name: '更多导航', exact: true }).getByRole('link', { name: '住宿审批', exact: true })).toBeVisible();
     expect(external).toEqual([]);
     const stored = await page.evaluate(() =>
         JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }),

@@ -79,7 +79,8 @@ test('IAM-04 INV-L：管理员撤岗后旧页面下一次请求被拒绝', async
   try {
     await setAccess(admin.request, staffIds.frontDesk, ['ADMIN']);
     await login(page, '合成前台');
-    await page.getByRole('navigation', { name: '工作导航', exact: true }).getByRole('link', { name: '员工与岗位', exact: true }).click();
+    await page.getByRole('navigation', { name: '工作导航', exact: true }).getByRole('button', { name: '更多', exact: true }).click();
+    await page.getByRole('navigation', { name: '更多导航', exact: true }).getByRole('link', { name: '员工与岗位', exact: true }).click();
     await expect(page.getByRole('heading', { name: '员工与岗位', exact: true })).toBeVisible();
     await setAccess(admin.request, staffIds.frontDesk, ['FRONT_DESK']);
     const denied = page.waitForResponse((response) => response.url().endsWith('/api/staff') && response.status() === 403);
@@ -97,7 +98,8 @@ test('INV-G INV-H：提交成功但响应丢失显示未知，同键核对后才
   const admin = await controller(browser);
   try {
     await login(page, '合成管理员');
-    await page.getByRole('navigation', { name: '工作导航', exact: true }).getByRole('link', { name: '员工与岗位', exact: true }).click();
+    await page.getByRole('navigation', { name: '工作导航', exact: true }).getByRole('button', { name: '更多', exact: true }).click();
+    await page.getByRole('navigation', { name: '更多导航', exact: true }).getByRole('link', { name: '员工与岗位', exact: true }).click();
     await page.getByTestId(`staff-${staffIds.pending}`).getByRole('button', { name: '编辑岗位', exact: true }).click();
     const row = page.getByRole('group', { name: '合成待授权的岗位' });
     await row.getByLabel('保洁', { exact: true }).check();

@@ -232,3 +232,22 @@ test('IAM-02 我的资料读取失败仍可查看服务器岗位权限并刷新'
   expect((await refreshed).ok()).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test('HK-06 保洁登录即见任务，台账、历史、订单和客档地址拒绝访问', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  await login(page, '合成保洁');
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByTestId('housekeeping-home')).toBeVisible();
+  await expect(page.getByTestId('card-ledger')).toHaveCount(0);
+  const nav = page.getByRole('navigation', { name: '手机导航', exact: true });
+  await expect(nav.locator(':scope > a, :scope > button')).toHaveText(['我的任务', '房态与清扫']);
+  await expect(nav.getByRole('link', { name: '我的任务', exact: true })).toHaveAttribute('aria-current', 'page');
+  for (const path of ['/key-cards', '/card-ledger/import', '/History/', '/reservations', '/reservations/example', '/people', '/people/example']) {
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/forbidden$/);
+    await expect(page.getByRole('heading', { name: '当前岗位无权查看此页面', exact: true })).toBeVisible();
+  }
+  await nav.getByRole('link', { name: '我的任务', exact: true }).click();
+  await expect(page.getByTestId('housekeeping-home')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('shots', 'housekeeping-mobile.png'), animations: 'disabled' });
+});

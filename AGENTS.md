@@ -13,4 +13,4 @@
 - 分工：主管（Claude）定方向、拆任务、审查、合并。Codex gpt-6.2-sol 做写清文件和验收的修改、测试、清理；gpt-6.3-astra 做设计、审查、大范围改动；agy（Gemini）出第二意见。
 - Codex 最多 5 个任务并行，文件不重叠；碰到同一文件就叠在前一个分支上或排队。Codex 额度 2026-12-31 过期，优先用。
 - 合并：功能和测试改动等 CI 绿；文档和几行的小改动主管看过直接合。每合并约 5 个 PR 做一次只读审查（Astra 为主，约 5 次插 1 次 Opus），审查以 PR 交 `docs/reviews/*.md`，裁决进 BOARD 后删掉。
-- 测试：本机只跑 lint 和 typecheck；单测、集成、e2e 都在 PR 上的 GitHub Actions 跑（公开仓库免费），集成和 e2e 按改动范围触发。主管不在本机复跑，只在数字对不上或手动解决冲突时复跑。
+- 测试：本机只跑 lint 和 typecheck，不开浏览器、不跑 Playwright 或 Docker。PR 上默认只跑 check（lint、typecheck、单测）；主管给涉及迁移、写入路径、门锁设备或整页流程的 PR 加标签 `ci:full`，才跑集成、e2e、Windows 单测和打包。合并到 main 后跑一次全量，连续合并只跑最新一次；每天北京时间 03:00 兜底一次。主管不在本机复跑。

@@ -12,7 +12,8 @@ test('formal accounts: create in browser, nickname, password, independent device
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.name));
   await page.route('**/api/auth/dingtalk/**',route=>route.abort());
   await login(page,'synthetic-formal-admin','Synthetic-browser-formal-021');
-  await page.getByRole('navigation',{name:'工作导航',exact:true}).getByRole('link',{name:'账号管理',exact:true}).click();
+  await page.getByRole('navigation',{name:'工作导航',exact:true}).getByRole('button',{name:'更多',exact:true}).click();
+  await page.getByRole('navigation',{name:'更多导航',exact:true}).getByRole('link',{name:'账号管理',exact:true}).click();
   await expect(page.getByRole('heading',{name:'账号管理',exact:true})).toBeVisible();
   await page.getByLabel('账号名（3–40个字母、数字或 . _ -）').fill('synthetic-new-worker');
   await page.getByLabel('员工称呼',{exact:true}).fill('合成新同事');

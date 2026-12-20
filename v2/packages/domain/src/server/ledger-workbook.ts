@@ -12,7 +12,7 @@ export const LEDGER_HEADERS = [
 const purposes = new Map([['访客', 'VISITOR'], ['宾客卡', 'GUEST'], ['宾客卡+班主任卡', 'GUEST_AND_LEADER']]);
 type PreviewRow = LedgerImportPreview['rows'][number];
 type RoomToken = Omit<PreviewRow['rooms'][number], 'state' | 'candidates'> & { strike: 'full' | 'partial' | 'none' };
-type ParsedWorkbook = { rows: (Omit<PreviewRow, 'rooms'> & { rooms: RoomToken[] })[]; errors: LedgerImportPreview['errors'] };
+type ParsedWorkbook = { rows: (Omit<PreviewRow, 'rooms' | 'match'> & { rooms: RoomToken[] })[]; errors: LedgerImportPreview['errors'] };
 const fields = CreateCardBatchSchema.shape;
 
 export function createLedgerImportVault(config: ProtectedPayloadVaultConfig) {
@@ -31,9 +31,11 @@ function businessDate(value: ExcelJS.CellValue) {
   return match ? [match[1], match[2]!.padStart(2, '0'), match[3]!.padStart(2, '0')].join('-') : null;
 }
 
-function roomTokens(value: ExcelJS.CellValue, remarks: string): RoomToken[] {
+function roomTokens(cell: ExcelJS.Cell, remarks: string): RoomToken[] {
+  const value = cell.value;
   const struck = new Uint8Array(remarks.length);
-  if (value && typeof value === 'object' && 'richText' in value) {
+  if (cell.font?.strike === true) struck.fill(1);
+  else if (value && typeof value === 'object' && 'richText' in value) {
     let offset = 0;
     for (const run of value.richText) {
       const end = offset + run.text.length;
@@ -51,7 +53,8 @@ function roomTokens(value: ExcelJS.CellValue, remarks: string): RoomToken[] {
 }
 
 function parseRow(sheet: ExcelJS.Worksheet, rowNumber: number, result: ParsedWorkbook) {
-  const cells = LEDGER_HEADERS.map((_, index) => sheet.getCell(rowNumber, index + 1).value);
+  const row = sheet.getRow(rowNumber);
+  const cells = LEDGER_HEADERS.map((_, index) => row.getCell(index + 1).value);
   if (cells.every(cell => text(cell)?.trim() === '')) return;
   const error = (column: string, message: string) => result.errors.push({ rowNumber, column, code: 'FIELD_INVALID', message });
   const initialErrors = result.errors.length;
@@ -84,7 +87,7 @@ function parseRow(sheet: ExcelJS.Worksheet, rowNumber: number, result: ParsedWor
       issuerName: issuerName.data, teamName: teamName.data, recipientName: recipientName.data, remarks,
       headcount: null, cardNumbers: [] as [], returnedCount: status === '已注销' ? cardCount.data : 0, needsReview: status === '' }
     : null;
-  result.rows.push({ rowNumber, data, rooms: validRemarks ? roomTokens(cells[11], remarks) : [] });
+  result.rows.push({ rowNumber, hidden: row.hidden, data, rooms: validRemarks ? roomTokens(row.getCell(12), remarks) : [] });
 }
 
 export async function parseLedgerWorkbook(bytes: Uint8Array): Promise<ParsedWorkbook> {
