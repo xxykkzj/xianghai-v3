@@ -2,7 +2,9 @@
  admin off
 }
 {$V2_PUBLIC_ADDRESS:localhost} {
- tls internal
+ tls {
+  issuer {$V2_TLS_ISSUER:internal}
+ }
  encode gzip
  @api path /api/*
  handle @api {

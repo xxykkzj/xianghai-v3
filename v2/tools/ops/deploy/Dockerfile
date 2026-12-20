@@ -5,6 +5,7 @@ RUN corepack enable && corepack prepare pnpm@10.20.0 --activate
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm fetch --frozen-lockfile
 COPY . .
+ARG NODE_OPTIONS
 RUN pnpm install --offline --frozen-lockfile && pnpm --filter @hms/api build && pnpm --filter @hms/web build
 FROM postgres:17.5-bookworm AS runtime
 COPY --from=build /usr/local/bin/node /usr/local/bin/node

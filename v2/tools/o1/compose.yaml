@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:17.5-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hms_uat_o1
+      POSTGRES_USER: hms_o1
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, hms_o1, -d, hms_uat_o1]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  bootstrap:
+    profiles: [init]
+    image: local/xianghai-o1-bootstrap:current
+    user: ${O1_USER:?}
+    env_file: ${V2_RUNTIME_ENV_FILE:?}
+    read_only: true
+    tmpfs: [/tmp]
+    command: [node, --import, tsx, tools/o1/bootstrap.ts]
+  api:
+    user: ${O1_USER:?}
+    environment:
+      V2_ORIGIN: https://${V2_PUBLIC_ADDRESS:?}
+    depends_on:
+      postgres: {condition: service_healthy}
+  worker:
+    user: ${O1_USER:?}
+    environment:
+      V2_ORIGIN: https://${V2_PUBLIC_ADDRESS:?}
+  edge:
+    environment:
+      V2_TLS_ISSUER: ${V2_TLS_ISSUER:?}
+    ports: !override ['80:80', '443:443']
+    healthcheck:
+      # Public ACME validation can take longer than local service startup.
+      retries: 48
+volumes:
+  pgdata:

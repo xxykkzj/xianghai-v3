@@ -1,4 +1,4 @@
-# PR 默认只跑 check；加标签 ci:full 才跑 integration、e2e、unit-windows。合并到 main 后跑全量，连续合并只跑最新一次。
+# O1 部署只在相关文件改动或 ci:full 时验证，避免每次都构建镜像。
 name: v2
 on:
   push:
@@ -16,21 +16,26 @@ concurrency:
 
 jobs:
   changes:
-    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      v2: ${{ steps.filter.outputs.v2 }}
-      integration: ${{ steps.filter.outputs.integration }}
-      e2e: ${{ steps.filter.outputs.e2e }}
+      o1: ${{ steps.filter.outputs.o1 }}
+      v2: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && steps.filter.outputs.v2 }}
+      integration: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && steps.filter.outputs.integration }}
+      e2e: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && steps.filter.outputs.e2e }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
         id: filter
         with:
           filters: |
+            o1:
+              - 'v2/tools/o1/**'
+              - 'v2/tools/ops/deploy/**'
+              - '**/Dockerfile'
             v2:
               - 'v2/**'
             integration:
@@ -56,6 +61,19 @@ jobs:
               - 'v2/.node-version'
               - 'v2/pnpm-lock.yaml'
               - '.github/workflows/v2.yml'
+  o1:
+    needs: changes
+    if: >-
+      ${{ needs.changes.outputs.o1 == 'true' ||
+        contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: bash v2/tools/o1/smoke.sh
   check:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: v2 } }
