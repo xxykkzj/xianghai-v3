@@ -1,12 +1,13 @@
 import { Body,Controller,Get,Inject,Param,Post,Put,Query,Req,Res } from '@nestjs/common';
 import type { FastifyRequest,FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { IdSchema,PeopleListQuerySchema,PeopleSearchSchema,CreatePersonSchema,UpdatePersonSchema,ArchivePersonSchema,PersonIdentityInputSchema,PersonalExportInputSchema,PeopleSettingsInputSchema,IdentityRotationInputSchema } from '@hms/contracts';
+import { IdSchema,PeopleListQuerySchema,PeopleSearchSchema,CreatePersonSchema,UpdatePersonSchema,ArchivePersonSchema,PersonIdentityInputSchema,PersonalExportInputSchema,PeopleSettingsInputSchema,IdentityRotationInputSchema,StayHistorySearchSchema } from '@hms/contracts';
 import { Access } from './policy.js';
 import { RUNTIME,type Runtime } from './runtime.js';
 import { parseInput } from './inventory-controller.js';
 import { peopleReceipt } from './people-common.js';
 import { searchPeople,readPerson,personVisits } from './people-read.js';
+import { searchStayHistory } from './stay-history-read.js';
 import { createPerson,updatePerson,archivePerson,readPersonIdentity } from './people-write.js';
 import { createPersonalExport,downloadPersonalExport } from './people-export.js';
 import { readPeopleSettings,updatePeopleSettings,rotatePeopleIdentities } from './people-settings.js';
@@ -20,6 +21,11 @@ export class PeopleController{
  list(@Query() query:unknown,@Req() req:FastifyRequest){const input=parseInput(PeopleListQuerySchema,query);return searchPeople(this.runtime,req,{query:'',archived:input.archived==='true',...(input.after?{after:input.after}:{})});}
  @Post('search') @Access('people.read',true)
  async search(@Body() body:unknown,@Req() req:FastifyRequest,@Res() reply:FastifyReply){return reply.status(200).send(await searchPeople(this.runtime,req,parseInput(PeopleSearchSchema,body)));}
+ @Post('stay-history/search') @Access('people.read',true)
+ async stayHistory(@Body() body:unknown,@Req() req:FastifyRequest,@Res() reply:FastifyReply){
+  const result=await searchStayHistory(this.runtime,req,parseInput(StayHistorySearchSchema,body));
+  return reply.header('cache-control','no-store').status(200).send(result);
+ }
  @Post() @Access('people.manage',true)
  create(@Body() body:unknown,@Req() req:FastifyRequest,@Res() reply:FastifyReply){return this.send(reply,createPerson(this.runtime,req,parseInput(CreatePersonSchema,body)));}
  @Get('operations/:key') @Access('people.read')

@@ -138,6 +138,8 @@ const reservationPaths = {
   '/api/reservations/{id}/members/{memberId}/blacklist-clearance': { post: { ...reservationWrite('clearMemberBlacklist', 'reservations.manage', 'BlacklistClearance', 'ReservationResponse', '200', [...pathId, uuidParameter('memberId')]), description: '仅姓名疑似命中可由前台填写理由核对；证件或姓名加电话确认命中、混合命中仅管理员。事务重核当前匹配id/版本/种类与客档版本，超过100条禁止部分放行。只放行该成员当前快照，新增匹配或版本变化作废。' } },
   '/api/walk-ins': { post: { ...reservationWrite('createWalkIn', reservationManageCapability, 'WalkIn', 'ReservationResponse', '201', []), description: '引用受保护草稿，将建单、分房、最小入住原子提交；任何失败全部回滚。NONE楼栋可完成，MANUAL/DEVICE未满足房卡条件时拒绝。' } },
   '/api/reservation-operations/{operationId}': { get: { ...reservationRead('readOwnReservationOperation', reservationManageCapability, 'OperationReceipt', [uuidParameter('operationId')]), description: '重新检查当前权限，只查询本员工该操作UUID的安全回执；COMPLETED包含原状态码和打码结果，NOT_FOUND仅表示当前没有回执。绝不返回请求正文或原始证件。' } },
+  '/api/reservation-operations/{key}/abandon-card': { post: { ...reservationRead('abandonCardOperation', reservationManageCapability, 'OperationReceipt'),
+    parameters: [uuidParameter('key'), ...writeParameters], description: '有回执时返回原结果，否则封存本员工的房卡登记操作编号。' } },
 };
 const reservationSchemas = {
   SaveReservationDraft: jsonSchema(reservations.SaveReservationDraftSchema), DraftResponse: jsonSchema(reservations.DraftResponseSchema),
@@ -266,6 +268,8 @@ const housekeepingPaths = {
     'x-task-type-capabilities': { CLEANING: 'tasks.cleaning.complete', INSPECTION: 'tasks.inspection.complete' },
     description: '小程序仅可完成清扫或巡房；管理员的小程序凭据也不能完成维修。须显式确认和当前负责人授权。' } },
   '/api/mini/tasks/{id}/operations/{key}': { get: { ...taskRead('readMiniTaskReceipt', 'tasks.read', 'TaskOperationReceipt', taskReceiptPath, true), description: '仅本人的当前小程序绑定范围；解绑、撤岗或过期后不能读取旧回执，NOT_FOUND 不能当作未执行证明。' } },
+  '/api/mini/tasks/{id}/operations/{key}/abandon': { post: { ...taskRead('abandonMiniTaskOperation', 'tasks.read', 'TaskOperationReceipt', [], true),
+    parameters: [...taskReceiptPath, ...uuidWriteParameters], description: '有回执时返回原结果，否则封存当前绑定和任务下的原操作编号。' } },
 };
 const housekeepingSchemas = {
   TaskSummary: jsonSchema(housekeeping.TaskSummarySchema), TaskResponse: jsonSchema(housekeeping.TaskResponseSchema),

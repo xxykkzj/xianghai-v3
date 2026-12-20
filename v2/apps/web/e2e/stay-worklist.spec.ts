@@ -72,6 +72,10 @@ test('STAY-08：360px前台逐人查看逾期、翻页完整可达，按房人�
  test.setTimeout(60_000);await page.setViewportSize({width:360,height:780});await login(page);const known=await setup(page,21),unknown=await setup(page,0);await logout(page);
  const initial=await worklistChange(page,()=>login(page,'合成前台'),'ARRIVAL',100);expect(initial.items.length).toBeLessThanOrEqual(100);expect(initial.items.every(item=>item.kind==='ARRIVAL')).toBe(true);
  const panel=page.locator('#frontdesk-worklist');await expect(panel.getByLabel('每页待办数量')).toHaveValue('100');await expect(panel).toContainText('本页数量不代表今日总数');
+ expect(await panel.evaluate(worklist => {
+  const ledger = document.querySelector('[data-testid="card-ledger"]');
+  return !!ledger && !!(ledger.compareDocumentPosition(worklist) & Node.DOCUMENT_POSITION_FOLLOWING);
+ })).toBe(true);
  await worklistChange(page,()=>chooseCategory(panel,'OVERDUE'),'OVERDUE',100);
  await worklistChange(page,()=>panel.getByLabel('每页待办数量').selectOption('20'),'OVERDUE',20);await expect(panel.getByRole('button',{name:'上一页待办'})).toBeDisabled();
  const seen=new Set<string>(),names=new Set<string>();let unknownSeen=false,ended=false;const initialIds=await panel.locator('[data-testid^="work-item-"]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-testid')));

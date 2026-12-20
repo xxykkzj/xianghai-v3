@@ -17,6 +17,28 @@ async function makeDevice(chip:string){
 }
 beforeAll(async()=>{app=await createDevelopmentApplication({connectionString:inject('databaseUrl'),personalData:integrationPersonalDataConfig(),origin,secureCookies:false,developmentKey:'synthetic-m8-identity-http-session-key'});front=await login(frontId);housekeeping=await login('00000000-0000-4000-8000-000000000003');});afterAll(async()=>app?.close());
 describe('KEY-02 KEY-03 IAM-02 actual HTTP card identity authority and receipts',()=>{
+ it.each(['seal-first', 'write-first', 'concurrent'] as const)('T11 serializes a card return and its seal (%s)',async order=>{
+  const f=await makeDevice('synthetic-return-'+randomUUID()),key=randomUUID();
+  const cardPath=`/key-cards/${f.cardId}/record-return`, receiptPath=`/reservation-operations/${key}`;
+  const input={expectedVersion:1,occurrence:{kind:'NOW'},confirmedReturned:true};
+  const seal=()=>write(receiptPath+'/abandon-card',{},key);
+  const submit=()=>write(cardPath,input,key);
+  const read=async()=>OperationReceiptSchema.parse((await app.app.inject({url:'/api'+receiptPath,headers:{cookie:front.cookie}})).json());
+  expect(await read()).toEqual({state:'NOT_FOUND'});
+  expect((await write(receiptPath+'/abandon-card',{},key,housekeeping)).statusCode).toBe(403);
+  const [closed, sent]=order==='seal-first'?[await seal(),await submit()]:order==='write-first'?(await submit().then(async response=>[await seal(),response] as const)):await Promise.all([seal(),submit()]);
+  expect(closed.statusCode,closed.body).toBe(200);
+  const receipt=OperationReceiptSchema.parse(closed.json());
+  expect(receipt).toMatchObject({state:'COMPLETED',status:sent.statusCode,body:sent.json()});
+  expect(await read()).toEqual(receipt);
+  expect((await seal()).json()).toEqual(receipt);
+  expect((await submit()).json()).toEqual(sent.json());
+  const succeeded=sent.statusCode===200;
+  if(order!=='concurrent')expect(succeeded).toBe(order==='write-first');
+  if(!succeeded)expect(sent.json()).toMatchObject({ code:'OPERATION_ABANDONED' });
+  expect((await list(f.stay))[0]).toMatchObject({state:succeeded?'RETURNED':'ISSUED',version:succeeded?2:1});
+  expect(await handle.db.selectFrom('key_card_event').select('id').where('key_card_id','=',f.cardId).where('type','=','MANUAL_RETURNED').execute()).toHaveLength(succeeded?1:0);
+ });
  it('manual input is explicit printed data and displays the real issuer and time',async()=>{
   const start=new Date(),end=new Date(start.valueOf()+2*86400000),f=await fixture(false,'PERSON','MANUAL',`[${businessDateAt(start)},${businessDateAt(end)})`);
   const card={printedCardNumber:'940001',issueKind:'COPY',validFrom:start.toISOString(),validUntil:end.toISOString(),confirmedPrepared:true,replacesCardId:null},base={expectedVersion:1,expectedStayVersion:1,cards:[card],occurrence:{kind:'NOW'}};
