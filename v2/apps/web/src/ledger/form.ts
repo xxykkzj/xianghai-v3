@@ -8,8 +8,12 @@ export const purposeLabels = {
 
 export type LedgerRoom = Pick<CardBatch['rooms'][number], 'roomId' | 'roomNumber' | 'buildingName'>;
 
-export function roomLabel(room: LedgerRoom): string {
-  return room.buildingName + '/' + room.roomNumber;
+export function roomLabel(room: { roomNumber: string; buildingName?: string | undefined }): string {
+  return room.buildingName ? room.buildingName + '/' + room.roomNumber : room.roomNumber;
+}
+
+export function roomOccupancyLabel(room: Pick<CardBatch['rooms'][number], 'canDepart' | 'departed'>): string {
+  return room.departed ? '已离店' : room.canDepart ? '在住' : '';
 }
 
 export function parseRooms(text: string, catalog: readonly LedgerRoom[], selected: readonly string[] = []) {

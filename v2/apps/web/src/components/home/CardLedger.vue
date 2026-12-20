@@ -7,7 +7,7 @@ import {
 } from '@hms/contracts';
 import { useLatestRead } from '../../integrations/read';
 import { cardBatchListUrl, writeCardBatch, type LedgerWrite } from '../../ledger/api';
-import { departureRooms, purposeLabels, roomLabel } from '../../ledger/form';
+import { departureRooms, purposeLabels, roomLabel, roomOccupancyLabel } from '../../ledger/form';
 import { batchBadges, headcountLabel, remainingCards } from '../../ledger/status';
 import { useProtectedOperation } from '../../reservations/operation';
 import { useCardRiskConfirmation } from '../../stays/card-risk';
@@ -289,7 +289,13 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
         <template v-if="column.key === 'recipientName'">{{ batch.recipientName }}</template>
         <template v-else-if="column.key === 'teamName'">{{ batch.teamName || '—' }}</template>
         <template v-else-if="column.key === 'headcount'">{{ headcountLabel(batch.headcount) }}</template>
-        <template v-else-if="column.key === 'rooms'">{{ batch.rooms.map(roomLabel).join('、') || '—' }}</template>
+        <template v-else-if="column.key === 'rooms'">
+          <template v-if="!batch.rooms.length">—</template>
+          <template v-for="(room, index) in batch.rooms" :key="room.linkId">
+            <template v-if="index">、</template><span :class="{ muted: room.departed }">{{ roomLabel(room) }}<template
+              v-if="roomOccupancyLabel(room)">（{{ roomOccupancyLabel(room) }}）</template></span>
+          </template>
+        </template>
         <template v-else-if="column.key === 'purpose'">{{ purposeLabels[batch.purpose] }}</template>
         <time v-else-if="column.key === 'expiresOn'" :datetime="batch.expiresOn">{{ batch.expiresOn }}</time>
         <template v-else-if="column.key === 'count'">{{ remainingCards(batch) }} / {{ batch.cardCount }}</template>
@@ -383,6 +389,18 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
     align-items: center;
     gap: 3px;
     min-width: 0;
+  }
+  .ledger-rows :deep(.ledger-row-detail.has-room-status) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .ledger-rows :deep(.has-room-status .ledger-row-context) {
+    grid-column: 1 / -1;
+    font-size: 12px;
+    line-height: 16px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .ledger-rows :deep(.ledger-row-recipient strong) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
   .ledger-rows :deep(.ledger-row-recipient strong:not(:last-child)) { flex-shrink: 0; max-width: 55%; }

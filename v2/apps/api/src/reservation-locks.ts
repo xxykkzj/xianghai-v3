@@ -36,8 +36,9 @@ export async function requireLedgerClearance(db: ReservationTransaction, stayIds
   if (!stayIds.length) return [];
   // 批次只记累计张数，不能推断哪间房的卡已收回。
   const pending = await db.selectFrom('card_batch_room as l').innerJoin('card_batch as b', 'b.id', 'l.batch_id')
-    .innerJoin('room as r', 'r.id', 'l.room_id')
-    .select(['b.id as batchId', 'l.room_id as roomId', 'l.stay_id as stayId', 'r.number as roomNumber', 'b.card_count', 'b.returned_count'])
+    .innerJoin('room as r', 'r.id', 'l.room_id').innerJoin('building as building', 'building.id', 'r.building_id')
+    .select(['b.id as batchId', 'l.room_id as roomId', 'l.stay_id as stayId', 'r.number as roomNumber',
+      'building.name as buildingName', 'b.card_count', 'b.returned_count'])
     .where('l.stay_id', 'in', stayIds).where('l.removed_at', 'is', null)
     .whereRef('b.returned_count', '<', 'b.card_count')
     .$if(departingBatchId !== undefined, query => query.where('b.id', '!=', departingBatchId!)).execute();

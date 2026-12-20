@@ -38,7 +38,7 @@ function submit() {
       <label class="checkbox-label">
         <input v-model="depart" type="checkbox" :disabled="disabled" />{{ remaining ? '同时办理离店' : '办理离店' }}
       </label>
-      <fieldset v-if="depart && rooms.length > 1" :disabled="disabled">
+      <fieldset v-if="depart" :disabled="disabled">
         <legend>本次离店房间</legend>
         <label v-for="room in rooms" :key="room.linkId" class="checkbox-label">
           <input v-model="selectedLinks" type="checkbox" :value="room.linkId" />{{ roomLabel(room) }}

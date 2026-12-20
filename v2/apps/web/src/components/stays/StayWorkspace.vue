@@ -6,6 +6,7 @@ import { stayLabels } from '../../reservations/presentation';
 import { useSession } from '../../stores/session';
 import { describeActualUse, displayInstant } from '../../stays/time';
 import { roomCardsToClear } from '../../stays/room-card-clearance';
+import { roomLabel } from '../../ledger/form';
 import OutcomeNotice from '../OutcomeNotice.vue';
 import StayActionForm from './StayActionForm.vue';
 import CardIdentity from './CardIdentity.vue';
@@ -96,7 +97,7 @@ onBeforeUnmount(() => { ++sequence; controller?.abort(); });
     <div v-if="selected" ref="form"><StayActionForm :key="`${selected.stay.id}:${selected.action}`" :reservation="reservation" :stay="selected.stay" :action="selected.action" :cards="cards" :disabled="disabled" :write-failure="writeFailure??null" @close="selected=null" @submit="emit('submit',$event)" /></div>
     <details v-if="ordered.length" class="bulk-entry stay-batch"><summary>按房间批量办理</summary><fieldset :disabled="disabled"><label>批量办理类型<select v-model="batchAction" aria-label="批量办理类型"><option value="CHECK_IN">办理入住</option><option v-if="!teamRooms" value="CHECK_OUT">办理退房</option></select></label><label v-for="stay in batchCandidates" :key="stay.id" class="checkbox-label"><input v-model="batchIds" type="checkbox" :value="stay.id" :disabled="!ready(stay)" :aria-label="`选择 ${stay.roomNumber} 批量办理`"/>{{ stay.roomNumber }} · {{ stay.during.from }} 至 {{ stay.during.to }}</label><p v-if="teamRooms">本次只办理所选房间入住。团队减房请逐房使用未用撤回或用过退房，并先处理原房卡。</p><p v-else>仅处理所选住宿段，其他房间保持不变。整房退房会结束所选段内尚未到访客的安排并释放本段容量，未处理原卡保留为待收回。如需保留待到安排，请到单房选择按人退房。</p><DepartureDevicePanel v-if="batchAction==='CHECK_OUT'" v-model="batchDeviceCheckouts" :reservation-id="reservation.id" :input="batchDepartureInput" :write-failure="writeFailure??null" :disabled="disabled"/>
       <fieldset v-for="room in batchClearance" :key="room.stayId" class="verification-note">
-        <legend>{{ room.roomNumber }} · 未收 {{ room.outstanding }} 张</legend>
+        <legend>{{ roomLabel(room) }} · 未收 {{ room.outstanding }} 张</legend>
         <label class="checkbox-label"><input v-model="batchConfirmed" type="checkbox" :value="room.stayId" />已收回该房卡或已在必达按房退房</label>
       </fieldset>
       <el-button type="primary" :disabled="!batchIds.length || batchClearance.some(room => !batchConfirmed.includes(room.stayId))" @click="batch">{{ batchAction==='CHECK_IN'?'确认所选房间入住':'确认所选房间退房' }}</el-button></fieldset></details>

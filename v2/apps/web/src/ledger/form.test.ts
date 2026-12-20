@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { batchTimeBounds, newBatchForm, parseBatchForm, parseReturnCount, parseReturnForm, parseRooms } from './form';
+import { batchTimeBounds, newBatchForm, parseBatchForm, parseReturnCount, parseReturnForm, parseRooms, roomLabel, roomOccupancyLabel } from './form';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -40,6 +40,19 @@ describe('房卡登记表单', () => {
     expect(parseRooms('合成东楼 ／ 101、合成西楼/101\n合成东楼/101', [east, west], ['1'])).toEqual({
       rooms: [east, west], errors: [],
     });
+  });
+
+  it('房间标签带楼栋，区分跨栋同号并兼容仅有房号的旧回执', () => {
+    expect(roomLabel({ roomNumber: '101', buildingName: '合成东楼' })).toBe('合成东楼/101');
+    expect(roomLabel({ roomNumber: '101', buildingName: '合成西楼' })).toBe('合成西楼/101');
+    expect(roomLabel({ roomNumber: '101' })).toBe('101');
+  });
+
+  it('只有实际在住或已离店的批次房间显示对应状态', () => {
+    expect(roomOccupancyLabel({ canDepart: true, departed: false })).toBe('在住');
+    expect(roomOccupancyLabel({ canDepart: false, departed: true })).toBe('已离店');
+    expect(roomOccupancyLabel({ canDepart: false, departed: false })).toBe('');
+    expect(roomOccupancyLabel({ canDepart: false })).toBe('');
   });
 
   it('收回数量只能是未收范围内的正整数', () => {

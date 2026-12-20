@@ -33,7 +33,10 @@ async function hydrate(db: ReservationTransaction, rows: BatchRow[], today: stri
     cardsByBatch.set(row.id, []);
   }
   for (const { batch_id, stayStatus, checkedInAt, checkedOutAt, ...room } of links) {
-    roomsByBatch.get(batch_id)!.push({ ...room, canDepart: stayStatus === 'IN_HOUSE' && checkedInAt !== null && checkedOutAt === null });
+    roomsByBatch.get(batch_id)!.push({
+      ...room, canDepart: stayStatus === 'IN_HOUSE' && checkedInAt !== null && checkedOutAt === null,
+      departed: checkedOutAt !== null && stayStatus !== 'UNUSED',
+    });
   }
   for (const card of numbers) cardsByBatch.get(card.batch_id)!.push(card.printed_number);
   return rows.map(row => ({
