@@ -1,7 +1,9 @@
-# Create the `ci:full` repository label so PRs can opt into Windows packaging.
+# PR 上只在标签 ci:full 时打包；main 按路径打包；每天北京时间 03:00 兜底一次。
 name: Desk agent Windows package
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 19 * * *'
   push:
     branches: [main]
     paths:
@@ -10,6 +12,9 @@ on:
       - 'v2/.node-version'
       - 'v2/pnpm-lock.yaml'
       - 'v2/package.json'
+      - 'v2/pnpm-workspace.yaml'
+      - 'v2/tsconfig.base.json'
+      - '.github/workflows/desk-agent.yml'
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     paths:
@@ -18,6 +23,8 @@ on:
       - 'v2/.node-version'
       - 'v2/pnpm-lock.yaml'
       - 'v2/package.json'
+      - 'v2/pnpm-workspace.yaml'
+      - 'v2/tsconfig.base.json'
       - '.github/workflows/desk-agent.yml'
 
 permissions:
