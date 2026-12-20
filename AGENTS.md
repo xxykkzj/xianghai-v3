@@ -3,7 +3,7 @@
 - 现行文件只有 README.md、AGENTS.md、REQUIREMENTS.md、BOARD.md；别的说明一律不写，过时就删。
 - 只用合成数据，不连生产，不提交密钥或客人资料。
 - 部署和改动线上环境要先得到主人同意。
-- 改代码先跑 `cd v2 && pnpm lint && pnpm typecheck` 和改到的测试，其余交给 CI。
+- 改代码先跑 `cd v2 && pnpm lint && pnpm typecheck`，测试交给 PR 上的 CI。
 - 写东西要短，结论先行；注释只写"为什么"。
 
 ## 协作
@@ -13,4 +13,4 @@
 - 分工：主管（Claude）定方向、拆任务、审查、合并。Codex gpt-6.2-sol 做写清文件和验收的修改、测试、清理；gpt-6.3-astra 做设计、审查、大范围改动；agy（Gemini）出第二意见。
 - Codex 最多 5 个任务并行，文件不重叠；碰到同一文件就叠在前一个分支上或排队。Codex 额度 2026-12-31 过期，优先用。
 - 合并：功能和测试改动等 CI 绿；文档和几行的小改动主管看过直接合。每合并约 5 个 PR 做一次只读审查（Astra 为主，约 5 次插 1 次 Opus），审查以 PR 交 `docs/reviews/*.md`，裁决进 BOARD 后删掉。
-- 测试：先砍不必要的。执行者只跑 lint、typecheck 和改到的测试；跑过的同一组测试别人不重跑（主管只在数字对不上或手动解决冲突时复跑）。集成和 e2e 由 CI 按改动范围触发。本机负载太重时，可以推分支让 GitHub Actions 分担。
+- 测试：本机只跑 lint 和 typecheck；单测、集成、e2e 都在 PR 上的 GitHub Actions 跑（公开仓库免费），集成和 e2e 按改动范围触发。主管不在本机复跑，只在数字对不上或手动解决冲突时复跑。
