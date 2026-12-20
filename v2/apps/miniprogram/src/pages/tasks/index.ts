@@ -1,14 +1,91 @@
 import {syntheticUat,api,auth,routeHome,subscribeAuth} from '../../services.js';
 import {NativeTasks,viewTask} from '../../core/tasks.js';
-let controller:NativeTasks|null=null;let unsubscribe:(()=>void)|undefined;let redirecting=false;
+
+let controller:NativeTasks|null=null;
+let unsubscribe:(()=>void)|undefined;
+let redirecting=false;
+const allBuildings={id:'',name:'全部楼栋'};
+const allFloors={id:'',name:'全部楼层'};
+const emptyList={
+ tasks:[] as ReturnType<typeof viewTask>[],
+ buildings:[allBuildings],
+ floors:[allFloors],
+ buildingIndex:0,
+ floorIndex:0,
+ loading:false,
+ error:'',
+ more:false,
+ completionError:'',
+ completionSuccess:'',
+ completionBusy:false,
+ completionBlocked:false,
+ completionPending:false,
+};
+
 Page({
- data:{syntheticUat,tasks:[] as ReturnType<typeof viewTask>[],buildings:[{id:'',name:'全部楼栋'}],floors:[{id:'',name:'全部楼层'}],buildingIndex:0,floorIndex:0,loading:false,error:'',more:false,name:''},
- onLoad(){redirecting=false;controller=new NativeTasks(api,()=>{if(controller)this.setData({tasks:controller.tasks.map(viewTask),buildings:[{id:'',name:'全部楼栋'},...controller.options.buildings.map(({id,name})=>({id,name}))],floors:[{id:'',name:'全部楼层'},...(controller.options.buildings.find(item=>item.id===controller?.buildingId)?.floors??[])],loading:controller.loading,error:controller.failure?.message??'',more:controller.nextCursor!==null});});unsubscribe=subscribeAuth(()=>{if(auth.state!=='SIGNED_OUT')return;controller?.dispose();controller=null;this.setData({tasks:[],buildings:[{id:'',name:'全部楼栋'}],floors:[{id:'',name:'全部楼层'}],buildingIndex:0,floorIndex:0,loading:false,error:auth.failure?.message??'',more:false,name:''});const pages=getCurrentPages();if(!redirecting&&pages[pages.length-1]===this){redirecting=true;routeHome();}});},
- async onShow(){await auth.refresh();if(!auth.session?.capabilities.includes('tasks.read')){if(!redirecting){redirecting=true;routeHome();}return;}this.setData({name:auth.session.staff.name});await controller?.loadOptions();await controller?.load();},
+ data:{syntheticUat,...emptyList,name:''},
+ onLoad(){
+  redirecting=false;
+  controller=new NativeTasks(api,()=>{
+   if(!controller)return;
+   const {tasks,options,buildingId,floorId,loading,failure,nextCursor,completion}=controller;
+   const buildings=[allBuildings,...options.buildings.map(({id,name})=>({id,name}))];
+   const floors=[allFloors,...(options.buildings.find(item=>item.id===buildingId)?.floors??[])];
+   this.setData({
+    tasks:tasks.map(viewTask),
+    buildings,
+    floors,
+    buildingIndex:Math.max(0,buildings.findIndex(item=>item.id===buildingId)),
+    floorIndex:Math.max(0,floors.findIndex(item=>item.id===floorId)),
+    loading,
+    error:failure?.message??'',
+    more:nextCursor!==null,
+    completionError:completion?.failure?.message??'',
+    completionSuccess:completion?.success??'',
+    completionBusy:completion?.busy??false,
+    completionBlocked:completion?.blocked??false,
+    completionPending:!!completion?.pending,
+   });
+  });
+  unsubscribe=subscribeAuth(()=>{
+   if(auth.state!=='SIGNED_OUT')return;
+   controller?.dispose();
+   controller=null;
+   this.setData({...emptyList,error:auth.failure?.message??'',name:''});
+   const pages=getCurrentPages();
+   if(!redirecting&&pages[pages.length-1]===this){redirecting=true;routeHome();}
+  });
+ },
+ async onShow(){
+  await auth.refresh();
+  if(!auth.session?.capabilities.includes('tasks.read')){
+   if(!redirecting){redirecting=true;routeHome();}
+   return;
+  }
+  this.setData({name:auth.session.staff.name});
+  await controller?.loadOptions();
+  await controller?.load();
+ },
  onUnload(){unsubscribe?.();unsubscribe=undefined;controller?.dispose();controller=null;},
- building(event:WechatMiniprogram.PickerChange){if(!controller)return;const index=Number(event.detail.value);controller.buildingId=this.data.buildings[index]?.id??'';controller.floorId='';this.setData({buildingIndex:index,floorIndex:0});void controller.load();},
- floor(event:WechatMiniprogram.PickerChange){if(!controller)return;const index=Number(event.detail.value);controller.floorId=this.data.floors[index]?.id??'';this.setData({floorIndex:index});void controller.load();},
- refresh(){void controller?.load();},more(){void controller?.load(true);},
- detail(event:WechatMiniprogram.TouchEvent){const id:unknown=event.currentTarget.dataset['id'];if(typeof id==='string'&&/^[\da-f-]{36}$/i.test(id))wx.navigateTo({url:`/pages/task-detail/index?id=${id}`});},
+ building(event:WechatMiniprogram.PickerChange){
+  const id=this.data.buildings[Number(event.detail.value)]?.id;
+  if(id!==undefined&&id!==controller?.buildingId)void controller?.filterBy(id,'');
+ },
+ floor(event:WechatMiniprogram.PickerChange){
+  const id=this.data.floors[Number(event.detail.value)]?.id;
+  if(controller&&id!==undefined)void controller.filterBy(controller.buildingId,id);
+ },
+ refresh(){void controller?.load();},
+ more(){void controller?.load(true);},
+ complete(event:WechatMiniprogram.TouchEvent){
+  const id:unknown=event.currentTarget.dataset['id'];
+  const session=auth.session;
+  if(typeof id==='string'&&session)void controller?.complete(id,`${session.staff.id}:${session.bindingId}`);
+ },
+ reconcile(){void controller?.completion?.reconcile();},
+ detail(event:WechatMiniprogram.TouchEvent){
+  const id:unknown=event.currentTarget.dataset['id'];
+  if(typeof id==='string'&&/^[\da-f-]{36}$/i.test(id))wx.navigateTo({url:`/pages/task-detail/index?id=${id}`});
+ },
  async logout(){await auth.logout();if(!redirecting){redirecting=true;routeHome();}},
 });

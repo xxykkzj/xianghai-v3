@@ -31,7 +31,12 @@ export async function buildCardRiskSnapshot(db: ReservationDatabase, action: Car
   const relevant = (roomId: string, from: Date, until: Date, normal?: { stayId: string; state: string; returnRequiredAt: Date | null }) =>
     until > now && windows.some(w => w.roomId === roomId && from < w.until && until > w.from
       && !(normal && w.normalStayId === normal.stayId && normal.state === 'ISSUED' && normal.returnRequiredAt === null));
-  const [cards, physical, commands, rooms, occupied] = await Promise.all([
+  const [batches, cards, physical, commands, rooms, occupied] = await Promise.all([
+    db.selectFrom('card_batch_room as l').innerJoin('card_batch as b', 'b.id', 'l.batch_id')
+      .select(['l.room_id', 'l.stay_id', 'b.id', 'b.expires_on', 'b.card_count', 'b.returned_count'])
+      .where('l.room_id', 'in', roomIds).where('l.removed_at', 'is', null)
+      .whereRef('b.returned_count', '<', 'b.card_count').where('b.marked_disabled_in_lock', '=', false)
+      .where('b.expires_on', '>=', businessDateAt(now)).orderBy('b.id').execute(),
     db.selectFrom('key_card').select(['id', 'version', 'room_id', 'room_stay_id', 'state', 'printed_card_number', 'chip_serial', 'return_required_at',
       sql<Date>`lower(valid)`.as('valid_from'), sql<Date>`upper(valid)`.as('valid_until')]).where('room_id', 'in', roomIds).where('state', 'in', ['ISSUED', 'LOST']).where(sql<Date>`upper(valid)`, '>', now).orderBy('id').execute(),
     db.selectFrom('device_command_card as p').innerJoin('device_command as c', 'c.id', 'p.command_id').select(['p.command_id', 'p.ordinal', 'p.chip_serial', 'p.binding_error', 'c.room_id',
@@ -44,6 +49,9 @@ export async function buildCardRiskSnapshot(db: ReservationDatabase, action: Car
   ]);
   const riskRooms: CardRiskSnapshot['rooms'] = [];
   for (const room of rooms) {
+    const batchFacts = batches.filter(b => b.room_id === room.id && windows.some(w =>
+      w.roomId === room.id && w.normalStayId !== b.stay_id && businessDateAt(w.from) <= b.expires_on))
+      .map(b => ({ batchId: b.id, stayId: b.stay_id, outstanding: b.card_count - b.returned_count, expiresOn: b.expires_on }));
     const cardFacts = cards.filter(c => relevant(room.id, c.valid_from, c.valid_until, { stayId: c.room_stay_id, state: c.state, returnRequiredAt: c.return_required_at }) && c.room_id === room.id)
       .map(c => ({ id: c.id, version: c.version, stayId: c.room_stay_id, state: c.state as 'ISSUED' | 'LOST', printedCardNumber: c.printed_card_number, chipSerial: c.chip_serial, validFrom: c.valid_from.toISOString(), validUntil: c.valid_until.toISOString(), returnRequiredAt: c.return_required_at?.toISOString() ?? null }));
     const unboundCards = physical.filter(p => p.room_id === room.id && relevant(room.id, p.valid_from, p.valid_until) && !verifiedPhysical.some(v => v.commandId === p.command_id && v.ordinal === p.ordinal)).map(p => ({ commandId: p.command_id, ordinal: p.ordinal, chipSerial: p.chip_serial, validFrom: p.valid_from.toISOString(), validUntil: p.valid_until.toISOString(), bindingError: p.binding_error }));
@@ -54,9 +62,9 @@ export async function buildCardRiskSnapshot(db: ReservationDatabase, action: Car
       const valid = Number.isFinite(from.valueOf()) && Number.isFinite(until.valueOf()) && from < until;
       if (!valid || relevant(room.id, from, until)) commandFacts.push({ id: command.id, kind: 'ISSUE', state: command.state as 'CLAIMED' | 'UNKNOWN', validFrom: valid ? from.toISOString() : null, validUntil: valid ? until.toISOString() : null });
     }
-    if (!cardFacts.length && !unboundCards.length && !commandFacts.length) continue;
+    if (!batchFacts.length && !cardFacts.length && !unboundCards.length && !commandFacts.length) continue;
     const inUse = occupied.some(o => o.room_id === room.id);
-    riskRooms.push({ roomId: room.id, roomNumber: redactSensitiveText(room.number), cards: cardFacts, unboundCards, commands: commandFacts, occupied: inUse,
+    riskRooms.push({ roomId: room.id, roomNumber: redactSensitiveText(room.number), cards: cardFacts, ...(batchFacts.length ? { batches: batchFacts } : {}), unboundCards, commands: commandFacts, occupied: inUse,
       remedy: inUse ? '同房还有人在住，请先核对并收回或逐张注销旧卡；此时不能在必达软件里办理整房退房。' : '请先核对并收回或逐张注销旧卡；确认房间无人后，可在必达软件里对这间房办理退房，使未收回的卡失效。' });
   }
   if (!riskRooms.length) return null;
@@ -76,7 +84,7 @@ export function confirmCardRiskSnapshot(risk: CardRiskSnapshot | null, confirmat
   if (!risk) return null;
   if (!confirmation?.confirmed) throw new ApiFailure(409, 'CARD_RISK_CONFIRMATION_REQUIRED', { cardRisk: risk });
   if (confirmation.snapshot !== risk.snapshot) throw new ApiFailure(409, 'CARD_RISK_CONFIRMATION_STALE', { cardRisk: risk });
-  return { snapshot: risk.snapshot, action: risk.action, rooms: risk.rooms.map(room => ({ roomId: room.roomId, occupied: room.occupied,
+  return { snapshot: risk.snapshot, action: risk.action, rooms: risk.rooms.map(room => ({ roomId: room.roomId, occupied: room.occupied, ...(room.batches ? { batches: room.batches } : {}),
     cards: room.cards.map(c => ({ id: c.id, version: c.version, stayId: c.stayId, state: c.state, validFrom: c.validFrom, validUntil: c.validUntil, returnRequiredAt: c.returnRequiredAt })),
     unboundCards: room.unboundCards.map(c => ({ commandId: c.commandId, ordinal: c.ordinal, validFrom: c.validFrom, validUntil: c.validUntil, bindingError: c.bindingError })), commands: room.commands })) };
 }

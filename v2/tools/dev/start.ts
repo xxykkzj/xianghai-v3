@@ -24,7 +24,8 @@ async function privateDirectory(directory: string): Promise<void> {
   if (!info.isDirectory() || info.isSymbolicLink() || (process.getuid && info.uid !== process.getuid())) {
     throw new Error('开发凭据目录不安全，请由本机维护者核对。');
   }
-  await chmod(directory, 0o700);
+  // Windows chmod cannot set owner-only permissions on an ACL.
+  if (process.platform !== 'win32') await chmod(directory, 0o700);
 }
 
 export async function localCredentials(root = projectRoot): Promise<LocalCredentials> {
@@ -35,7 +36,8 @@ export async function localCredentials(root = projectRoot): Promise<LocalCredent
   const path = join(directory, 'credentials.json');
   try {
     const info = await lstat(path);
-    if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 || (process.getuid && info.uid !== process.getuid())) {
+    const hasGroupOrOtherAccess = process.platform !== 'win32' && (info.mode & 0o077) !== 0;
+    if (!info.isFile() || info.isSymbolicLink() || hasGroupOrOtherAccess || (process.getuid && info.uid !== process.getuid())) {
       throw new Error('开发凭据文件必须归当前用户所有，且仅当前用户可读写。');
     }
   } catch (error: unknown) {
