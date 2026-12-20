@@ -40,6 +40,18 @@ describe('LED-03 LED-04', () => {
     expect(ledgerStatus(3, 2, input.expiresOn, '2028-03-01')).toBe('overdue');
     expect(ledgerStatus(3, 3, input.expiresOn, '2028-03-01')).toBe('returned');
   });
+  it('允许单独注销，拒绝空操作', () => {
+    expect(ReturnCardsSchema.safeParse({ count: 0, markedDisabledInLock: true }).success).toBe(true);
+    expect(ReturnCardsSchema.safeParse({ count: 0, markedDisabledInLock: false }).success).toBe(false);
+    expect(ledgerReturnTotal(3, 3, 0, true)).toBe(3);
+    expect(ledgerReturnTotal(3, 0, 0, true)).toBe(0);
+  });
+  it('风险确认必须绑定快照，加房和创建使用相同参数', () => {
+    const flags = { manualFallback: true, rooms: [{ roomId }], confirmCardRisk: { confirmed: true, snapshot: 'a'.repeat(64) } };
+    expect(CreateCardBatchSchema.parse({ ...input, ...flags })).toMatchObject(flags);
+    expect(EditCardBatchRoomsSchema.parse({ action: 'add', ...flags })).toMatchObject(flags);
+    expect(CreateCardBatchSchema.safeParse({ ...input, confirmCardRisk: true }).success).toBe(false);
+  });
   it('只收正整数张且累计不超发卡数', () => {
     for (const count of [-1, 0, 1.5]) {
       expect(ReturnCardsSchema.safeParse({ count }).success).toBe(false);

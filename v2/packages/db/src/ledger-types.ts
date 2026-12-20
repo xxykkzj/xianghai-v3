@@ -15,6 +15,7 @@ export interface CardBatchTable {
   issued_at: DefaultTimestamp;
   returned_count: Generated<number>;
   marked_disabled_in_lock: Generated<boolean>;
+  manual_fallback: Generated<boolean>;
   needs_review: Generated<boolean>;
   source: Generated<'MANUAL'>;
 }
@@ -27,6 +28,7 @@ export interface CardBatchRoomTable {
   added_at: DefaultTimestamp;
   removed_at: OptionalTimestamp;
   removed_by: Generated<string | null>;
+  removal_reason_event_id: Generated<string | null>;
   removal_reason: Generated<string | null>;
 }
 

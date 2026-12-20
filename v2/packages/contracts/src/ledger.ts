@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { BusinessDateSchema, IdSchema } from './inventory.js';
 import { PersonGenderSchema, personalText } from './reservations.js';
+import { CardRiskConfirmationSchema, ConfirmRoomCardsClearedSchema } from './card-risk.js';
 import { PrintedCardNumberSchema } from './stay-facts.js';
 
 const count = z.int32().positive();
@@ -24,24 +25,33 @@ const fields = {
   cardNumbers: z.array(PrintedCardNumberSchema.nullable()).max(500),
 };
 
+const occupancy = {
+  registerOnly: z.boolean().default(false).describe('只登记不占房，有房间时标记待核对。'),
+  manualFallback: z.boolean().optional().describe('设备离线时已在必达人工制卡。'),
+  confirmCardRisk: CardRiskConfirmationSchema.optional().describe('核对旧卡后，原幂等键带回风险快照并确认。'),
+};
+
 export const CreateCardBatchSchema = z.strictObject({
+  ...occupancy,
   ...fields,
   headcount: fields.headcount.default(null),
   teamName: fields.teamName.default(''),
   remarks: fields.remarks.default(''),
   cardNumbers: fields.cardNumbers.default([]),
   rooms: rooms.default([]),
-  registerOnly: z.boolean().default(false).describe('只登记不占房，标记待核对。'),
 }).refine(input => input.cardNumbers.length <= input.cardCount, { path: ['cardNumbers'], message: '卡号数量超过卡数。' })
   .refine(input => {
     const numbers = input.cardNumbers.filter(value => value !== null);
     return new Set(numbers).size === numbers.length;
   }, { path: ['cardNumbers'], message: '卡面号重复。' });
 
-export const ReturnCardsSchema = z.strictObject({ count, markedDisabledInLock: z.boolean().optional() });
+export const ReturnCardsSchema = z.union([
+  z.strictObject({ count, markedDisabledInLock: z.boolean().optional() }),
+  z.strictObject({ count: z.literal(0), markedDisabledInLock: z.literal(true) }),
+]);
 export const EditCardBatchRoomsSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('add'), rooms: rooms.min(1), registerOnly: z.boolean().default(false) }),
-  z.strictObject({ action: z.literal('remove'), linkId: IdSchema.toLowerCase(), reason: personalText(500).min(1) }),
+  z.strictObject({ action: z.literal('add'), rooms: rooms.min(1), ...occupancy }),
+  z.strictObject({ action: z.literal('remove'), confirmRoomCardsCleared: ConfirmRoomCardsClearedSchema, linkId: IdSchema.toLowerCase(), reason: personalText(500).min(1) }),
 ]);
 
 export const CardBatchQuerySchema = z.strictObject({
@@ -64,6 +74,7 @@ export const CardBatchSchema = z.strictObject({
   returnedCount: z.int32().nonnegative(),
   markedDisabledInLock: z.boolean(),
   needsReview: z.boolean(),
+  manualFallback: z.boolean().default(false),
   source: z.literal('MANUAL'),
   status,
   rooms: z.array(z.strictObject({

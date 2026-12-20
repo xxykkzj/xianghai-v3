@@ -338,16 +338,16 @@ export const openApiDocument = {
       },
       post: {
         ...reservationWrite('createCardBatch', reservationManageCapability, 'CreateCardBatch', 'CardBatchResponse', '201', []),
-        tags: ['LED-01', 'LED-02'], description: '占房区间为北京时间今天至到期日次日，左闭右开。冲突时可换新键只登记。',
+        tags: ['LED-01', 'LED-02'], description: '占房区间为北京时间今天至到期日次日，左闭右开。旧卡风险确认使用原幂等键和 confirmCardRisk，改为只登记需换新键。',
       },
     },
     '/api/card-batches/{id}/returns': {
       post: { ...reservationWrite('returnBatchCards', reservationManageCapability, 'ReturnCards', 'CardBatchResponse'),
-        tags: ['LED-04'], description: '本次收回张数累加，必达注销单独确认，不触发退房。' },
+        tags: ['LED-04'], description: '本次收回张数累加，count 为 0 时必须确认必达注销，不触发退房。' },
     },
     '/api/card-batches/{id}/rooms': {
       patch: { ...reservationWrite('editCardBatchRooms', reservationManageCapability, 'EditCardBatchRooms', 'CardBatchResponse'),
-        tags: ['LED-02'], description: '加房按制卡相同规则占房。移除仅用于未使用的房间，按关联编号操作并说明原因。' },
+        tags: ['LED-02'], description: '加房按制卡相同规则占房，确认旧卡风险沿用原幂等键。移除仅用于未使用的房间，按关联编号操作并说明原因。' },
     },
     ...accountPaths,
     ...inventoryPaths,
