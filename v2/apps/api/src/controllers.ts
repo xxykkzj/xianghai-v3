@@ -66,7 +66,7 @@ export class FoundationController {
   @Get('audit/:entityType/:id') @Access('audit.read')
   async audit(@Param('entityType') entityType: string, @Param('id') id: string, @Query('after') after?: string) {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-    const uuidEntities = ['legacy_import', 'retention_run', 'backup', 'staff', 'session', 'outbox', 'building', 'floor', 'room_type', 'room', 'room_closure', 'inventory_import_batch', 'reservation', 'reservation_draft', 'approval_inbox', 'approval_mapping', 'approval_correction_draft', 'approval_backfill', 'approval_operation', 'report_export', 'person', 'personal_export', 'blacklist_entry', 'blacklist_import', 'task', 'room_stay', 'stay_settings', 'device', 'device_desk', 'device_command', 'device_move_preparation', 'device_pairing', 'room_checkout_intent', 'team_roster_import_batch', 'team_category'];
+    const uuidEntities = ['legacy_import', 'retention_run', 'backup', 'staff', 'session', 'outbox', 'building', 'floor', 'room_type', 'room', 'room_closure', 'card_batch', 'inventory_import_batch', 'reservation', 'reservation_draft', 'approval_inbox', 'approval_mapping', 'approval_correction_draft', 'approval_backfill', 'approval_operation', 'report_export', 'person', 'personal_export', 'blacklist_entry', 'blacklist_import', 'task', 'room_stay', 'stay_settings', 'device', 'device_desk', 'device_command', 'device_move_preparation', 'device_pairing', 'room_checkout_intent', 'team_roster_import_batch', 'team_category'];
     const validEntity = uuidEntities.includes(entityType) ? uuid.test(id)
       : entityType === 'notification_settings' ? id === 'singleton'
       : entityType === 'notification_template' && NotificationTopicSchema.safeParse(id).success;

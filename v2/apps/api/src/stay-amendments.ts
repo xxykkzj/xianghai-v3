@@ -11,7 +11,7 @@ import { businessDateAt, isStayCardReady } from '@hms/domain';
 import { ApiFailure } from './errors.js';
 import { asJson, requireVersion } from './inventory-common.js';
 import { dateInterval, pgRange, type ReservationTransaction, type ReservationChange } from './reservation-common.js';
-import { requireCardsReturned } from './reservation-locks.js';
+import { requireCardsReturned, requireLedgerClearance, withRoomClearance } from './reservation-locks.js';
 import { actualOpen, appendStayEvent, cleaningForDeparture, closedRange, finishStayOperation, lockStayContext, occurrenceAt, stayClock, requireActualSpace, selectStay, syncStayHolds, type StayRow, type OccupantRow } from './stay-common.js';
 import { insertManualCards, requireStayCardReady, validateManualCards } from './stay-cards.js';
 type ExtendInput=z.infer<typeof ExtendStaySchema>;type MoveInput=z.infer<typeof MoveStaySchema>;
@@ -73,6 +73,7 @@ export async function validatePreparedMoveSpace(db:ReservationTransaction,reserv
 export async function moveContext(db:ReservationTransaction,id:string,stayId:string,input:MoveInput,now?:Date,options:{preparing?:boolean;actorId?:string}={}){
  const context=await lockStayContext(db,id,input.expectedVersion,[input.targetRoomId]);now=await stayClock(db,now);const at=occurrenceAt(input.occurrence,now);const selection=input.scope==='ROOM'?{scope:'ROOM' as const,stayId,expectedStayVersion:input.expectedStayVersion}:{scope:'PEOPLE' as const,stayId,expectedStayVersion:input.expectedStayVersion,occupantIds:input.occupantIds};
  const {stay,occupants}=selectStay(context,selection,'MOVE');if(input.targetRoomId===stay.room_id||input.targetStayId===stay.id)throw new ApiFailure(409,'STAY_SELECTION_INVALID');
+ const cleared = await requireLedgerClearance(db, [stayId], input.confirmRoomCardsCleared ? [stayId] : []);
  if(context.reservation.mode==='ROOM_BLOCK'&&input.allocationMode!=='EXCLUSIVE')throw new ApiFailure(409,'STAY_SELECTION_INVALID');
  if((stay.actual_check_in_at&&at<stay.actual_check_in_at)||occupants.some(o=>!o.actual_check_in_at||at<o.actual_check_in_at))throw new ApiFailure(409,'STAY_OCCURRENCE_INVALID');
  const day=businessDateAt(at);const moving=occupants.map(o=>({...o,during:pgRange({from:day,to:dateInterval(o.during).to})}));if(occupants.some(o=>dateInterval(o.during).to<=day))throw new ApiFailure(409,'DATE_OUTSIDE_RESERVATION');
@@ -86,7 +87,7 @@ export async function moveContext(db:ReservationTransaction,id:string,stayId:str
  const cards=input.targetManualCards.map(c=>({stayId:input.targetStayId,state:'ISSUED' as const,source:'MANUAL' as const,validFrom:c.validFrom,validUntil:c.validUntil}));
  if(!options.preparing&&!deviceReady&&!isStayCardReady({id:targetStay.id,during},target.room.key_mode,cards,settings.card_expiry_local_time?.slice(0,5)??null,at))throw new ApiFailure(409,'CARD_NOT_READY',{roomId:input.targetRoomId});
  const cardRisk=options.preparing?null:await buildCardRiskSnapshot(db,'MOVE',{id,stayId,...cardRiskIntent(input)},[{roomId:input.targetRoomId,during,normalStayId:input.targetStayId,actualFrom:at}],deviceReady?.physicalExclusions);
- return {...context,stay,movingOccupants:occupants,targetStay,targetPeople,at,during,now,cardRisk,deviceReady};
+ return {...context,cleared,stay,movingOccupants:occupants,targetStay,targetPeople,at,during,now,cardRisk,deviceReady};
 }
 export async function previewStayAmendment(db:ReservationTransaction,id:string,stayId:string,input:ExtendInput|MoveInput,kind:'EXTEND'|'MOVE',now?:Date,actorId?:string):Promise<ReservationChange>{
  if(kind==='MOVE'&&(input as MoveInput).devicePreparationId){if(!actorId)throw new ApiFailure(503,'PERSONAL_DATA_UNAVAILABLE');input=await resolveDeviceMoveInput(db,actorId,id,stayId,input as MoveInput,getStayPersonalData(db,actorId));}
@@ -125,5 +126,5 @@ export async function moveStay(db:ReservationTransaction,id:string,stayId:string
  await appendStayEvent(db,targetStay.id,'CHECKED_IN',actor,at,{previousStayId:stayId,...stayReasonDetails(db,actor)});
  await db.updateTable('key_card').set({return_required_at:at,return_reason:'MOVE',version:sql<number>`version+1`,updated_at:now}).where('room_stay_id','=',stayId).where('state','in',['ISSUED','LOST']).execute();
  await afterActualDeparture(db,{departures,actorId:actor,occurrenceKind:input.occurrence.kind,...(input.deviceCheckouts?{deviceCheckouts:input.deviceCheckouts}:{})});
- return withCardRiskAudit(await finishStayOperation(db,id,'STAY_MOVED',actor,at,[stayId,targetStay.id],occupants.map(o=>o.id),[targetStay.id],input.reason),risk);
+ return withRoomClearance(withCardRiskAudit(await finishStayOperation(db,id,'STAY_MOVED',actor,at,[stayId,targetStay.id],occupants.map(o=>o.id),[targetStay.id],input.reason),risk), context.cleared);
 }
