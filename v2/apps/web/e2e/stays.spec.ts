@@ -87,7 +87,8 @@ test('STAY-01 KEY-03 KEY-09：人工卡未登记拒绝入住，逐张登记后�
   await room.getByRole('button', { name: '办理退房', exact: true }).click();
   await page.getByRole('button', { name: '确认办理退房', exact: true }).click();
   await expect(room).toContainText('已退房');
-  await page.getByRole('navigation', { name: '工作导航', exact: true }).getByRole('link', { name: '房卡清单', exact: true }).click();
+  await page.getByRole('navigation', { name: '工作导航', exact: true }).getByRole('link', { name: '房卡汇总', exact: true }).click();
+  await page.getByRole('navigation', { name: '同组导航', exact: true }).getByRole('link', { name: '房卡清单', exact: true }).click();
   await expect(page.getByTestId('key-card-list')).toContainText(`NO.${printedNumber}`);
   await expect(page.getByTestId('key-card-list')).toContainText('待收回');
 });

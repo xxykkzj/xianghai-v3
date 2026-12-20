@@ -49,6 +49,7 @@ export const router = createRouter({
   },
   routes: [
     { path: '/', component: HomeView },
+    { path: '/history', component: () => import('./views/StayHistoryView.vue') },
     { path: '/audit', component: AuditView },
     { path: '/audit/:entityType/:entityId', component: AuditView },
     { path: '/operations', component: OperationsView },

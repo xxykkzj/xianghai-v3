@@ -25,7 +25,7 @@ test.describe.configure({ mode: 'serial' });
 test('INV-04 INV-05：楼层汇总、用途分离、360px 与客房详情', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await login(page);
-  await page.getByRole('navigation', { name: '手机导航', exact: true }).getByRole('link', { name: '房态', exact: true }).click();
+  await page.getByRole('navigation', { name: '手机导航', exact: true }).getByRole('link', { name: '房态与清扫', exact: true }).click();
   await selectFloorA(page);
   await expect(page.getByTestId('floor-totals')).toContainText('8 间客房');
   await expect(page.getByTestId('floor-totals')).toContainText('18 张床');

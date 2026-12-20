@@ -15,6 +15,7 @@ const formalAccounts = process.env['V2_TEST_FORMAL_ACCOUNTS'] === 'true';
 
 // Expectations are written out rather than derived from navigation.ts; the router inventory test below catches forgotten pages.
 const frontPages = [
+    ['/history', '入住历史查询'],
     ['/reservations', '预订与分房'],
     ['/approvals', '住宿审批'],
     ['/key-cards', '房卡清单'],
@@ -48,8 +49,8 @@ const housekeepingPages = [
     ['/rooms', '楼层房态'],
 ] as const;
 const roles = [
-    { name: '合成管理员', file: 'admin', pages: [...frontPages, ...managementPages], screenshots: ['/inventory', '/staff', '/reports', '/card-ledger/import'] },
-    { name: '合成前台', file: 'front', pages: [...frontPages], screenshots: ['/reservations', '/rooms'] },
+    { name: '合成管理员', file: 'admin', pages: [...frontPages, ...managementPages], screenshots: ['/inventory', '/staff', '/reports', '/card-ledger/import', '/history'] },
+    { name: '合成前台', file: 'front', pages: [...frontPages], screenshots: ['/reservations', '/rooms', '/history'] },
     { name: '合成保洁', file: 'housekeeping', pages: [...housekeepingPages], screenshots: ['/tasks', '/rooms'] },
 ] as const;
 const sizes = [
