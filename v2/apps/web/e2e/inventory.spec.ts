@@ -341,7 +341,6 @@ test('KEY-01 T19：补齐跨楼层的门锁代号后可切换设备模式', asyn
   const newDeviceMode = newMode.locator('option[value="DEVICE"]');
   await expect(newMode).toBeEnabled();
   await expect(newDeviceMode).toHaveJSProperty('disabled', true);
-  await expect(newDeviceMode).toBeDisabled();
   await expect(page.getByText('先建楼栋、填门锁代号，再切换', { exact: true })).toBeVisible();
   const buildingName = `合成设备试点楼-${info.project.name}`;
   await page.getByLabel('新楼栋名称').fill(buildingName);
