@@ -110,3 +110,44 @@ it('LED-07 管理员逐行预览确认，已撤与未选房间不关联，历史
     headers: { origin, ...front, 'idempotency-key': randomUUID() }, payload: { action: 'add', rooms: [{ roomId: two }] } });
   expect(edit.statusCode).toBe(409);
 });
+
+it('LED-07 修正一个日期后重导整份工作簿，只新增修好的行', async () => {
+  const recipient = '合成重导领卡人 ' + randomUUID().slice(0, 8);
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('房卡汇总');
+  sheet.addRow(['房卡汇总']);
+  sheet.addRow(['序号', '卡号', '人数/房卡数', '制卡时间', '注册/注销', '做卡人', '时效', '功能', '使用部门/使用人', '领卡人', '卡状态', '备注']);
+  sheet.addRow([1, null, 1, new Date('2026-10-01T00:00:00Z'), '', '', '2026年10月7日', '访客', '', recipient]);
+  sheet.addRow([2, null, 2, '2026年10月1日', '', '', '2026年10月7日', '访客', '', recipient]);
+  sheet.addRow([3, null, 1, '2026年2月30日', '', '', '2026年10月7日', '访客', '', recipient]);
+  const preview = async () => {
+    const response = await post('/preview', {
+      filename: '合成重导.xlsx', contentBase64: Buffer.from(await book.xlsx.writeBuffer()).toString('base64'),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return LedgerImportPreviewSchema.parse(response.json());
+  };
+  const commit = async (id: string, rowNumbers: number[]) => {
+    const response = await post(`/${id}/commit`, { rows: rowNumbers.map(rowNumber => ({ rowNumber, roomIds: [] })) });
+    expect(response.statusCode, response.body).toBe(200);
+    return LedgerImportResultSchema.parse(response.json());
+  };
+  const first = await preview();
+  expect(first.errors).toMatchObject([{ rowNumber: 5, column: '制卡时间' }]);
+  expect(await commit(first.previewId, [3, 4])).toEqual({ imported: 2, duplicates: 0, skipped: 1 });
+
+  const db = app.runtime.db;
+  await db.updateTable('card_batch').set({ import_fingerprint: randomUUID().replaceAll('-', '').repeat(2), returned_count: 1 })
+    .where('recipient_name', '=', recipient).where('card_count', '=', 1).executeTakeFirstOrThrow();
+  sheet.getCell('D5').value = '2026年10月2日';
+  const corrected = await preview();
+  expect(corrected.errors).toEqual([]);
+  expect(corrected.rows.map(row => row.match)).toEqual(['duplicate', 'duplicate', 'similar']);
+  expect(await commit(corrected.previewId, [3, 4, 5])).toEqual({ imported: 1, duplicates: 2, skipped: 0 });
+  expect(await db.selectFrom('card_batch').select(['card_count', 'issued_at'])
+    .where('recipient_name', '=', recipient).orderBy('issued_at').orderBy('card_count').execute()).toEqual([
+    { card_count: 1, issued_at: new Date('2026-09-30T16:00:00Z') },
+    { card_count: 2, issued_at: new Date('2026-09-30T16:00:00Z') },
+    { card_count: 1, issued_at: new Date('2026-10-01T16:00:00Z') },
+  ]);
+});

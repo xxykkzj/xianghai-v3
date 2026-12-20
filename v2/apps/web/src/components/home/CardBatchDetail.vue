@@ -18,6 +18,7 @@ const reason = ref('');
 const manualFallback = ref(false);
 const roomCardsCleared = ref(false);
 const requireClearance = computed(() => remainingCards(props.batch) > 0 || props.roomClearanceRequired);
+const canEditRooms = computed(() => props.canManage && props.batch.source !== 'IMPORT');
 const selection = ref<{ rooms: CreateCardBatch['rooms']; ready: boolean }>({ rooms: [], ready: true });
 const error = ref('');
 
@@ -32,7 +33,7 @@ function start(mode: 'add' | 'remove' | null, room: CardBatch['rooms'][number] |
 }
 
 function save(registerOnly = false) {
-  if (props.disabled || !props.canManage) return;
+  if (props.disabled || !canEditRooms.value) return;
   if (edit.value === 'add' && !registerOnly && props.allowManualFallback && !manualFallback.value) return;
   if (edit.value === 'remove' && requireClearance.value && !roomCardsCleared.value) return;
   const result = EditCardBatchRoomsSchema.safeParse(edit.value === 'add'
@@ -64,6 +65,7 @@ function save(registerOnly = false) {
       <dt>备注</dt><dd>{{ batch.remarks || '—' }}</dd>
     </dl>
     <h3>已登记房间</h3>
+    <p v-if="batch.source === 'IMPORT'" class="muted">历史记录，房间关联在导入时确定</p>
     <p v-if="!batch.rooms.length" class="muted">暂无房间。</p>
     <p v-if="batch.needsReview" class="verification-note">请核对批次登记与实际住宿安排。</p>
     <ul v-if="batch.rooms.length" class="ledger-fields ledger-room-links">
@@ -74,13 +76,13 @@ function save(registerOnly = false) {
           <RouterLink :to="{ path: '/key-cards', query: { stay: room.stayId, ledger: '1' } }">查已有单卡</RouterLink>
         </template>
         <span v-else class="muted">只登记</span>
-        <el-button v-if="canManage" size="small" :disabled="disabled" @click="start('remove', room)">移除</el-button>
+        <el-button v-if="canEditRooms" size="small" :disabled="disabled" @click="start('remove', room)">移除</el-button>
       </li>
     </ul>
-    <div v-if="canManage && remainingCards(batch) > 0 && edit !== 'add'">
+    <div v-if="canEditRooms && remainingCards(batch) > 0 && edit !== 'add'">
       <el-button :disabled="disabled" @click="start('add')">添加房间</el-button>
     </div>
-    <form v-if="canManage && edit === 'add'" class="ledger-fields" @submit.prevent="save()">
+    <form v-if="canEditRooms && edit === 'add'" class="ledger-fields" @submit.prevent="save()">
       <CardBatchRooms v-model="selection" v-model:manual-fallback="manualFallback" :allow-manual-fallback="allowManualFallback"
         :disabled="disabled" :excluded="batch.rooms.map(room => room.roomId)" @edited="emit('edited')" />
       <div class="ledger-actions">
@@ -90,7 +92,7 @@ function save(registerOnly = false) {
         <el-button :disabled="disabled" @click="start(null)">取消</el-button>
       </div>
     </form>
-    <form v-if="canManage && edit === 'remove' && removal" class="ledger-fields" @submit.prevent="save()">
+    <form v-if="canEditRooms && edit === 'remove' && removal" class="ledger-fields" @submit.prevent="save()">
       <p>移除 {{ roomLabel(removal) }}。有住宿段时，仅适用于误录且房间未实际使用的情况。</p>
       <label>移除原因<textarea v-model="reason" rows="2" maxlength="500" :disabled="disabled" required /></label>
       <label v-if="requireClearance" class="checkbox-label">
