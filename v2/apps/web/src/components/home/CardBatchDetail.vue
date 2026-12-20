@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { EditCardBatchRoomsSchema, type CardBatch, type CreateCardBatch, type EditCardBatchRooms } from '@hms/contracts';
 import { purposeLabels, roomLabel } from '../../ledger/form';
 import { batchBadges, headcountLabel, remainingCards } from '../../ledger/status';
@@ -7,17 +7,25 @@ import { displayInstant } from '../../stays/time';
 import CardBatchRooms from './CardBatchRooms.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 
-const props = defineProps<{ batch: CardBatch; disabled: boolean; canManage: boolean; canRegisterOnly: boolean }>();
+const props = defineProps<{
+  batch: CardBatch; disabled: boolean; canManage: boolean; canRegisterOnly: boolean;
+  allowManualFallback: boolean; roomClearanceRequired: boolean;
+}>();
 const emit = defineEmits<{ save: [input: EditCardBatchRooms]; edited: [] }>();
 const edit = ref<'add' | 'remove' | null>(null);
 const removal = ref<CardBatch['rooms'][number] | null>(null);
 const reason = ref('');
+const manualFallback = ref(false);
+const roomCardsCleared = ref(false);
+const requireClearance = computed(() => remainingCards(props.batch) > 0 || props.roomClearanceRequired);
 const selection = ref<{ rooms: CreateCardBatch['rooms']; ready: boolean }>({ rooms: [], ready: true });
 const error = ref('');
 
 function start(mode: 'add' | 'remove' | null, room: CardBatch['rooms'][number] | null = null) {
   error.value = '';
   reason.value = '';
+  manualFallback.value = false;
+  roomCardsCleared.value = false;
   edit.value = mode;
   removal.value = room;
   emit('edited');
@@ -25,9 +33,13 @@ function start(mode: 'add' | 'remove' | null, room: CardBatch['rooms'][number] |
 
 function save(registerOnly = false) {
   if (props.disabled || !props.canManage) return;
+  if (edit.value === 'add' && !registerOnly && props.allowManualFallback && !manualFallback.value) return;
+  if (edit.value === 'remove' && requireClearance.value && !roomCardsCleared.value) return;
   const result = EditCardBatchRoomsSchema.safeParse(edit.value === 'add'
-    ? { action: 'add', rooms: selection.value.rooms, registerOnly }
-    : { action: 'remove', linkId: removal.value?.linkId, reason: reason.value });
+    ? { action: 'add', rooms: selection.value.rooms, registerOnly,
+        ...(!registerOnly && props.allowManualFallback && manualFallback.value ? { manualFallback: true } : {}) }
+    : { action: 'remove', linkId: removal.value?.linkId, reason: reason.value,
+        ...(roomCardsCleared.value ? { confirmRoomCardsCleared: true } : {}) });
   error.value = result.success ? '' : (result.error.issues[0]?.message ?? '请核对房间和原因。');
   if (result.success) emit('save', result.data);
 }
@@ -48,6 +60,7 @@ function save(registerOnly = false) {
       <dt>做卡登记</dt><dd>{{ batch.issuedByName }} · {{ displayInstant(batch.issuedAt) }}</dd>
       <dt>卡面号</dt><dd>{{ batch.cardNumbers.filter(Boolean).join('、') || '未登记' }}</dd>
       <dt>必达注销</dt><dd>{{ batch.markedDisabledInLock ? '已确认' : '未确认' }}</dd>
+      <template v-if="batch.manualFallback"><dt>补登方式</dt><dd>设备离线，人工补登</dd></template>
       <dt>备注</dt><dd>{{ batch.remarks || '—' }}</dd>
     </dl>
     <h3>已登记房间</h3>
@@ -68,9 +81,11 @@ function save(registerOnly = false) {
       <el-button :disabled="disabled" @click="start('add')">添加房间</el-button>
     </div>
     <form v-if="canManage && edit === 'add'" class="ledger-fields" @submit.prevent="save()">
-      <CardBatchRooms v-model="selection" :disabled="disabled" :excluded="batch.rooms.map(room => room.roomId)" @edited="emit('edited')" />
+      <CardBatchRooms v-model="selection" v-model:manual-fallback="manualFallback" :allow-manual-fallback="allowManualFallback"
+        :disabled="disabled" :excluded="batch.rooms.map(room => room.roomId)" @edited="emit('edited')" />
       <div class="ledger-actions">
-        <el-button native-type="submit" type="primary" :disabled="disabled || !selection.ready || !selection.rooms.length">保存房间</el-button>
+        <el-button native-type="submit" type="primary"
+          :disabled="disabled || !selection.ready || !selection.rooms.length || (allowManualFallback && !manualFallback)">保存房间</el-button>
         <el-button v-if="canRegisterOnly" :disabled="disabled || !selection.ready" @click="save(true)">只登记不占房</el-button>
         <el-button :disabled="disabled" @click="start(null)">取消</el-button>
       </div>
@@ -78,8 +93,11 @@ function save(registerOnly = false) {
     <form v-if="canManage && edit === 'remove' && removal" class="ledger-fields" @submit.prevent="save()">
       <p>移除 {{ roomLabel(removal) }}。有住宿段时，仅适用于误录且房间未实际使用的情况。</p>
       <label>移除原因<textarea v-model="reason" rows="2" maxlength="500" :disabled="disabled" required /></label>
+      <label v-if="requireClearance" class="checkbox-label">
+        <input v-model="roomCardsCleared" type="checkbox" :disabled="disabled" />这间房的卡已收回或已在必达按房退房
+      </label>
       <div class="ledger-actions">
-        <el-button native-type="submit" type="primary" :disabled="disabled || !reason.trim()">确认移除</el-button>
+        <el-button native-type="submit" type="primary" :disabled="disabled || !reason.trim() || (requireClearance && !roomCardsCleared)">确认移除</el-button>
         <el-button :disabled="disabled" @click="start(null)">取消</el-button>
       </div>
     </form>

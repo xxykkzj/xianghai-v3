@@ -3,7 +3,7 @@ import { ApiErrorSchema, OperationReceiptSchema } from '@hms/contracts';
 import { request, RequestFailure, toFailure, type Schema } from '../api';
 import { useSession } from '../stores/session';
 
-type WriteMethod = 'POST' | 'PUT' | 'PATCH';
+export type WriteMethod = 'POST' | 'PUT' | 'PATCH';
 
 /** Only the operation UUID survives refresh. Sensitive request bodies stay in memory. */
 export function useProtectedOperation(scope: string, recovered: (body: unknown) => Promise<void>, receiptOptions?: { url: (key: string) => string; schema: Schema<{ state: 'NOT_FOUND' } | { state: 'COMPLETED'; status: number; body: unknown }>; allowReentry?: (url: string, method: WriteMethod) => boolean }) {
@@ -65,19 +65,21 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
     } catch (error: unknown) { if (active()) await rejected(error); }
     finally { busy.value = false; }
   }
-  async function run(url: string, body: unknown, schema: Schema<unknown>, method: WriteMethod = 'POST') {
+  async function run(url: string, body: unknown, schema: Schema<unknown>, method: WriteMethod = 'POST', resumeKey?: string) {
     if (blocked.value) return;
     if (pendingKey.value) {
       if (!canReenterRequest.value || !receiptOptions?.allowReentry?.(url, method)) return;
     } else {
-      const key = crypto.randomUUID();
+      const key = resumeKey ?? crypto.randomUUID();
       try { sessionStorage.setItem(storageKey, key); }
       catch { failure.value = new RequestFailure('rejected', 'RECOVERY_STORAGE_FULL', '浏览器无法保存核对编号，尚未提交。请恢复浏览器存储后再试。'); return; }
       pendingKey.value = key;
     }
     receiptMissing.value = false;
     inMemory = { url, body: JSON.parse(JSON.stringify(body)) as unknown, schema, method };
+    const key = pendingKey.value;
     await send();
+    return key;
   }
   async function reconcile() {
     if (!active() || !pendingKey.value || busy.value) return;

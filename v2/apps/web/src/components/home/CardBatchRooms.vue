@@ -8,8 +8,9 @@ import { beijingToday } from '../../reports/presentation';
 import { useSession } from '../../stores/session';
 import OutcomeNotice from '../OutcomeNotice.vue';
 
-const props = defineProps<{ disabled: boolean; excluded?: string[] }>();
+const props = defineProps<{ disabled: boolean; excluded?: string[]; allowManualFallback?: boolean }>();
 const model = defineModel<{ rooms: CreateCardBatch['rooms']; ready: boolean }>({ required: true });
+const manualFallback = defineModel<boolean>('manualFallback', { required: true });
 const emit = defineEmits<{ edited: [] }>();
 const session = useSession();
 const catalog = shallowRef<LedgerRoom[] | null>(null);
@@ -47,6 +48,7 @@ function choose(event: Event) {
 }
 
 watch(text, () => { if (text.value.trim() && !failure.value) void load(); });
+watch(() => props.allowManualFallback, allowed => { if (!allowed) manualFallback.value = false; });
 watch([text, selected, genders], () => emit('edited'), { deep: true });
 watch([parsed, genders], () => {
   model.value = {
@@ -68,6 +70,12 @@ onScopeDispose(() => controller?.abort());
     <OutcomeNotice v-if="failure" :failure="failure" />
     <div v-if="failure"><el-button :disabled="disabled" @click="load">重读房源</el-button></div>
     <p v-if="loading" role="status">正在读取房源…</p>
+    <template v-if="allowManualFallback">
+      <p class="verification-note">设备模式楼栋请走设备制卡。设备离线且已在必达人工制卡时，可在此补登。</p>
+      <label class="checkbox-label">
+        <input v-model="manualFallback" type="checkbox" :disabled="disabled" @input.stop />设备离线，人工补登
+      </label>
+    </template>
     <template v-if="catalog">
       <ul v-if="parsed.errors.length" role="status"><li v-for="error in parsed.errors" :key="error">{{ error }}</li></ul>
       <label>从房源选房

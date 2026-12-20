@@ -1,4 +1,4 @@
-import { CreateCardBatchSchema, ReturnCardsSchema, type CardBatch, type CreateCardBatch } from '@hms/contracts';
+import { CreateCardBatchSchema, ReturnCardsSchema, type CardBatch, type CreateCardBatch, type ReturnCards } from '@hms/contracts';
 import { beijingToday, nextBusinessDate } from '../reports/presentation';
 
 export const purposeLabels = {
@@ -41,7 +41,7 @@ function positiveCount(text: string): number {
 }
 
 export function parseBatchForm(
-  fields: ReturnType<typeof newBatchForm>, rooms: CreateCardBatch['rooms'], team: boolean, registerOnly = false,
+  fields: ReturnType<typeof newBatchForm>, rooms: CreateCardBatch['rooms'], team: boolean, registerOnly = false, manualFallback = false,
 ): { input: CreateCardBatch; error?: never } | { error: string; input?: never } {
   if (team && !fields.teamName.trim()) return { error: '请填写团队或部门。' };
   const result = CreateCardBatchSchema.safeParse({
@@ -49,6 +49,7 @@ export function parseBatchForm(
     cardCount: positiveCount(fields.cardCount),
     cardNumbers: fields.cardNumbers.split(/[\s,，、;；]+/u).filter(Boolean),
     rooms, registerOnly,
+    ...(manualFallback && rooms.length && !registerOnly ? { manualFallback: true } : {}),
   });
   if (result.success) return { input: result.data };
   const issue = result.error.issues[0];
@@ -64,4 +65,12 @@ export function parseBatchForm(
 export function parseReturnCount(text: string, remaining: number): number | null {
   const result = ReturnCardsSchema.safeParse({ count: positiveCount(text) });
   return result.success && result.data.count <= remaining ? result.data.count : null;
+}
+
+export function parseReturnForm(
+  mode: 'all' | 'partial' | 'lock', amount: string, remaining: number, disabledInLock: boolean,
+): ReturnCards | null {
+  if (mode === 'lock') return disabledInLock ? { count: 0, markedDisabledInLock: true } : null;
+  const count = parseReturnCount(mode === 'all' ? String(remaining) : amount, remaining);
+  return count === null ? null : { count, ...(disabledInLock ? { markedDisabledInLock: true } : {}) };
 }

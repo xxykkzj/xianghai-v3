@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { newBatchForm, parseBatchForm, parseReturnCount, parseRooms } from './form';
+import { newBatchForm, parseBatchForm, parseReturnCount, parseReturnForm, parseRooms } from './form';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -46,5 +46,21 @@ describe('房卡登记表单', () => {
     for (const invalid of ['', '0', '-1', '1.5', '1e1', '31']) expect(parseReturnCount(invalid, 30)).toBeNull();
     expect(parseReturnCount('30', 30)).toBe(30);
     expect(parseReturnCount('1', 0)).toBeNull();
+  });
+
+  it('仅补记注销需要明确确认，收齐后仍可提交且数量为零', () => {
+    expect(parseReturnForm('lock', '', 0, false)).toBeNull();
+    expect(parseReturnForm('lock', '', 0, true)).toEqual({ count: 0, markedDisabledInLock: true });
+    expect(parseReturnForm('lock', '5', 5, true)).toEqual({ count: 0, markedDisabledInLock: true });
+    expect(parseReturnForm('partial', '0', 5, true)).toBeNull();
+    expect(parseReturnForm('partial', '2', 5, false)).toEqual({ count: 2 });
+  });
+
+  it('人工补登确认只用于需要占房的登记', () => {
+    const form = { ...newBatchForm(false), recipientName: '合成领卡员' };
+    const rooms = [{ roomId: '00000000-0000-4000-8000-000000000001' }];
+    expect(parseBatchForm(form, rooms, false, false, true).input).toHaveProperty('manualFallback', true);
+    expect(parseBatchForm(form, rooms, false, true, true).input).not.toHaveProperty('manualFallback');
+    expect(parseBatchForm(form, [], false, false, true).input).not.toHaveProperty('manualFallback');
   });
 });

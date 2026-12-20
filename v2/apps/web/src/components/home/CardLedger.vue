@@ -9,6 +9,7 @@ import { cardBatchListUrl, writeCardBatch, type LedgerWrite } from '../../ledger
 import { purposeLabels, roomLabel } from '../../ledger/form';
 import { batchBadges, headcountLabel, remainingCards } from '../../ledger/status';
 import { useProtectedOperation } from '../../reservations/operation';
+import { useCardRiskConfirmation } from '../../stays/card-risk';
 import { useSession } from '../../stores/session';
 import { type RequestFailure } from '../../api';
 import OutcomeNotice from '../OutcomeNotice.vue';
@@ -20,6 +21,7 @@ import type { DataTableColumn } from '../ui/data-table';
 import CardBatchForm from './CardBatchForm.vue';
 import CardReturnForm from './CardReturnForm.vue';
 import CardBatchDetail from './CardBatchDetail.vue';
+import CardRiskConfirmationPanel from '../stays/CardRiskConfirmationPanel.vue';
 
 const columns: DataTableColumn[] = [
   { key: 'recipientName', label: '领卡人', mobile: true, minWidth: 90 },
@@ -47,12 +49,16 @@ const canManage = computed(() => !denied.value && session.has('reservations.mana
 const mode = ref<'create' | 'team' | 'return' | 'detail' | null>(null);
 const selected = shallowRef<CardBatch | null>(null);
 const canRegisterOnly = ref(false);
+const allowManualFallback = ref(false);
+const roomClearanceRequired = ref(false);
 const formRevision = ref(0);
 let occupationAttempt = false;
 const drawerTitle = computed(() => mode.value === 'team' ? '登记团队房卡'
-  : mode.value === 'create' ? '登记房卡' : mode.value === 'return' ? '收回房卡' : '批次详情');
+  : mode.value === 'create' ? '登记房卡'
+  : mode.value === 'return' ? (selected.value && remainingCards(selected.value) === 0 ? '补记必达注销' : '收回房卡')
+  : mode.value === 'detail' ? '批次详情' : '房卡风险核对');
 const drawerOpen = computed({
-  get: () => mode.value !== null,
+  get: () => mode.value !== null || risk.pending.value !== null,
   set: (open: boolean) => { if (!open) closeDrawer(); },
 });
 const operation = useProtectedOperation('card-ledger', async body => {
@@ -67,7 +73,9 @@ const operation = useProtectedOperation('card-ledger', async body => {
   if (!page) throw new Error('Card ledger refresh failed');
   operation.success.value = `已保存批次 · ${batch.recipientName}`;
 });
-const writeBlocked = computed(() => !canManage.value || operation.blocked.value || reader.loading.value);
+const risk = useCardRiskConfirmation(operation, true);
+const operationBlocked = computed(() => !canManage.value || operation.blocked.value || reader.loading.value);
+const writeBlocked = computed(() => operationBlocked.value || risk.pending.value !== null);
 const roomIssues = computed(() => {
   const details = operation.failure.value?.details;
   const issues = details?.['issues'];
@@ -78,19 +86,27 @@ const roomIssues = computed(() => {
   });
 });
 
+function resetRoomOptions() {
+  canRegisterOnly.value = false;
+  allowManualFallback.value = false;
+  roomClearanceRequired.value = false;
+}
+
 function closeDrawer() {
+  risk.cancel();
   mode.value = null;
   selected.value = null;
-  canRegisterOnly.value = false;
+  resetRoomOptions();
   occupationAttempt = false;
 }
 
 function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
+  if (operation.busy.value || risk.pending.value) return;
   if (action !== 'detail' && writeBlocked.value) return;
   operation.success.value = '';
   if (!operation.blocked.value) operation.failure.value = null;
   selected.value = batch ?? null;
-  canRegisterOnly.value = false;
+  resetRoomOptions();
   occupationAttempt = false;
   mode.value = action;
   ++formRevision.value;
@@ -133,7 +149,7 @@ async function save(write: LedgerWrite) {
   canRegisterOnly.value = false;
   occupationAttempt = write.kind !== 'return' && 'registerOnly' in write.input
     && !write.input.registerOnly && write.input.rooms.length > 0;
-  await writeCardBatch(operation, write);
+  await writeCardBatch(operation, risk, write);
 }
 
 async function handleConflict(failure: RequestFailure | null) {
@@ -145,8 +161,11 @@ async function handleConflict(failure: RequestFailure | null) {
     selected.value = page?.items.find(row => row.id === id) ?? null;
     ++formRevision.value;
   } else if (occupationAttempt) {
+    if (failure.code === 'CARD_MODE_UNAVAILABLE') allowManualFallback.value = true;
     canRegisterOnly.value = ['ALLOCATION_CONFLICT', 'ALLOCATION_CLOSED', 'ALLOCATION_GENDER', 'ALLOCATION_CAPACITY',
       'STAY_CLEANING_REQUIRED', 'CARD_VALIDITY_INVALID'].includes(failure.code);
+  } else if (mode.value === 'detail' && failure.code === 'CARD_RETURN_REQUIRED') {
+    roomClearanceRequired.value = true;
   }
 }
 
@@ -177,7 +196,7 @@ onMounted(reload);
         <el-button :disabled="writeBlocked" @click="openDrawer('team')">登记团队</el-button>
       </div>
     </div>
-    <ProtectedOperationNotice v-if="!drawerOpen" :operation="operation" />
+    <ProtectedOperationNotice v-if="!drawerOpen" :operation="risk.noticeOperation" />
     <OutcomeNotice v-if="reader.failure.value" :failure="reader.failure.value" />
     <form class="ledger-filters" @submit.prevent="applyFilters">
       <label class="ledger-search">领卡人、团队或房号<input v-model="filters.q" maxlength="200" /></label>
@@ -221,6 +240,7 @@ onMounted(reload);
         <div class="ledger-actions">
           <el-button @click="openDrawer('detail', batch)">详情</el-button>
           <el-button v-if="canManage && remainingCards(batch) > 0" type="primary" :disabled="writeBlocked" @click="openDrawer('return', batch)">收回</el-button>
+          <el-button v-else-if="canManage && !batch.markedDisabledInLock" :disabled="writeBlocked" @click="openDrawer('return', batch)">补记注销</el-button>
         </div>
       </template>
     </DataTable>
@@ -231,16 +251,21 @@ onMounted(reload);
     </div>
     <DetailDrawer v-model="drawerOpen" :title="drawerTitle">
       <div class="ledger-fields">
-        <ProtectedOperationNotice v-if="drawerOpen" :operation="operation" />
+        <ProtectedOperationNotice v-if="drawerOpen" :operation="risk.noticeOperation" />
+        <CardRiskConfirmationPanel v-if="risk.pending.value" :key="risk.pending.value.snapshot" :risk="risk.pending.value"
+          v-model:confirmed="risk.confirmed.value" :stale="risk.stale.value" :disabled="operationBlocked"
+          :request-id="risk.requestId.value" :action-label="mode === 'detail' ? '加房' : '登记房卡'"
+          @confirm="risk.confirm" @cancel="risk.cancel" />
         <ul v-if="roomIssues.length" class="verification-note"><li v-for="(issue, index) in roomIssues" :key="index">{{ issue }}</li></ul>
         <CardBatchForm v-if="mode === 'create' || mode === 'team'" :key="formRevision" :team="mode === 'team'"
-          :disabled="writeBlocked" :can-register-only="canRegisterOnly" @edited="canRegisterOnly = false"
+          :disabled="writeBlocked" :can-register-only="canRegisterOnly" :allow-manual-fallback="allowManualFallback" @edited="resetRoomOptions"
           @save="input => save({ kind: 'create', input })" />
         <CardReturnForm v-else-if="mode === 'return' && selected" :key="formRevision" :batch="selected"
           :disabled="writeBlocked" @save="input => selected && save({ kind: 'return', id: selected.id, input })" />
         <CardBatchDetail v-else-if="mode === 'detail' && selected" :key="formRevision" :batch="selected"
           :disabled="writeBlocked" :can-manage="canManage" :can-register-only="canRegisterOnly"
-          @edited="canRegisterOnly = false" @save="input => selected && save({ kind: 'rooms', id: selected.id, input })" />
+          :allow-manual-fallback="allowManualFallback" :room-clearance-required="roomClearanceRequired"
+          @edited="resetRoomOptions" @save="input => selected && save({ kind: 'rooms', id: selected.id, input })" />
         <p v-else-if="mode && !reader.loading.value">当前列表没有这批房卡，请返回台账刷新或切换筛选条件。</p>
       </div>
     </DetailDrawer>

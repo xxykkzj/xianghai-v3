@@ -13,9 +13,9 @@ function snapshot(action: CardRiskAction, token = 'a') { return CardRiskSnapshot
 function refusal(action: CardRiskAction, token = 'a', code = 'CARD_RISK_CONFIRMATION_REQUIRED') { return new RequestFailure('rejected', code, '请核对房卡风险', 'synthetic-risk-request', 409, { cardRisk: snapshot(action, token) }); }
 let storage: Map<string, string>;
 const scopes: ReturnType<typeof effectScope>[] = [];
-function context() {
+function context(sameKey = false) {
     const scope = effectScope(); scopes.push(scope);
-    return scope.run(() => { const recovered = vi.fn(async () => {}), operation = useProtectedOperation('card-risk-unit', recovered); return { operation, recovered, risk: useCardRiskConfirmation(operation) }; })!;
+    return scope.run(() => { const recovered = vi.fn(async () => {}), operation = useProtectedOperation('card-risk-unit', recovered); return { operation, recovered, risk: useCardRiskConfirmation(operation, sameKey) }; })!;
 }
 beforeEach(() => {
     mock.request.mockReset(); mock.epoch = 0; storage = new Map();
@@ -94,4 +94,32 @@ it('KEY-09 Q11 an authorization epoch change discards the risk before it can con
     const { risk } = context(); mock.request.mockRejectedValueOnce(refusal('CHECK_IN'));
     await risk.run('CHECK_IN', '/api/check-in', {}, schema); mock.epoch++; risk.confirmed.value = true;
     await risk.confirm(); expect(risk.pending.value).toBeNull(); expect(mock.request).toHaveBeenCalledTimes(1);
+});
+
+it.each(['POST', 'PATCH'] as const)('LED-02 台账 %s 用原幂等键确认，风险变化须重新核对', async method => {
+    const { risk, recovered } = context(true);
+    const original = { target: '合成原房间' };
+    mock.request.mockRejectedValueOnce(refusal('WALK_IN'))
+        .mockRejectedValueOnce(refusal('WALK_IN', 'b', 'CARD_RISK_CONFIRMATION_STALE'))
+        .mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '合成丢响应'))
+        .mockResolvedValueOnce({ saved: true });
+    const url = method === 'PATCH' ? '/api/card-batches/' + id + '/rooms' : '/api/card-batches';
+    await risk.run('WALK_IN', url, original, schema, method);
+    original.target = '合成更改房间';
+    risk.confirmed.value = true; await risk.confirm();
+    expect(risk.pending.value?.snapshot).toBe('b'.repeat(64));
+    expect(risk.confirmed.value).toBe(false);
+    await risk.confirm();
+    expect(mock.request).toHaveBeenCalledTimes(2);
+    risk.confirmed.value = true; await risk.confirm();
+    await risk.noticeOperation.reconcile();
+    const [first, retry, staleRetry, recovery] = mock.request.mock.calls.map(call => call[2]);
+    expect(first.method).toBe(method);
+    expect(retry).toMatchObject({ idempotencyKey: first.idempotencyKey, method,
+        body: { target: '合成原房间', confirmCardRisk: { snapshot: 'a'.repeat(64), confirmed: true } } });
+    expect(staleRetry).toMatchObject({ idempotencyKey: first.idempotencyKey, method,
+        body: { target: '合成原房间', confirmCardRisk: { snapshot: 'b'.repeat(64), confirmed: true } } });
+    expect(recovery).toEqual(staleRetry);
+    expect(recovered).toHaveBeenCalledOnce();
+    expect(storage.size).toBe(0);
 });

@@ -4,6 +4,7 @@ import {
 } from '@hms/contracts';
 import { request } from '../api';
 import type { useProtectedOperation } from '../reservations/operation';
+import type { useCardRiskConfirmation } from '../stays/card-risk';
 import { roomLabel, type LedgerRoom } from './form';
 
 const batches = '/api/card-batches';
@@ -21,10 +22,14 @@ export type LedgerWrite =
   | { kind: 'return'; id: string; input: ReturnCards }
   | { kind: 'rooms'; id: string; input: EditCardBatchRooms };
 
-export function writeCardBatch(operation: ReturnType<typeof useProtectedOperation>, write: LedgerWrite) {
-  if (write.kind === 'create') return operation.run(batches, write.input, CardBatchResponseSchema);
+export function writeCardBatch(
+  operation: ReturnType<typeof useProtectedOperation>, risk: ReturnType<typeof useCardRiskConfirmation>, write: LedgerWrite,
+) {
+  if (write.kind === 'create') return risk.run('WALK_IN', batches, write.input, CardBatchResponseSchema);
   if (write.kind === 'return') return operation.run(`${batches}/${write.id}/returns`, write.input, CardBatchResponseSchema);
-  return operation.run(`${batches}/${write.id}/rooms`, write.input, CardBatchResponseSchema, 'PATCH');
+  const url = `${batches}/${write.id}/rooms`;
+  if (write.input.action === 'add') return risk.run('WALK_IN', url, write.input, CardBatchResponseSchema, 'PATCH');
+  return operation.run(url, write.input, CardBatchResponseSchema, 'PATCH');
 }
 
 export async function loadLedgerRooms(date: string, signal: AbortSignal): Promise<LedgerRoom[]> {
