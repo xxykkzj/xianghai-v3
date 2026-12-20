@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const nodeCommand = "'" + process.execPath.replaceAll("'", "'\\''") + "'";
+const nodeCommand = process.platform === 'win32'
+  ? `"${process.execPath}"`
+  : "'" + process.execPath.replaceAll("'", "'\\''") + "'";
 
 export default defineConfig({
   testDir: './apps/web/e2e',
