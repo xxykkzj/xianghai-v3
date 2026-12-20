@@ -1,10 +1,8 @@
-import type { CardBatchTable, CardBatchRoomTable, CardBatchNumberTable } from './ledger-types.js';
+import type { CardBatchTable, CardBatchRoomTable, CardBatchNumberTable, CardLedgerImportPreviewTable } from './ledger-types.js';
 import type { EmployeeAccountTable, AccountRateTable } from './account-types.js';
-import type { LegacyImportRunTable, LegacyImportMapTable, LegacyImportDifferenceTable, ReservationRoomDemandTable } from './legacy-types.js';
 import type { OperationalRunTable, RetentionRunTable } from './operations-types.js';
 import type { RetentionPolicyTable, PersonalExportTable } from './people-types.js';
 import type { BlacklistCatalogTable, BlacklistImportBatchTable } from './blacklist-types.js';
-import type { DeviceMovePreparationTable, DeviceMoveCommandTable, DeviceMoveCardTable, DeviceMoveCardFactTable, DeviceMoveReconciliationTable } from './device-move-types.js';
 import type { RoomCheckoutIntentTable } from './room-checkout-types.js';
 import type { DeviceCommandReconciliationTable, DeviceCommandReadReconciliationTable } from './device-reconciliation-types.js';
 import type { DeviceCommandTable, DeviceCommandResultTable, DeviceCommandCardTable } from './device-command-types.js';
@@ -14,7 +12,7 @@ import type { ApprovalInboxTable, ApprovalEventTable, ApprovalPayloadRevisionTab
 import type { NotificationSettingsTable, NotificationTemplateTable, NotificationDeliveryTable, NotificationRecipientTable, NotificationAttemptTable } from './notification-types.js';
 import type { WechatBindingTable, WechatInvitationTable, MiniSessionTable, MiniAuthAttemptTable } from './auth-types.js';
 import type { TeamTable, TeamCategoryTable, TeamRosterImportBatchTable, TeamRosterImportRowTable } from './team-types.js';
-import type { TaskTable, TaskSourceTable, StaySettingsTable, StayRuleExecutionTable, StayRuleFailureTable } from './stay-types.js';
+import type { TaskTable, TaskSourceTable, StaySettingsTable } from './stay-types.js';
 import type { PersonTable, PersonIdentityTable, BlacklistEntryTable, ReservationTable, ReservationMemberTable, ReservationDraftTable, ReservationEventTable, RoomStayTable, RoomStayOccupantTable, BedHoldTable, PersonHoldTable, StayEventTable, KeyCardTable, KeyCardEventTable } from './reservation-types.js';
 import type { BedTable, BuildingTable, FloorTable, InventoryImportBatchTable, PlanAssetTable, RoomClosureTable, RoomTable, RoomTypeTable } from './inventory-types.js';
 import type { ColumnType, Generated } from 'kysely';
@@ -58,11 +56,10 @@ export interface Database {
   card_batch: CardBatchTable;
   card_batch_room: CardBatchRoomTable;
   card_batch_number: CardBatchNumberTable;
+  card_ledger_import_preview: CardLedgerImportPreviewTable;
   employee_account: EmployeeAccountTable; account_rate: AccountRateTable;
-  legacy_import_run: LegacyImportRunTable; legacy_import_map: LegacyImportMapTable; legacy_import_difference: LegacyImportDifferenceTable; reservation_room_demand: ReservationRoomDemandTable;
   operational_run: OperationalRunTable; retention_run: RetentionRunTable;
   retention_policy:RetentionPolicyTable;personal_export:PersonalExportTable;blacklist_catalog:BlacklistCatalogTable;blacklist_import_batch:BlacklistImportBatchTable;
- device_move_preparation: DeviceMovePreparationTable; device_move_command: DeviceMoveCommandTable; device_move_card: DeviceMoveCardTable; device_move_card_fact: DeviceMoveCardFactTable; device_move_reconciliation: DeviceMoveReconciliationTable;
   room_checkout_intent: RoomCheckoutIntentTable;
   device_command_reconciliation: DeviceCommandReconciliationTable;
   device_command_read_reconciliation: DeviceCommandReadReconciliationTable;
@@ -77,7 +74,7 @@ export interface Database {
   notification_recipient: NotificationRecipientTable; notification_attempt: NotificationAttemptTable;
   wechat_binding: WechatBindingTable; invitation: WechatInvitationTable; mini_session: MiniSessionTable; mini_auth_attempt: MiniAuthAttemptTable;
   team: TeamTable; team_category: TeamCategoryTable; team_roster_import_batch: TeamRosterImportBatchTable; team_roster_import_row: TeamRosterImportRowTable;
-  task: TaskTable; task_source: TaskSourceTable; stay_settings: StaySettingsTable; stay_rule_execution: StayRuleExecutionTable; stay_rule_failure: StayRuleFailureTable;
+  task: TaskTable; task_source: TaskSourceTable; stay_settings: StaySettingsTable;
   person: PersonTable; person_identity: PersonIdentityTable; blacklist_entry: BlacklistEntryTable;
   reservation: ReservationTable; reservation_member: ReservationMemberTable; reservation_draft: ReservationDraftTable;
   reservation_event: ReservationEventTable; room_stay: RoomStayTable; room_stay_occupant: RoomStayOccupantTable;

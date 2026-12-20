@@ -1,10 +1,11 @@
 import * as ledger from './ledger.js';
+import * as ledgerImport from './ledger-import.js';
 import { accountPaths, accountSchemas } from './openapi-accounts.js';
 import { UatPasswordConfigSchema, UatPasswordLoginSchema } from './uat-password.js';
 import { peoplePaths, peopleSchemas } from './openapi-people.js';
 import { devicePaths, deviceSchemas } from './openapi-devices.js';
 import { reportPaths, reportSchemas } from './openapi-reports.js';
-import { m6Paths, m6Schemas } from './openapi-m6.js';
+import { dingTalkPaths, dingTalkSchemas } from './openapi-dingtalk.js';
 import * as housekeeping from './housekeeping.js';
 import * as mini from './mini.js';
 import * as teams from './teams.js';
@@ -138,6 +139,8 @@ const reservationPaths = {
   '/api/reservations/{id}/members/{memberId}/blacklist-clearance': { post: { ...reservationWrite('clearMemberBlacklist', 'reservations.manage', 'BlacklistClearance', 'ReservationResponse', '200', [...pathId, uuidParameter('memberId')]), description: '仅姓名疑似命中可由前台填写理由核对；证件或姓名加电话确认命中、混合命中仅管理员。事务重核当前匹配id/版本/种类与客档版本，超过100条禁止部分放行。只放行该成员当前快照，新增匹配或版本变化作废。' } },
   '/api/walk-ins': { post: { ...reservationWrite('createWalkIn', reservationManageCapability, 'WalkIn', 'ReservationResponse', '201', []), description: '引用受保护草稿，将建单、分房、最小入住原子提交；任何失败全部回滚。NONE楼栋可完成，MANUAL/DEVICE未满足房卡条件时拒绝。' } },
   '/api/reservation-operations/{operationId}': { get: { ...reservationRead('readOwnReservationOperation', reservationManageCapability, 'OperationReceipt', [uuidParameter('operationId')]), description: '重新检查当前权限，只查询本员工该操作UUID的安全回执；COMPLETED包含原状态码和打码结果，NOT_FOUND仅表示当前没有回执。绝不返回请求正文或原始证件。' } },
+  '/api/reservation-operations/{key}/abandon-card': { post: { ...reservationRead('abandonCardOperation', reservationManageCapability, 'OperationReceipt'),
+    parameters: [uuidParameter('key'), ...writeParameters], description: '有回执时返回原结果，否则封存本员工的房卡登记操作编号。' } },
 };
 const reservationSchemas = {
   SaveReservationDraft: jsonSchema(reservations.SaveReservationDraftSchema), DraftResponse: jsonSchema(reservations.DraftResponseSchema),
@@ -169,12 +172,12 @@ const stayPaths = {
   '/api/key-cards/{cardId}/record-return': { post: stayWrite('recordCardReturn', 'RecordCardReturn', 'StayOperationResponse', [uuidParameter('cardId')]) },
   '/api/key-cards/{cardId}/record-void': { post: stayWrite('recordCardVoid', 'RecordCardVoid', 'StayOperationResponse', [uuidParameter('cardId')]) },
   '/api/key-cards/{cardId}/record-lost': { post: stayWrite('recordCardLost', 'RecordCardLost', 'StayOperationResponse', [uuidParameter('cardId')]) },
-  '/api/stay-settings': { get: reservationRead('readStaySettings', 'reservations.read', 'StaySettingsResponse'), put: { ...reservationWrite('updateStaySettings', 'stay.settings.manage', 'UpdateStaySettings', 'StaySettingsResponse', '200', []), description: '管理员版本控制配置；默认北京时间22:00未到处理开启、逾期自动退房关闭。人工卡使用明确录入的有效期；无配置不推定中午截止。' } },
+  '/api/stay-settings': { get: reservationRead('readStaySettings', 'reservations.read', 'StaySettingsResponse'), put: { ...reservationWrite('updateStaySettings', 'stay.settings.manage', 'UpdateStaySettings', 'StaySettingsResponse', '200', []), description: '管理员设置房卡离店失效时刻（北京时间）。人工卡使用明确录入的有效期；无配置不推定中午截止。' } },
   '/api/stay-worklist': { get: { ...reservationRead('readStayWorklist', 'reservations.read', 'StayWorklistResponse', [
     { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
     { name: 'after', in: 'query', schema: { type: 'string', maxLength: 1024 } },
-    { name: 'kind', in: 'query', schema: { type: 'string', enum: ['ARRIVAL', 'DEPARTURE', 'OVERDUE', 'NO_SHOW_BLOCKED', 'PENDING_RETURN'] } },
-  ]), description: '先筛选实际待办，再按住宿段、类别、人员稳定分页；PERSON逐人显示受保护历史姓名，按房预约人数未登记。游标绑定业务日、规则版本、筛选和每页数量；改变后须刷新。' } },
+    { name: 'kind', in: 'query', schema: { type: 'string', enum: ['ARRIVAL', 'DEPARTURE', 'OVERDUE', 'PENDING_RETURN'] } },
+  ]), description: '先筛选实际待办，再按住宿段、类别、人员稳定分页；PERSON逐人显示受保护历史姓名，按房预约人数未登记。游标绑定业务日、筛选和每页数量；改变后须刷新。' } },
 };
 const staySchemas = {
   CheckIn: jsonSchema(stays.CheckInSchema), CheckOut: jsonSchema(stays.CheckOutSchema), ExtendStay: jsonSchema(stays.ExtendStaySchema), MoveStay: jsonSchema(stays.MoveStaySchema),
@@ -266,6 +269,8 @@ const housekeepingPaths = {
     'x-task-type-capabilities': { CLEANING: 'tasks.cleaning.complete', INSPECTION: 'tasks.inspection.complete' },
     description: '小程序仅可完成清扫或巡房；管理员的小程序凭据也不能完成维修。须显式确认和当前负责人授权。' } },
   '/api/mini/tasks/{id}/operations/{key}': { get: { ...taskRead('readMiniTaskReceipt', 'tasks.read', 'TaskOperationReceipt', taskReceiptPath, true), description: '仅本人的当前小程序绑定范围；解绑、撤岗或过期后不能读取旧回执，NOT_FOUND 不能当作未执行证明。' } },
+  '/api/mini/tasks/{id}/operations/{key}/abandon': { post: { ...taskRead('abandonMiniTaskOperation', 'tasks.read', 'TaskOperationReceipt', [], true),
+    parameters: [...taskReceiptPath, ...uuidWriteParameters], description: '有回执时返回原结果，否则封存当前绑定和任务下的原操作编号。' } },
 };
 const housekeepingSchemas = {
   TaskSummary: jsonSchema(housekeeping.TaskSummarySchema), TaskResponse: jsonSchema(housekeeping.TaskResponseSchema),
@@ -322,7 +327,7 @@ const wechatSchemas = {
 export const openApiDocument = {
   openapi: '3.1.0',
   info: {
-    title: '香海禅寺客房系统 v2 · M6 契约', version: '0.6.0',
+    title: '香海禅寺客房系统 v2 API 契约', version: '0.6.0',
     description: '仅记录已实现的正式接口。服务器每次请求重新核验有效岗位；网页可见性不能代替授权。钉钉登录、审批和工作通知通过独立 provider 端口；本地测试仅使用合成服务。',
   },
   tags: [{ name: 'RES-01', description: '预订名单与逐人处理' }, { name: 'RES-06', description: '幂等和安全回执' }, { name: 'RES-07', description: '受保护服务器草稿' }, { name: 'ALLOC-01', description: '前台确认分房' }, { name: 'IDC-04', description: '证件保护与打码' }, { name: 'INV-01', description: '房源资料与导入' }, { name: 'INV-02', description: '床位管理' }, { name: 'INV-03', description: '按区间停用' }, { name: 'INV-04', description: '由事实计算房态' }, { name: 'INV-05', description: '楼层平面图与请求竞态' }, { name: 'IAM-02', description: '能力点授权与严格契约' }, { name: 'IAM-04', description: '服务器会话与即时撤权' },
@@ -349,6 +354,14 @@ export const openApiDocument = {
       patch: { ...reservationWrite('editCardBatchRooms', reservationManageCapability, 'EditCardBatchRooms', 'CardBatchResponse'),
         tags: ['LED-02'], description: '加房按制卡相同规则占房，确认旧卡风险沿用原幂等键。移除仅用于未使用的房间，按关联编号操作并说明原因。' },
     },
+    '/api/card-batches/imports/preview': {
+      post: { ...reservationWrite('previewCardLedgerImport', manage, 'UploadFile', 'LedgerImportPreview', '200', []),
+        tags: ['LED-07'], 'x-allowed-roles': ['ADMIN'], description: '按 Excel 行号返回错误和房号候选，预览有效 30 分钟。' },
+    },
+    '/api/card-batches/imports/{id}/commit': {
+      post: { ...reservationWrite('commitCardLedgerImport', manage, 'LedgerImportCommit', 'LedgerImportResult'),
+        tags: ['LED-07'], 'x-allowed-roles': ['ADMIN'], description: '按行确认历史批次及房间关联，写入时按行去重。' },
+    },
     ...accountPaths,
     ...inventoryPaths,
     ...reservationPaths,
@@ -356,7 +369,7 @@ export const openApiDocument = {
     ...teamPaths,
     ...housekeepingPaths,
     ...wechatPaths,
-    ...m6Paths,
+    ...dingTalkPaths,
     ...peoplePaths,
     ...reportPaths,
     ...devicePaths,
@@ -386,7 +399,7 @@ export const openApiDocument = {
         { name: 'after', in: 'query', required: false, description: '本实体上一页的最后一条审计 ID。', schema: { type: 'string', format: 'uuid' } }],
       responses: { '200': response('AuditPage', '最多 100 条脱敏审计，下一页游标为空表示结束。'), ...errors } } },
     '/api/operations/health': { get: { operationId: 'readOperationsHealth', tags: ['IAM-02', 'OPS-04', 'OPS-06'], 'x-capability': 'audit.read', 'x-allowed-roles': ['ADMIN'],
-      security: protectedSecurity, responses: { '200': response('OperationsHealth', '按状态分组的发件箱条数及未解决住宿规则失败数量、最近发生时间；不含原始异常。'), ...errors } } },
+      security: protectedSecurity, responses: { '200': response('OperationsHealth', '备份、恢复状态和按状态分组的发件箱条数。'), ...errors } } },
   },
   components: {
     securitySchemes: {
@@ -407,8 +420,11 @@ export const openApiDocument = {
       EditCardBatchRooms: jsonSchema(ledger.EditCardBatchRoomsSchema, 'input'),
       CardBatchResponse: jsonSchema(ledger.CardBatchResponseSchema),
       CardBatchList: jsonSchema(ledger.CardBatchListSchema),
+      LedgerImportPreview: jsonSchema(ledgerImport.LedgerImportPreviewSchema),
+      LedgerImportCommit: jsonSchema(ledgerImport.LedgerImportCommitSchema, 'input'),
+      LedgerImportResult: jsonSchema(ledgerImport.LedgerImportResultSchema),
       ...accountSchemas,
-      ...m6Schemas,
+      ...dingTalkSchemas,
       ...peopleSchemas,
       ...reportSchemas,
       ...deviceSchemas,

@@ -1,12 +1,20 @@
 import type { Capability } from '@hms/contracts';
+import { canReadStayHistory } from './history/query';
+
+export function routePath(path: string): string {
+    return path.split(/[?#]/, 1)[0]?.replace(/\/$/, '').toLowerCase() || '/';
+}
+
 /** Shared by navigation and already-open pages after a role change. */
-export function canVisit(path: string, has: (capability: Capability) => boolean): boolean {
+export function canVisit(location: string, has: (capability: Capability) => boolean): boolean {
+    const path = routePath(location);
+    if (path === '/history') return canReadStayHistory(has);
+    if (path === '/card-ledger/import') return has('inventory.manage');
     if (path === '/operations' || path === '/audit' || path.startsWith('/audit/')) return has('audit.read');
     if (path === '/people/settings') return has('people.settings.manage');
     if (path === '/people/new') return has('people.manage');
     if (path.startsWith('/people')) return has('people.read');
     if (path.startsWith('/blacklists')) return has('blacklist.manage');
-    if (path.startsWith('/device-move-preparations')) return has('devices.commands') && has('reservations.manage');
     if (path.startsWith('/device-commands')) return has('devices.commands');
     if (path === '/devices') return has('devices.read');
     if (path.startsWith('/reports')) return has('reports.read');

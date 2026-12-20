@@ -13,8 +13,6 @@ const DevicesView=()=>import('./views/DevicesView.vue');
 const DeviceCommandCreateView=()=>import('./views/DeviceCommandCreateView.vue');
 const DeviceCommandView=()=>import('./views/DeviceCommandView.vue');
 const RoomLockCheckoutView=()=>import('./views/RoomLockCheckoutView.vue');
-const DeviceMoveCreateView=()=>import('./views/DeviceMoveCreateView.vue');
-const DeviceMovePreparationView=()=>import('./views/DeviceMovePreparationView.vue');
 const ReportsView=()=>import('./views/ReportsView.vue');
 const DingTalkCallbackView=()=>import('./views/DingTalkCallbackView.vue');
 const UnregisteredDraftView=()=>import('./views/UnregisteredDraftView.vue');
@@ -51,6 +49,7 @@ export const router = createRouter({
   },
   routes: [
     { path: '/', component: HomeView },
+    { path: '/history', component: () => import('./views/StayHistoryView.vue') },
     { path: '/audit', component: AuditView },
     { path: '/audit/:entityType/:entityId', component: AuditView },
     { path: '/operations', component: OperationsView },
@@ -65,8 +64,6 @@ export const router = createRouter({
     { path: '/device-commands/new', component: DeviceCommandCreateView },
     { path: '/device-commands/:id', component: DeviceCommandView },
     { path: '/room-lock-checkout/:roomId', component: RoomLockCheckoutView },
-    { path: '/device-move-preparations/new', component: DeviceMoveCreateView },
-    { path: '/device-move-preparations/:id', component: DeviceMovePreparationView },
     { path: '/login', component: LoginView },
     { path: '/auth/dingtalk/callback', component: DingTalkCallbackView },
     { path: '/approvals', component: ApprovalsView },
@@ -85,6 +82,7 @@ export const router = createRouter({
     { path: '/reservations/drafts/:draftId', component: ReservationDraftView },
     { path: '/reservations/:id', component: ReservationDetailView },
     { path: '/key-cards', component: KeyCardsView },
+    { path: '/card-ledger/import', component: () => import('./views/LedgerImportView.vue') },
     { path: '/stay-settings', component: StaySettingsView },
     { path: '/team-categories', component: TeamCategoriesView },
     { path: '/tasks', component: TasksView },

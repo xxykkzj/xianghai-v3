@@ -3,7 +3,6 @@ import { deploymentDatabaseConfiguration } from './deployment-config.js';
 import { startDeviceResultRecoveryWorker } from './device-result-recovery.js';
 import { fileURLToPath } from 'node:url';
 import { createRuntime } from './runtime.js';
-import { startStayRuleWorker } from './stay-rules.js';
 import { startApprovalStream } from './approval-stream.js';
 import { startApprovalWorker } from './approval-backfills.js';
 import { startOutboxWorker } from './outbox.js';
@@ -13,7 +12,6 @@ try {
     ...deploymentDatabaseConfiguration(), ...configuredServices(), logSink: safeLog });
   // External notification credentials/adapters are configured by the deployment boundary.
   await startOutboxWorker(runtime);
-  await startStayRuleWorker(runtime);
   await startDeviceResultRecoveryWorker(runtime);
   await startApprovalWorker(runtime);
   const stream = runtime.approvals?.stream ? startApprovalStream(runtime) : undefined;

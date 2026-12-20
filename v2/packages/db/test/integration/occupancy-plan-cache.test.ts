@@ -27,7 +27,7 @@ async function block(client: PoolClient) {
 }
 const mode = async (client: PoolClient) => (await client.query<{ plan_cache_mode: string }>('SHOW plan_cache_mode')).rows[0]!.plan_cache_mode;
 
-describe('INV-A M10 occupancy plan reuse preserves live constraint evaluation', () => {
+describe('INV-A occupancy plan reuse preserves live constraint evaluation', () => {
   it('INV-A limits the planning policy to the room validation call and leaves ordinary callers on auto', async () => isolated(async client => {
     const settings = await client.query<{ proname: string; proconfig: string[] | null }>("SELECT proname,proconfig FROM pg_proc WHERE oid IN ('occupancy_validate_room(uuid)'::regprocedure,'occupancy_validate_m3(uuid)'::regprocedure,'occupancy_validate_housekeeping(uuid)'::regprocedure)");
     expect(settings.rows.find(row => row.proname === 'occupancy_validate_room')?.proconfig ?? []).toContain('plan_cache_mode=force_generic_plan');

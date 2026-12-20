@@ -27,6 +27,7 @@ export const errorMessages = {
   ROOM_DEVICE_EXECUTION_BLOCKED: '整房门锁退房尚在执行或结果未知，请先核对设备结果。',
 
   COMMAND_NOT_CLAIMED: '此命令尚未被设备领取，不能回报执行结果。',
+  COMMAND_ISSUE_PENDING: '此住宿段已有制卡请求，请等上一批处理完并刷新，再确认是否需要增制。',
   COMMAND_RESULT_MISMATCH: '设备回报与本次命令不一致，请先读卡核对实际结果。',
   COMMAND_RESULT_CONFLICT: '此命令已有不同的执行回报，原始结果已保留，请人工核对。',
   COMMAND_RESULT_UNKNOWN: '未能确定设备是否执行完成，请先读卡核对，不要重复发卡。',
@@ -48,7 +49,7 @@ export const errorMessages = {
   APPROVAL_ROSTER_EMPTY: '审批名单为空，请补充住宿人员。',
   DURATION_MISSING: '审批未提供住宿时长，按开始日期和最后住宿的一晚计算。',
   DURATION_INVALID: '审批住宿时长无效，仍按有效住宿日期计算。',
-  DURATION_MISMATCH: '审批住宿时长与日期不一致，请核对；订单按日期计算。',
+  DURATION_MISMATCH: '审批住宿时长与日期不一致，请核对。',
   BLACKLIST_MATCH: '此行有黑名单匹配，订单可建立，分房前须按权限核对处理。',
   ROOM_SHORTAGE: '暂无足够合适房间，订单已保留，请稍后安排。',
   SOURCE_REVOKED: '来源审批已撤销，请核对已有订单；系统未自动释放住宿。',
@@ -66,7 +67,7 @@ export const errorMessages = {
   APPROVAL_DOCUMENT_GENDER_MISMATCH: '此行性别与有效身份证不符，请核对后修改。',
   APPROVAL_TEMPLATE_IGNORED: '此审批模板未启用住宿映射，已保留记录供核对。',
   APPROVAL_ALREADY_CREATED: '此审批已生成订单，请打开已有订单。',
-  APPROVAL_REVOKED: '来源审批已撤销，不能据此新增订单。',
+  APPROVAL_REVOKED: '来源审批已撤销，请核对在用房卡。',
   APPROVAL_DRAFT_STALE: '审批来源或映射已改变，请重新建立修正草稿。',
   APPROVAL_PAYLOAD_LIMIT: '审批内容超过安全处理上限，请拆分或联系管理员。',
   APPROVAL_DETAILS_UNAVAILABLE: '暂时无法读取审批详情，请稍后重试并核对处理结果。',
@@ -81,12 +82,14 @@ export const errorMessages = {
   CSRF_INVALID: '页面验证信息已失效，请刷新页面后重新提交。',
   IDEMPOTENCY_REQUIRED: '缺少本次操作的请求编号，请刷新页面后重新提交。',
   IDEMPOTENCY_CONFLICT: '同一操作编号对应的内容已改变，请核对原操作结果后再办理。',
+  OPERATION_ABANDONED: '已放弃',
   NOT_FOUND: '指定的记录不存在或已不可访问，请刷新列表核对。',
   INTERNAL_ERROR: '服务暂时无法完成请求，请凭请求编号联系管理员并刷新核对。',
   DEV_LOGIN_DISABLED: '当前环境未开放开发登录，请使用正式登录入口。',
   STAFF_DISABLED: '此员工账号已停用，请联系住宿管理员。',
   OUTCOME_UNKNOWN: '尚无法确认本次操作的结果，请刷新核对后再继续办理。',
   STALE_VERSION: '资料已更新，请刷新后核对再提交。',
+  LEDGER_RETURN_STALE: '情况已变化，请刷新后重新确认',
   INVENTORY_DUPLICATE: '未归档的目录或房间已使用此名称或房号，或有效床位中存在重复床号，请核对。',
   ROOM_IN_USE: '已有有效住宿或关联资料，暂时不能执行此操作。',
   ROOM_CLOSURE_CONFLICT: '停用区间与已有住宿冲突，请核对列出的订单。',
@@ -156,11 +159,13 @@ const historicalApprovalDurationMessages={
   DURATION_INVALID:'手填住宿时长无效，仍按有效住宿日期计算。',
   DURATION_MISMATCH:'手填住宿时长与日期不一致，请核对；订单按日期计算。',
 } as const;
-export function isHistoricalApprovalDurationMessage(code:string,message:string):boolean{
+export function isHistoricalApprovalMessage(code:string,message:string):boolean{
+  if(code==='APPROVAL_REVOKED')return message==='来源审批已撤销，不能据此新增订单。';
+  if(code==='DURATION_MISMATCH'&&message==='审批住宿时长与日期不一致，请核对；订单按日期计算。')return true;
   return Object.hasOwn(historicalApprovalDurationMessages,code)&&message===historicalApprovalDurationMessages[code as keyof typeof historicalApprovalDurationMessages];
 }
 export function isSafeApiErrorMessage(code:string,message:string):boolean{
-  return (Object.hasOwn(errorMessages,code)&&message===errorMessages[code as keyof typeof errorMessages])||isHistoricalApprovalDurationMessage(code,message);
+  return (Object.hasOwn(errorMessages,code)&&message===errorMessages[code as keyof typeof errorMessages])||isHistoricalApprovalMessage(code,message);
 }
 export type ErrorCode = keyof typeof errorMessages;
 export const errorCodes = Object.keys(errorMessages) as ErrorCode[];

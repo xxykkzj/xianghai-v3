@@ -26,10 +26,8 @@ export type { DeviceCommandReconciliationTable, DeviceCommandReadReconciliationT
 
 export type { RoomCheckoutIntentTable } from './room-checkout-types.js';
 
-export type * from './device-move-types.js';
 
 export type * from './people-types.js';
 export type * from './blacklist-types.js';
 
-export type * from './legacy-types.js';
 export type * from './operations-types.js';

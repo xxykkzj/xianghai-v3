@@ -53,7 +53,7 @@ async function shared(client: PoolClient, f: Awaited<ReturnType<typeof catalog>>
 }
 async function validate(client: PoolClient) { await client.query('SET CONSTRAINTS ALL IMMEDIATE'); await client.query('SET CONSTRAINTS ALL DEFERRED'); }
 
-describe('INV-A/B/C/D/F M2 direct PostgreSQL occupancy constraints', () => {
+describe('INV-A/B/C/D/F direct PostgreSQL occupancy constraints', () => {
   it('INV-A defers full ROOM_BLOCK coverage until all bed holds exist', async () => isolated(async (client) => {
     const f = await catalog(client); await block(client, f); await validate(client);
   }));

@@ -6,7 +6,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const input = (count = 1): ReservationDraftInput => ({source:'FRONT_DESK',mode:'PERSON',during:{from:'2026-10-03',to:'2026-10-05'},contact:null,referrer:null,remarks:'合成草稿',members:Array.from({length:count},(_,i)=>({id:id(i+1),personId:null,name:`合成访客${i+1}`,gender:'MALE',phone:null,document:{action:'SET',type:'PASSPORT',number:`TESTP${String(i).padStart(6,'0')}`}}))});
 const syntheticIdentity = ['999999','20000101','001','1'].join('');
 const key = new Uint8Array(32).fill(47); const ctx={draftId:id(800),actorId:id(801)};
-describe('M2 protected draft and identity', () => {
+describe('protected draft and identity', () => {
   it('[IDC-05] validates checksum/calendar date and normalizes lowercase X without inferring identity from a name', () => {
     expect(normalizeIdentityDocument({type:'CN_ID',number:syntheticIdentity}).number).toBe(syntheticIdentity);
     expect(()=>normalizeIdentityDocument({type:'CN_ID',number:syntheticIdentity.slice(0,17)+'2'})).toThrow('证件信息校验失败');
@@ -82,7 +82,7 @@ it('[IDC-04] draft key configuration is copied and the separate single-document 
   expect(()=>identity.encrypt('a'.repeat(257),{personId:id(1),documentType:'PASSPORT'})).toThrow('证件号码长度不符合要求');
 });
 
-describe('M9 known identities in ordinary draft fields', () => {
+describe('known identities in ordinary draft fields', () => {
   const oldNumber='SYNTHPASSPORTA001', otherNumber='SYNTHPASSPORTB002', newNumber='SYNTHNEWPASSPORTC003';
   const make=():ReservationDraftInput=>({...input(2),team:{name:'合成课程',categoryId:id(980)},source:'TEAM',contact:{name:'合成联系人',phone:'1234567'},members:input(2).members.map((member,index)=>({...member,document:{action:'SET',type:'PASSPORT',number:index===0?oldNumber:otherNumber}}))});
   const expectedMessage='请把完整证件号码填在专用证件栏，不要写入姓名、联系人、推荐人、团队名称或备注。';

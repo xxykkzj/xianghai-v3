@@ -12,20 +12,20 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
   it('IAM-05 documents exactly the implemented production routes and omits development login', () => {
     expect(Object.keys(openApiDocument.paths).sort()).toEqual([
       '/api/card-batches', '/api/card-batches/{id}/returns', '/api/card-batches/{id}/rooms',
+      '/api/card-batches/imports/preview', '/api/card-batches/imports/{id}/commit',
       '/api/auth/password/config', '/api/auth/password/login', '/api/account', '/api/account/name', '/api/account/password', '/api/account/sessions', '/api/account/logout-all', '/api/accounts', '/api/accounts/{id}/name', '/api/accounts/{id}/password',
       '/api/auth/uat-password/config', '/api/auth/uat-password/login',
-      '/api/people','/api/people/search','/api/people/{id}','/api/people/{id}/archive','/api/people/{id}/restore','/api/people/{id}/visits','/api/people/{id}/identity',
+      '/api/people','/api/people/search','/api/people/stay-history/search','/api/people/{id}','/api/people/{id}/archive','/api/people/{id}/restore','/api/people/{id}/visits','/api/people/{id}/identity',
       '/api/people/operations/{key}','/api/people/exports','/api/people/exports/{key}/file','/api/people/settings','/api/people/identity-rotation',
       '/api/blacklist-entries','/api/blacklist-entries/search','/api/blacklist-entries/{id}','/api/blacklist-operations/{key}','/api/blacklist-template.xlsx','/api/blacklist-imports/{id}','/api/blacklist-imports/{id}/commit',
       '/api/reservations/{id}/departure-device-preview',
-      '/api/reservations/{id}/stays/{stayId}/device-move-preparations', '/api/device-move-preparations/{id}', '/api/device-move-preparations/{id}/commands', '/api/device-move-preparations/{id}/reconciliations', '/api/device-move-preparations/{id}/recoveries', '/api/device-move-operations/{key}',
       '/api/rooms/checkout-operations/{key}', '/api/rooms/{roomId}/checkout-intents', '/api/rooms/{roomId}/lock-checkout-preview', '/api/rooms/{roomId}/checkout-intents/{id}/dispatch', '/api/rooms/{roomId}/confirm-lock-checkout', '/api/device-commands/{id}/reconciliations',
       '/api/desks', '/api/desks/{id}', '/api/devices', '/api/devices/{id}/revoke', '/api/devices/operations/{key}',
       '/api/device-pairings', '/api/device-pairings/{id}/revoke', '/api/bridge/pair', '/api/bridge/heartbeat', '/api/bridge/commands/claim', '/api/bridge/commands/{id}/result',
       '/api/device-commands', '/api/device-commands/{id}', '/api/device-commands/operations/{key}', '/api/key-cards/{cardId}/printed-number',
       '/api/reports/dashboard', '/api/reports/usage', '/api/reports/exports', '/api/reports/exports/{key}/file', '/api/reports/operations/{key}',
       '/api/auth/dingtalk/config','/api/auth/dingtalk/challenges','/api/auth/dingtalk/exchange',
-      '/api/approvals','/api/approvals/{id}','/api/approvals/operations/{key}','/api/approvals/{id}/correction-drafts','/api/approval-correction-drafts/{draftId}','/api/approvals/{id}/create-reservation','/api/approvals/{id}/retry','/api/approvals/{id}/ignore',
+      '/api/approvals','/api/approvals/{id}','/api/approvals/operations/{key}','/api/approvals/{id}/correction-drafts','/api/approval-correction-drafts/{draftId}','/api/approvals/{id}/retry','/api/approvals/{id}/ignore','/api/approvals/{id}/closure',
       '/api/approval-mappings','/api/approval-mappings/{id}','/api/approval-backfills','/api/approval-backfills/{id}',
       '/api/notifications','/api/notifications/{id}','/api/notifications/{id}/retry','/api/notifications/operations/{key}','/api/notification-settings','/api/notification-templates','/api/notification-templates/{topic}','/api/notification-templates/{topic}/preview',
       '/api/audit/{entityType}/{id}', '/api/health/live', '/api/health/ready', '/api/logout',
@@ -40,6 +40,7 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
       '/api/reservations/{id}/cancel', '/api/reservations/{id}/restore', '/api/reservations/{id}/acknowledge-warnings',
       '/api/reservations/{id}/stays/{stayId}/unused', '/api/reservations/{id}/members/{memberId}/blacklist-clearance',
       '/api/walk-ins', '/api/reservation-operations/{operationId}',
+      '/api/reservation-operations/{key}/abandon-card',
       '/api/team-categories','/api/team-categories/{id}','/api/team-categories/{id}/archive','/api/reservations/{id}/team-roster',
       '/api/team-roster-imports/template','/api/team-roster-imports/{batchId}','/api/team-roster-imports/{batchId}/commit',
       '/api/reservations/{id}/team-rooms/add/preview','/api/reservations/{id}/team-rooms/add','/api/reservations/{id}/team-rooms/{stayId}/remove',
@@ -53,6 +54,7 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
       '/api/tasks', '/api/tasks/options', '/api/tasks/{id}', '/api/tasks/{id}/claim', '/api/tasks/{id}/start', '/api/tasks/{id}/complete',
       '/api/tasks/{id}/assign', '/api/tasks/{id}/cancel', '/api/tasks/{id}/operations/{key}', '/api/tasks/operations/{key}',
       '/api/mini/tasks', '/api/mini/tasks/options', '/api/mini/tasks/{id}', '/api/mini/tasks/{id}/claim', '/api/mini/tasks/{id}/start', '/api/mini/tasks/{id}/complete', '/api/mini/tasks/{id}/operations/{key}',
+      '/api/mini/tasks/{id}/operations/{key}/abandon',
       '/api/wechat/bindings', '/api/wechat/invitations', '/api/wechat/invitations/{id}/revoke', '/api/wechat/bindings/{id}/revoke', '/api/wechat/operations/{key}',
       '/api/mini/auth/login', '/api/mini/session', '/api/mini/binding', '/api/mini/logout',
     ].sort());
@@ -111,7 +113,7 @@ describe('INV-01 INV-02 INV-03 INV-04 INV-05 production inventory OpenAPI', () =
 });
 
 
-describe('RES-01 RES-06 RES-07 ALLOC-01 IDC-04 M2 OpenAPI', () => {
+describe('RES-01 RES-06 RES-07 ALLOC-01 IDC-04 OpenAPI', () => {
   it('exports the exact request/view schemas and keeps the raw protected payload out of documentation', () => {
     expect(openApiDocument.components.schemas.SaveReservationDraft).toEqual(jsonSchema(SaveReservationDraftSchema));
     expect(openApiDocument.components.schemas.DraftResponse).toEqual(jsonSchema(DraftResponseSchema));
@@ -130,7 +132,7 @@ describe('RES-01 RES-06 RES-07 ALLOC-01 IDC-04 M2 OpenAPI', () => {
   });
 });
 
-describe('STAY-01 STAY-02 STAY-04 STAY-09 KEY-03 M3 contracts', () => {
+describe('STAY-01 STAY-02 STAY-04 STAY-09 KEY-03 contracts', () => {
   it('reuses exact strict request/response schemas and current capability checks', () => {
     expect(openApiDocument.components.schemas.CheckIn).toEqual(jsonSchema(CheckInSchema));
     expect(openApiDocument.components.schemas.CheckOut).toEqual(jsonSchema(CheckOutSchema));
@@ -150,18 +152,15 @@ it('TEAM-02 TEAM-04 TEAM-07 schemas protect upload receipts and separate add-onl
  expect(JSON.stringify(openApiDocument.components.schemas.TeamRosterImportPreviewResponse)).not.toContain('contentBase64');
 });
 
-it('OPS-06 IAM-02 requires bounded safe stay-rule failure health in the shared OpenAPI response', () => {
+it('OPS-04 IAM-02 requires operational status and outbox counts in the shared OpenAPI response', () => {
   const healthy = { operations: {
     backup: { lastSucceededAt: null, lastAttemptAt: null, lastState: null, due: true },
     restore: { lastSucceededAt: null, lastAttemptAt: null, lastState: null, due: true },
     alerts: ['BACKUP_MISSING', 'RESTORE_MISSING'], automaticDeletionEnabled: false, recoveryRequired: false,
-  }, outbox: [], stayRules: { unresolvedFailures: 0, latestFailureAt: null } };
+  }, outbox: [] };
   expect(operationsHealthSchema.parse(healthy)).toEqual(healthy);
   expect(operationsHealthSchema.safeParse({ outbox: [] }).success).toBe(false);
-  expect(operationsHealthSchema.safeParse({ outbox: healthy.outbox, stayRules: healthy.stayRules }).success).toBe(false);
-  expect(operationsHealthSchema.safeParse({ operations: healthy.operations, outbox: healthy.outbox }).success).toBe(false);
-  expect(operationsHealthSchema.safeParse({ ...healthy, stayRules: { unresolvedFailures: -1, latestFailureAt: null } }).success).toBe(false);
-  expect(operationsHealthSchema.safeParse({ ...healthy, stayRules: { unresolvedFailures: 1, latestFailureAt: '2026-10-03T10:00:00Z', message: 'private exception' } }).success).toBe(false);
+  expect(operationsHealthSchema.safeParse({ ...healthy, outbox: [{ state: 'PENDING', count: -1 }] }).success).toBe(false);
   expect(openApiDocument.components.schemas.OperationsHealth).toEqual(jsonSchema(operationsHealthSchema));
   expect(openApiDocument.paths['/api/operations/health'].get['x-capability']).toBe('audit.read');
 });

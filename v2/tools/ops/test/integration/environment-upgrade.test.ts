@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, inject, it } from 'vitest';
 import { createDatabase, initializeEnvironment, migrate, migrationsDirectory, verifyMigrations } from '@hms/db';
 import { migrateEnvironmentDatabase, validateEnvironment } from '../../../../packages/db/src/environment.js';
-it('OPS-02 existing M9 UAT marker and exact ledger upgrade before runtime validates the new recovery column',async()=>{
+it('OPS-02 existing UAT marker and exact ledger upgrade before runtime validates the new recovery column',async()=>{
  const admin=createDatabase(inject('databaseUrl'));const name=`hms_uat_upgrade_${randomUUID().replaceAll('-','')}`;const url=new URL(inject('databaseUrl'));url.pathname=`/${name}`;
  const old=await mkdtemp(join(tmpdir(),'hms-m10-old-schema-'));let target:ReturnType<typeof createDatabase>|undefined;
  try{

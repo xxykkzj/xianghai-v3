@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { DeviceChipSerialSchema, DeviceCommandPayloadSchema, type DeviceCommandPayload, type DeviceCommandResult, type DeviceReadObservation } from '@hms/contracts';
-import type { DeviceAdapter } from './adapter.js';
+import { DeviceChipSerialSchema, type DeviceCommandPayload, type DeviceCommandResult, type DeviceReadObservation } from '@hms/contracts';
+import { withDisableCheck, type DeviceAdapter } from './adapter.js';
 import { BelineHttpTransport, type UninterpretedBelineReply } from './beline-transport.js';
 import { belineInstant, belineMinute } from './beline-time.js';
 import { BridgeError } from './safety.js';
@@ -83,12 +83,12 @@ export class BelineAdapter implements DeviceAdapter {
    this.health=[1,22,27].includes(reply.envelope.code)?'OFFLINE':'ERROR';
   }catch(error){this.health=error instanceof BridgeError&&['TRANSPORT_FAILED','TRANSPORT_TIMEOUT'].includes(error.code)?'OFFLINE':'ERROR';}
  }
- async execute(input:DeviceCommandPayload,signal:AbortSignal):Promise<DeviceCommandResult>{
-  const parsed=DeviceCommandPayloadSchema.safeParse(input);if(!parsed.success)throw new BridgeError('PROTOCOL_INVALID');const payload=parsed.data;let fields:Record<string,string>;
+ readonly execute=withDisableCheck(async (payload:DeviceCommandPayload,signal:AbortSignal):Promise<DeviceCommandResult>=>{
+  let fields:Record<string,string>;
   try{if((payload.kind==='ISSUE'||payload.kind==='CHECKOUT')&&payload.lockCode.length>10)throw new BridgeError('PROTOCOL_INVALID');
    switch(payload.kind){case 'ISSUE':fields={category:'1',card_type:'1',issue_type:payload.issueKind==='NEW'?'1':'2',door_id:payload.lockCode,begin_time:belineMinute(payload.validFrom),end_time:belineMinute(payload.validUntil),amount:String(payload.amount),can_alarm:'0',use_mobile_key:'0'};break;case 'CHECKOUT':fields={door_id:payload.lockCode};break;default:fields={can_alarm:'0'};}
   }catch{return empty(payload,'FAILED','VENDOR_PROTOCOL_INVALID');}
   try{const reply=await this.transport.request(payload.kind,fields,signal),wirePayload=payload.kind==='ISSUE'?{...payload,validFrom:belineInstant(fields['begin_time']),validUntil:belineInstant(fields['end_time'])}:payload,result=interpret(wirePayload,reply);this.health=result.outcome==='UNKNOWN'?'ERROR':reply.httpStatus>=200&&reply.httpStatus<300?(reply.envelope.code===0||reply.envelope.code===2?'READY':[1,22,27].includes(reply.envelope.code)?'OFFLINE':'ERROR'):'ERROR';return result;}
   catch(error){this.health=error instanceof BridgeError&&['TRANSPORT_FAILED','TRANSPORT_TIMEOUT'].includes(error.code)?'OFFLINE':'ERROR';return empty(payload,'UNKNOWN',error instanceof BridgeError&&error.code==='STOPPED'?'SERVICE_STOPPED':error instanceof BridgeError&&error.code==='TRANSPORT_TIMEOUT'?'NETWORK_TIMEOUT':'VENDOR_PROTOCOL_INVALID');}
- }
+ });
 }

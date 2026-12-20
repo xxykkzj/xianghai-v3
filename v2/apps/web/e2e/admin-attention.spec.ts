@@ -85,7 +85,7 @@ test('前台与保洁首页不读取管理员提醒；服务端拒绝受限读�
     }
 });
 
-test('严格运维schema与恢复/规则失败判断（明确的读取渲染夹具）', async ({ page }) => {
+test('严格运维schema与恢复和投递失败判断（明确的读取渲染夹具）', async ({ page }) => {
     await reportLogin(page);
     const original = await actualAttention(page);
     const observedAt = new Date().toISOString();
@@ -94,9 +94,8 @@ test('严格运维schema与恢复/规则失败判断（明确的读取渲染夹�
         ...original,
         operations: { ...original.operations, backup: checkpoint, restore: checkpoint, alerts: [], recoveryRequired: false },
         outbox: [{ state: 'PENDING', count: 1 }],
-        stayRules: { ...original.stayRules, unresolvedFailures: 0, latestFailureAt: null },
     });
-    await page.route(`**${approvalUrl}`, route => route.fulfill({ json: { approvals: [], nextCursor: null } }));
+    await page.route(`**${approvalUrl}`, route => route.fulfill({ json: { approvals: [], pendingCount: 0, nextCursor: null } }));
     await page.route(`**${notificationUrl}`, route => route.fulfill({ json: { notifications: [], nextCursor: null } }));
     let current: unknown = healthy;
     await page.route(`**${healthUrl}`, route => route.fulfill({ json: current }));
@@ -105,7 +104,6 @@ test('严格运维schema与恢复/规则失败判断（明确的读取渲染夹�
     await expect(page.getByTestId('admin-needs-attention')).toHaveCount(0);
     for (const variant of [
         { ...healthy, operations: { ...healthy.operations, recoveryRequired: true } },
-        { ...healthy, stayRules: { ...healthy.stayRules, unresolvedFailures: 1, latestFailureAt: new Date().toISOString() } },
         { ...healthy, outbox: [{ state: 'FAILED', count: 1 }] },
         { ...healthy, outbox: [{ state: 'UNKNOWN', count: 1 }] },
     ]) {
@@ -114,7 +112,7 @@ test('严格运维schema与恢复/规则失败判断（明确的读取渲染夹�
         await expect(page.getByTestId('attention-health').getByRole('link')).toBeVisible();
         await expect(page.getByTestId('admin-needs-attention').getByRole('link')).toHaveCount(1);
     }
-    current = { ...healthy, stayRules: undefined };
+    current = { ...healthy, outbox: undefined };
     await page.reload();
     await expect(page.getByTestId('attention-health').getByRole('alert')).toBeVisible();
     await expect(page.getByTestId('attention-health').getByRole('link')).toHaveCount(0);

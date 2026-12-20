@@ -25,7 +25,7 @@ export const PendingReturnCardSchema = z.strictObject({ id: IdSchema, stayId: Id
 export const PrintedCardNumberSchema = z.string().trim().regex(/^(?:NO\.)?[0-9]{1,6}$/i, '请填写 1–6 位数字的卡面号，例如 31 或 NO.000031。').overwrite(value => `NO.${value.replace(/^NO\./i, '').padStart(6, '0')}`);
 export const KeyCardSchema = z.strictObject({
   id: IdSchema, version: VersionSchema, reservationId: IdSchema, stayId: IdSchema, roomId: IdSchema,
-  roomNumber: z.string().min(1).max(40), lockCode: z.string().max(100).nullable(), serial: z.string().min(1).max(100),
+  roomNumber: z.string().min(1).max(40), buildingName: z.string().min(1).max(100), lockCode: z.string().max(100).nullable(), serial: z.string().min(1).max(100),
   printedCardNumber: z.string().regex(/^NO\.[0-9]{6}$/).nullable(), chipSerial: z.string().min(1).max(200).nullable(), issuedBy: IdSchema.nullable(), issuedByName: z.string().max(200).nullable(), issuedAt: StayInstantSchema,
   state: z.enum(['ISSUED', 'RETURNED', 'REVOKED', 'LOST']), source: z.enum(['MANUAL', 'DEVICE']), issueKind: z.enum(['NEW', 'COPY']),
   validFrom: StayInstantSchema, validUntil: StayInstantSchema, returnRequiredAt: StayInstantSchema.nullable(),
@@ -33,11 +33,11 @@ export const KeyCardSchema = z.strictObject({
 });
 export const KeyCardsResponseSchema = z.strictObject({ cards: z.array(KeyCardSchema).max(2000) });
 export const LocalTimeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, '请填写有效的北京时间 HH:mm。');
-const SettingsFields = { noShowEnabled: z.boolean(), noShowLocalTime: LocalTimeSchema, overdueAutoCheckoutEnabled: z.boolean(), cardExpiryLocalTime: LocalTimeSchema.nullable() };
+const SettingsFields = { cardExpiryLocalTime: LocalTimeSchema.nullable() };
 export const StaySettingsSchema = z.strictObject({ version: VersionSchema, ...SettingsFields });
 export const UpdateStaySettingsSchema = z.strictObject({ expectedVersion: VersionSchema, ...SettingsFields, reason: StayReasonSchema });
 export const StaySettingsResponseSchema = z.strictObject({ settings: StaySettingsSchema });
-export const StayWorkKindSchema = z.enum(['ARRIVAL', 'DEPARTURE', 'OVERDUE', 'NO_SHOW_BLOCKED', 'PENDING_RETURN']);
+export const StayWorkKindSchema = z.enum(['ARRIVAL', 'DEPARTURE', 'OVERDUE', 'PENDING_RETURN']);
 export const StayWorklistQuerySchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   after: z.string().min(1).max(1024).regex(/^[A-Za-z0-9_-]+$/).optional(),

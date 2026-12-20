@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AnonymousAuditGate } from './anonymous-audit.js';
-describe('M0-N2 bounded anonymous denial audit', () => {
+describe('bounded anonymous denial audit', () => {
  it('reserves the global burst synchronously before concurrent database writes', async () => {
   const gate = new AnonymousAuditGate({ now: () => 0 });
   const decisions = await Promise.all(Array.from({ length: 1000 }, async (_, i) => gate.record(i % 2 ? 401 : 403)));

@@ -28,7 +28,7 @@ async function worklistChange(page:Page,action:()=>Promise<unknown>,kind:string,
  await action();const response=await responsePromise;expect(response.status()).toBe(200);const body=StayWorklistResponseSchema.parse(await response.json());
  const panel=page.locator('#frontdesk-worklist');await expect(panel).toHaveAttribute('aria-busy','false');await expect(panel.locator('[data-testid^="work-item-"]')).toHaveCount(body.items.length);await expect(panel.getByRole('status').filter({hasText:'第 1 页'})).toBeVisible();return body;
 }
-const categoryLabels:Record<string,string>={ARRIVAL:'今日待入住',DEPARTURE:'今日计划离开',OVERDUE:'逾期未退',NO_SHOW_BLOCKED:'未到需处理',PENDING_RETURN:'原卡待收回'};
+const categoryLabels:Record<string,string>={ARRIVAL:'今日待入住',DEPARTURE:'今日计划离开',OVERDUE:'逾期未退',PENDING_RETURN:'原卡待收回'};
 async function chooseCategory(panel:Locator,kind:string){
  const radio=panel.getByRole('radio',{name:categoryLabels[kind]!,exact:true});
  const label=radio.locator('..');await expect(label).toBeVisible();await label.click();await expect(radio).toBeChecked();
@@ -72,6 +72,10 @@ test('STAY-08：360px前台逐人查看逾期、翻页完整可达，按房人�
  test.setTimeout(60_000);await page.setViewportSize({width:360,height:780});await login(page);const known=await setup(page,21),unknown=await setup(page,0);await logout(page);
  const initial=await worklistChange(page,()=>login(page,'合成前台'),'ARRIVAL',100);expect(initial.items.length).toBeLessThanOrEqual(100);expect(initial.items.every(item=>item.kind==='ARRIVAL')).toBe(true);
  const panel=page.locator('#frontdesk-worklist');await expect(panel.getByLabel('每页待办数量')).toHaveValue('100');await expect(panel).toContainText('本页数量不代表今日总数');
+ expect(await panel.evaluate(worklist => {
+  const ledger = document.querySelector('[data-testid="card-ledger"]');
+  return !!ledger && !!(ledger.compareDocumentPosition(worklist) & Node.DOCUMENT_POSITION_FOLLOWING);
+ })).toBe(true);
  await worklistChange(page,()=>chooseCategory(panel,'OVERDUE'),'OVERDUE',100);
  await worklistChange(page,()=>panel.getByLabel('每页待办数量').selectOption('20'),'OVERDUE',20);await expect(panel.getByRole('button',{name:'上一页待办'})).toBeDisabled();
  const seen=new Set<string>(),names=new Set<string>();let unknownSeen=false,ended=false;const initialIds=await panel.locator('[data-testid^="work-item-"]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-testid')));
@@ -137,7 +141,7 @@ test('STAY-08：默认待入住，分类仍可翻完超过100人的真实待办�
  for(const f of [large,extra,arrival]){const actual=ReservationResponseSchema.parse(await(await page.request.get(`/api/reservations/${f.order.id}`)).json()).reservation;expect(actual.version).toBe(f.order.version);expect(actual.stays).toEqual(f.order.stays);}
 });
 
-test('STAY-08：360/390/1440px五类真实标签不重叠，方向键选中与20/100项读取一致',async({page})=>{
+test('STAY-08：360/390/1440px四类真实标签不重叠，方向键选中与20/100项读取一致',async({page})=>{
  await worklistChange(page,()=>login(page,'合成前台'),'ARRIVAL',100);
  const panel=page.locator('#frontdesk-worklist');
  for(const width of [360,390,1440]){
@@ -151,7 +155,7 @@ test('STAY-08：360/390/1440px五类真实标签不重叠，方向键选中与20
   await expect(panel.getByRole('radio',{name:'今日计划离开',exact:true})).toBeFocused();await expectCategoryGeometry(panel,'DEPARTURE',vertical);
   await worklistChange(page,()=>page.keyboard.press(vertical?'ArrowUp':'ArrowLeft'),'ARRIVAL',100);
   await expect(arrival).toBeFocused();await expectCategoryGeometry(panel,'ARRIVAL',vertical);
-  for(const kind of ['OVERDUE','NO_SHOW_BLOCKED','PENDING_RETURN']){
+  for(const kind of ['OVERDUE','PENDING_RETURN']){
    const response=await worklistChange(page,()=>chooseCategory(panel,kind),kind,100);
    expect(response.items.every(item=>item.kind===kind)).toBe(true);await expectCategoryGeometry(panel,kind,vertical);
   }

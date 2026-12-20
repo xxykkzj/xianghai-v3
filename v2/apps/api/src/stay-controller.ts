@@ -6,7 +6,7 @@ import { StayWorklistQuerySchema, DepartureDevicePreviewRequestSchema, CheckInSc
 import { RUNTIME, type Runtime } from './runtime.js';
 import { Access } from './policy.js';
 import { parseInput } from './inventory-controller.js';
-import { reservationWrite, type ReservationTransaction, type ReservationChange } from './reservation-common.js';
+import { operationReceipt, reservationWrite, type ReservationTransaction, type ReservationChange } from './reservation-common.js';
 import { checkInStays, checkOutStays } from './stay-operations.js';
 import { extendStay, moveStay, previewStayAmendment } from './stay-amendments.js';
 import { readCards, recordManualCards, mutateCard } from './stay-cards.js';
@@ -28,7 +28,7 @@ export class StayController{
  @Post('reservations/:id/stays/:stayId/extend') @Access('reservations.manage',true)
  extend(@Param('id') id:string,@Param('stayId') stayId:string,@Body() body:unknown,@Req() req:FastifyRequest,@Res() reply:FastifyReply){uuid(id);uuid(stayId);const input=parseInput(ExtendStaySchema,body);return this.write(req,reply,`reservation.stay.extended:${id}:${stayId}`,input,(db,actor)=>extendStay(db,id,stayId,actor,input));}
  @Post('reservations/:id/stays/:stayId/move/preview') @Access('reservations.manage',true)
- movePreview(@Param('id') id:string,@Param('stayId') stayId:string,@Body() body:unknown,@Req() req:FastifyRequest,@Res() reply:FastifyReply){uuid(id);uuid(stayId);const input=parseInput(MoveStaySchema,body);return this.write(req,reply,`reservation.stay.move.preview:${id}:${stayId}`,input,(db,actor)=>previewStayAmendment(db,id,stayId,input,'MOVE',undefined,actor));}
+ movePreview(@Param('id') id:string,@Param('stayId') stayId:string,@Body() body:unknown,@Req() req:FastifyRequest,@Res() reply:FastifyReply){uuid(id);uuid(stayId);const input=parseInput(MoveStaySchema,body);return this.write(req,reply,`reservation.stay.move.preview:${id}:${stayId}`,input,db=>previewStayAmendment(db,id,stayId,input,'MOVE'));}
  @Post('reservations/:id/stays/:stayId/move') @Access('reservations.manage',true)
  move(@Param('id') id:string,@Param('stayId') stayId:string,@Body() body:unknown,@Req() req:FastifyRequest,@Res() reply:FastifyReply){uuid(id);uuid(stayId);const input=parseInput(MoveStaySchema,body);return this.write(req,reply,`reservation.stay.moved:${id}:${stayId}`,input,(db,actor)=>moveStay(db,id,stayId,actor,input));}
  @Post('reservations/:id/stays/:stayId/manual-cards') @Access('reservations.manage',true)
@@ -39,6 +39,8 @@ export class StayController{
  printedNumber(@Param('cardId') id:string,@Body() body:unknown,@Req() req:FastifyRequest,@Res() reply:FastifyReply){uuid(id);const input=parseInput(RecordCardPrintedNumberSchema,body);return this.write(req,reply,`reservation.card.printed-number:${id}`,input,(db,actor)=>recordCardPrintedNumber(db,id,actor,input));}
  @Post('key-cards/:cardId/record-return') @Access('reservations.manage',true)
  returnCard(@Param('cardId') id:string,@Body() body:unknown,@Req() req:FastifyRequest,@Res() reply:FastifyReply){uuid(id);const input=parseInput(RecordCardReturnSchema,body);return this.write(req,reply,`reservation.card.returned:${id}`,input,(db,actor)=>mutateCard(db,id,actor,'RETURN',input));}
+ @Post('reservation-operations/:key/abandon-card') @HttpCode(200) @Access('reservations.manage',true)
+ abandonCard(@Param('key') key:string,@Req() req:FastifyRequest){return operationReceipt(this.runtime,req,uuid(key),true);}
  @Post('key-cards/:cardId/record-void') @Access('reservations.manage',true)
  voidCard(@Param('cardId') id:string,@Body() body:unknown,@Req() req:FastifyRequest,@Res() reply:FastifyReply){uuid(id);const input=parseInput(RecordCardVoidSchema,body);return this.write(req,reply,`reservation.card.revoked:${id}`,input,(db,actor)=>mutateCard(db,id,actor,'VOID',input));}
  @Post('key-cards/:cardId/record-lost') @Access('reservations.manage',true)

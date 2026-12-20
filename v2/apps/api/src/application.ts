@@ -2,11 +2,11 @@ import { AccountController } from './account-controller.js';
 import { UatPasswordController } from './uat-password-controller.js';
 import { PeopleController } from './people-controller.js';
 import { BlacklistController } from './blacklist-controller.js';
-import { DeviceMoveController } from './device-move-controller.js';
 import { RoomCheckoutController } from './room-checkout-controller.js';
 import { DeviceCommandController } from './device-command-controller.js';
 import { BridgeController, DeviceController } from './device-controller.js';
 import { ReportController } from './report-controller.js';
+import { backfillApprovalTotals } from './approval-backfills.js';
 import { ApprovalController } from './approval-controller.js';
 import { NotificationController } from './notification-controller.js';
 import { DingTalkController } from './dingtalk-controller.js';
@@ -32,7 +32,8 @@ import { FoundationController } from './controllers.js';
 import { AccessGuard } from './guard.js';
 import { ApiErrorFilter } from './error-filter.js';
 import { assertControllerPolicies } from './policy.js';
-export const productionControllers = [AccountController,UatPasswordController, PeopleController,BlacklistController,DeviceMoveController,RoomCheckoutController, DeviceCommandController, DeviceController, BridgeController, ReportController, ApprovalController, NotificationController, DingTalkController, HousekeepingController, MiniHousekeepingController, WechatController, MiniIdentityController, TeamController, FoundationController, InventoryController, InventoryImportController, LedgerController, ReservationController, StayController];
+import { LedgerImportController } from './ledger-import-controller.js';
+export const productionControllers = [AccountController,UatPasswordController, PeopleController,BlacklistController,RoomCheckoutController, DeviceCommandController, DeviceController, BridgeController, ReportController, ApprovalController, NotificationController, DingTalkController, HousekeepingController, MiniHousekeepingController, WechatController, MiniIdentityController, TeamController, FoundationController, InventoryController, InventoryImportController, LedgerController, LedgerImportController, ReservationController, StayController];
 export interface ApplicationOptions extends RuntimeOptions { inventoryFacts?: InventoryFactsSource; controllers?: Type<unknown>[]; providers?: Provider[] }
 export async function createApplication(options: ApplicationOptions) {
   const controllers = [...productionControllers, ...(options.controllers ?? [])];
@@ -42,6 +43,7 @@ export async function createApplication(options: ApplicationOptions) {
   class ApplicationModule {}
   let app: NestFastifyApplication | undefined;
   try {
+    if (runtime.approvals) await backfillApprovalTotals(runtime);
     app = await NestFactory.create<NestFastifyApplication>(ApplicationModule, new FastifyAdapter({ logger: false, bodyLimit: 3 * 1024 * 1024, genReqId: () => randomUUID(), requestIdHeader: false, trustProxy: false }), { logger: false, abortOnError: false });
     app.getHttpAdapter().getInstance().addHook('onRoute', (route) => {
       route.bodyLimit = route.config && (('inventoryUpload' in route.config && route.config.inventoryUpload === true) || ('reservationBatch' in route.config && route.config.reservationBatch === true)) ? 3 * 1024 * 1024 : 64 * 1024;

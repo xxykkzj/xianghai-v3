@@ -8,6 +8,7 @@ import type { Runtime } from './runtime.js';
 import type { ReservationTransaction } from './reservation-common.js';
 import { insertReservationRecord } from './reservation-orders.js';
 import { lockReservationRooms } from './reservation-locks.js';
+import { blockingRoomCheckouts } from './card-risk.js';
 import { commitAllocation } from './reservation-allocation.js';
 import { requireActualSpace } from './stay-common.js';
 import { markUnusedStay, recordCheckIn } from './stay-operations.js';
@@ -15,10 +16,10 @@ import { markUnusedStay, recordCheckIn } from './stay-operations.js';
 type Addition = CreateCardBatch | Extract<EditCardBatchRooms, { action: 'add' }>;
 
 async function occupy(db: ReservationTransaction, runtime: Runtime, actor: string, batchId: string,
-  input: Addition, expiresOn: string, now: Date) {
+  input: Addition, expiresOn: string, now: Date, at: Date, ledgerCheckoutRooms: ReadonlySet<string>) {
   const { confirmCardRisk, ...intent } = input;
   const { rooms } = input;
-  const during = ledgerStayRange(businessDateAt(now), expiresOn);
+  const during = ledgerStayRange(businessDateAt(at), expiresOn);
   if (!during) throw new ApiFailure(409, 'CARD_VALIDITY_INVALID', { expiresOn });
   // 每次加房单独建无名单预约，完整分房方案不会替换原批次已分配的房间。
   const reservationId = await insertReservationRecord(db, runtime, actor, {
@@ -26,7 +27,6 @@ async function occupy(db: ReservationTransaction, runtime: Runtime, actor: strin
     team: null, contact: null, referrer: null, remarks: '',
   });
   const ids = rooms.map(r => r.roomId);
-  await lockReservationRooms(db, ids);
   const facts = await db.selectFrom('room as r').leftJoin('room_type as t', 't.id', 'r.room_type_id')
     .innerJoin('building as b', 'b.id', 'r.building_id')
     .select(['b.key_mode', 'r.id', 'r.number', 'r.version', 'r.gender_policy', 't.gender_policy as typeGender'])
@@ -46,14 +46,14 @@ async function occupy(db: ReservationTransaction, runtime: Runtime, actor: strin
   });
   // 回滚后预约和分房行会重新生成，风险快照只绑定原业务输入和锁定的房间事实。
   const allocation = await commitAllocation(db, reservationId, 1, placements, actor, confirmCardRisk, {
-    actualFrom: now,
+    actualFrom: at, ledgerCheckoutRooms,
     intent: { ledger: intent, ...('action' in input ? { batchId } : {}),
       rooms: placements.map(p => ({ roomId: p.roomId, version: p.roomVersion, gender: p.mode === 'ROOM_BLOCK' ? p.gender : null })) },
   });
   const stays = await db.selectFrom('room_stay').selectAll().where('reservation_id', '=', reservationId).execute();
   for (const stay of stays) {
     try {
-      await requireActualSpace(db, stay, [], now);
+      await requireActualSpace(db, stay, [], at);
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
       throw new ApiFailure(error.status, error.code, { ...error.details, issues: [{
@@ -62,7 +62,9 @@ async function occupy(db: ReservationTransaction, runtime: Runtime, actor: strin
     }
   }
   // 前台已在必达制卡，台账是此路径的制卡凭据，不生成逐卡记录。
-  await recordCheckIn(db, reservationId, actor, stays.map(stay => ({ stay, occupants: [] })), { kind: 'NOW' }, now, now);
+  await recordCheckIn(db, reservationId, actor, stays.map(stay => ({ stay, occupants: [] })),
+    'occurredAt' in input && input.occurredAt
+      ? { kind: 'BACKFILL', occurredAt: input.occurredAt, reason: '房卡台账补登记' } : { kind: 'NOW' }, at, now);
   return {
     stays: new Map(stays.map(stay => [stay.room_id, stay.id])),
     proof: (allocation.audit as Record<string, JsonValue>)['cardRiskConfirmation'] ?? null,
@@ -70,20 +72,25 @@ async function occupy(db: ReservationTransaction, runtime: Runtime, actor: strin
 }
 
 export async function addBatchRooms(db: ReservationTransaction, runtime: Runtime, actor: string,
-  batch: Pick<CardBatch, 'id' | 'expiresOn' | 'rooms'>, input: Addition, now: Date) {
+  batch: Pick<CardBatch, 'id' | 'expiresOn' | 'rooms'>, input: Addition, now: Date, at = now) {
   const { rooms, registerOnly } = input;
-  if (!rooms.length) return null;
+  if (!rooms.length) return { proof: null, checkoutRoomIds: [] };
   const duplicate = batch.rooms.find(link => rooms.some(room => room.roomId === link.roomId));
   if (duplicate) throw new ApiFailure(409, 'ALLOCATION_CONFLICT', {
     issues: [{ roomId: duplicate.roomId, roomNumber: duplicate.roomNumber, message: '本批次已登记这个房间。' }],
   });
-  if (registerOnly) await lockReservationRooms(db, rooms.map(room => room.roomId));
-  const allocation = registerOnly ? null : await occupy(db, runtime, actor, batch.id, input, batch.expiresOn, now);
+  const ids = rooms.map(room => room.roomId);
+  // 领取和回报也持有房间锁。超时转为未知后仍可能收到迟到的结果。
+  await lockReservationRooms(db, ids);
+  const outstanding = await blockingRoomCheckouts(db, ids).select('room_id').distinct().orderBy('room_id').execute();
+  const checkoutRoomIds = outstanding.map(row => row.room_id!);
+  const allocation = registerOnly ? null : await occupy(db, runtime, actor, batch.id, input, batch.expiresOn, now, at,
+    new Set(checkoutRoomIds));
   await db.insertInto('card_batch_room').values(rooms.map(room => ({
-    id: randomUUID(), batch_id: batch.id, room_id: room.roomId, added_at: now,
+    id: randomUUID(), batch_id: batch.id, room_id: room.roomId, added_at: at,
     stay_id: allocation ? allocation.stays.get(room.roomId)! : null,
   }))).execute();
-  return allocation?.proof ?? null;
+  return { proof: allocation?.proof ?? null, checkoutRoomIds };
 }
 
 export async function removeBatchRoom(db: ReservationTransaction, actor: string, batch: CardBatch,

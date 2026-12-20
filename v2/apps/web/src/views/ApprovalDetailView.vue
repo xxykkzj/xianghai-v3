@@ -26,8 +26,8 @@ const approval = computed(() => reader.value.value?.approval ?? null);
 const correction = shallowRef<ApprovalCorrectionResponse | null>(null),
     payload = ref<ApprovalCorrectionResponse['draft']['payload'] | null>(null),
     actions = ref<Record<string, DocumentAction>>({}),
-    dirty = ref(false),
     reason = ref(''),
+    closureNote = ref(''),
     page = ref(1),
     loadingDraft = ref(false),
     removingRow = ref<string | null>(null);
@@ -41,16 +41,23 @@ const operation = useProtectedOperation(
         const edited = ApprovalCorrectionResponseSchema.safeParse(body);
         if (edited.success) {
             apply(edited.data);
+            if (edited.data.draft.version > 1) await load();
             operation.success.value = '修正草稿已保护保存。';
             return;
         }
         const result = ApprovalResponseSchema.parse(body);
+        const wasClosed = !!approval.value?.closedAt;
         reader.invalidate();
         reader.value.value = result;
-        operation.success.value = result.approval.reservation
-            ? '已有订单已关联，请打开订单继续安排。'
-            : '操作已接收，请刷新核对处理进度。';
-        if (result.approval.reservation) {
+        if (result.approval.closedAt || wasClosed) {
+            closureNote.value = '';
+            operation.success.value = result.approval.closedAt ? '登记完毕，已移出待处理。' : '已撤销结单，可以继续登记。';
+        } else {
+            operation.success.value = result.approval.reservation
+                ? '已有订单已关联，请打开订单继续安排。'
+                : '操作已接收，请刷新核对处理进度。';
+        }
+        if (result.approval.reservation || result.approval.closedAt) {
             correction.value = null;
             payload.value = null;
             actions.value = {};
@@ -66,7 +73,6 @@ function apply(value: ApprovalCorrectionResponse) {
     actions.value = Object.fromEntries(
         value.draft.payload.rows.map((row) => [row.rowId, { action: 'KEEP' } as DocumentAction]),
     );
-    dirty.value = false;
     removingRow.value = null;
     try {
         localStorage.setItem(draftPointer, value.draft.id);
@@ -85,10 +91,19 @@ async function loadDraft(draftId: string) {
     loadingDraft.value = true;
     try {
         const data = await draftReader.load(`/api/approval-correction-drafts/${draftId}`);
-        if (data) apply(data);
+        if (data && data.draft.inboxVersion === approval.value?.version) apply(data);
     } finally {
         loadingDraft.value = false;
     }
+}
+async function setClosure(closed: boolean) {
+    if (!approval.value) return;
+    const note = closureNote.value.trim();
+    await operation.run(
+        `/api/approvals/${id}/closure`,
+        { expectedVersion: approval.value.version, closed, ...(closed && note ? { note } : {}) },
+        ApprovalResponseSchema,
+    );
 }
 async function begin() {
     if (!approval.value) return;
@@ -114,7 +129,6 @@ function removeRow(rowId: string) {
     payload.value.rows = payload.value.rows.filter((row) => row.rowId !== rowId);
     delete actions.value[rowId];
     removingRow.value = null;
-    dirty.value = true;
     page.value = Math.min(page.value, pages.value);
 }
 function body() {
@@ -167,20 +181,7 @@ async function retryDraft() {
         operation.failure.value = new RequestFailure('rejected', 'VALIDATION_ERROR', '请重新填写并核对原修正内容。');
     }
 }
-async function create() {
-    const value = correction.value;
-    if (value && !dirty.value)
-        await operation.run(
-            `/api/approvals/${id}/create-reservation`,
-            {
-                expectedInboxVersion: value.draft.inboxVersion,
-                draftId: value.draft.id,
-                draftVersion: value.draft.version,
-            },
-            ApprovalResponseSchema,
-        );
-}
-async function retry(phase: 'FETCH' | 'PARSE' | 'RECOMMEND') {
+async function retry(phase: 'FETCH' | 'PARSE') {
     if (approval.value)
         await operation.run(
             `/api/approvals/${id}/retry`,
@@ -203,25 +204,22 @@ function action(rowId: string, value: string) {
             : value === 'CLEAR'
               ? { action: 'CLEAR' }
               : { action: 'KEEP' };
-    dirty.value = true;
 }
 function documentNumber(rowId: string, value: string) {
     const current = actions.value[rowId];
     if (current?.action === 'SET') {
         current.number = value;
-        dirty.value = true;
     }
 }
 function documentType(rowId: string, value: string) {
     const current = actions.value[rowId];
     if (current?.action === 'SET' && ['CN_ID', 'PASSPORT', 'HK_MACAO_PERMIT', 'TAIWAN_PERMIT'].includes(value)) {
         current.type = value as ReturnType<typeof DocumentTypeSchema.parse>;
-        dirty.value = true;
     }
 }
 onMounted(async () => {
     await load();
-    if (approval.value?.reservation) return;
+    if (approval.value?.reservation || approval.value?.closedAt) return;
     try {
         const saved = localStorage.getItem(draftPointer);
         if (saved && /^[\da-f-]{36}$/i.test(saved)) await loadDraft(saved);
@@ -247,9 +245,9 @@ onBeforeUnmount(() => {
         /><OutcomeNotice v-if="draftReader.failure.value" :failure="draftReader.failure.value" /><template
             v-if="approval"
             ><section class="inventory-panel">
-                <h2>{{ approval.instanceReference }}</h2>
+                <h2 class="approval-reference">{{ approval.instanceReference }}</h2>
                 <p>
-                    {{ approvalStates[approval.processingState] }} · 来源
+                    {{ approvalStates[approval.processingState] }}<span v-if="approval.needsAttention"> · 待处理</span> · 来源
                     {{
                         approval.source.state === 'REVOKED'
                             ? '已撤销'
@@ -261,7 +259,7 @@ onBeforeUnmount(() => {
                 <p v-if="approval.parsed">
                     {{ approval.parsed.during.from }} 到店 · {{ approval.parsed.during.to }} 离店 ·
                     {{ approval.parsed.computedNights }} 晚<span v-if="approval.parsed.referrer">
-                        · 推荐人 {{ approval.parsed.referrer }}</span
+                        · 领卡人来源 {{ approval.parsed.referrer }}</span
                     >
                 </p>
                 <RouterLink
@@ -270,7 +268,27 @@ onBeforeUnmount(() => {
                     :to="`/reservations/${approval.reservation.id}`"
                     >打开已有订单 {{ approval.reservation.reference }}</RouterLink
                 >
-                <p v-if="approval.reservation">订单已保留。分房问题或来源撤销不会再次创建订单。</p>
+                <p v-if="approval.progress">已登记 {{ approval.progress.registered ?? '未登记' }} 人 / 共 {{ approval.progress.total ?? '未登记' }} 人，剩余 {{ approval.progress.remaining ?? '未登记' }} 人</p>
+                <el-button v-if="session.has('reservations.manage')" :disabled="!approval.allowedActions.includes('REGISTER') || reader.loading.value || operation.blocked.value" type="primary"
+                    @click="$router.push({ path: '/', query: { approval: approval.id } })">
+                    {{ approval.progress?.remaining === 0 ? '再登记一批' : '带入登记' }}
+                </el-button>
+                <p v-if="approval.closedAt">已登记完毕，其余人员不再登记。</p>
+                <div v-if="session.has('approvals.manage')" class="form-actions">
+                    <template v-if="approval.allowedActions.includes('CLOSE')">
+                        <label>结单备注（选填）<input v-model="closureNote" maxlength="500" placeholder="如其余人员不来了" /></label>
+                        <el-button :disabled="reader.loading.value || operation.blocked.value || loadingDraft" @click="setClosure(true)">登记完毕</el-button>
+                    </template>
+                    <el-button v-if="approval.allowedActions.includes('REOPEN')" :disabled="reader.loading.value || operation.blocked.value" @click="setClosure(false)">撤销结单</el-button>
+                </div>
+                <p v-if="approval.source.state === 'REVOKED' && approval.batches?.length" class="verification-note">请核对已登记批次，系统未自动收卡。</p>
+                <h3>已关联批次</h3>
+                <ul v-if="approval.batches?.length">
+                    <li v-for="batch in approval.batches" :key="batch.id">
+                        {{ batch.recipientName }} · {{ batch.headcount ?? '未登记' }} 人 · 已收 {{ batch.returnedCount }} / {{ batch.cardCount }} 张 · {{ batch.expiresOn }} 到期
+                    </li>
+                </ul>
+                <p v-else>暂无登记</p>
                 <a
                     v-if="approval.parsed?.approvalLink"
                     :href="approval.parsed.approvalLink"
@@ -279,8 +297,9 @@ onBeforeUnmount(() => {
                     >在钉钉查看来源审批</a
                 ><ApprovalIssues :issues="approval.issues" />
             </section>
-            <section v-if="session.has('approvals.manage') && !approval.reservation" class="inventory-panel">
+            <section v-if="session.has('approvals.manage') && !approval.closedAt && (approval.allowedActions.includes('CORRECT') || correction)" class="inventory-panel">
                 <h2>安全修正</h2>
+                <p>保存修正后按新名单统计总人数。带入登记仍使用来源审批，表单中可直接修改。</p>
                 <p>
                     证件可选。开始日期与“最后住宿的一晚”决定离店日期；审批时长仅用于核对。性别缺失须逐行补全，不会从姓名推测。
                 </p>
@@ -296,8 +315,6 @@ onBeforeUnmount(() => {
                     </p>
                     <fieldset
                         :disabled="operation.blocked.value || loadingDraft"
-                        @input="dirty = true"
-                        @change="dirty = true"
                     >
                         <div class="reservation-fields">
                             <label>住宿开始日期<input v-model="payload.startDate" type="date" /></label
@@ -307,7 +324,7 @@ onBeforeUnmount(() => {
                                     v-model.number="payload.declaredDuration"
                                     type="number"
                                     min="0" /></label
-                            ><label>推荐人<input v-model="payload.referrer" maxlength="100" /></label>
+                            ><label>领卡人来源<input v-model="payload.referrer" maxlength="100" /></label>
                         </div>
                         <p>审批名单 {{ payload.rows.length }} 人 · 第 {{ page }} / {{ pages }} 页</p>
                         <article
@@ -406,16 +423,6 @@ onBeforeUnmount(() => {
                             >读取已保护草稿</el-button
                         ><el-button v-if="operation.canReenterDraft.value" @click="retryDraft"
                             >以原编号核对重新输入的修正</el-button
-                        ><el-button
-                            type="primary"
-                            :disabled="
-                                operation.blocked.value ||
-                                dirty ||
-                                !correction.canCreate ||
-                                approval.source.state === 'REVOKED'
-                            "
-                            @click="create"
-                            >确认生成订单</el-button
                         >
                     </div></template
                 >
@@ -433,11 +440,6 @@ onBeforeUnmount(() => {
                         :disabled="operation.blocked.value"
                         @click="retry('PARSE')"
                         >重新解析审批</el-button
-                    ><el-button
-                        v-if="approval.allowedActions.includes('RECOMMEND')"
-                        :disabled="operation.blocked.value"
-                        @click="retry('RECOMMEND')"
-                        >重新核对分房建议</el-button
                     >
                 </div>
                 <template v-if="approval.allowedActions.includes('IGNORE')"
@@ -459,3 +461,7 @@ onBeforeUnmount(() => {
         >
     </section>
 </template>
+
+<style scoped>
+.approval-reference { overflow-wrap: anywhere; }
+</style>

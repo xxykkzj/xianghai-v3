@@ -12,6 +12,6 @@ export const DepartureDevicePreviewRequestSchema = z.strictObject({
   occurrence: OccurrenceSchema,
 });
 export const DepartureDevicePreviewResponseSchema = z.strictObject({
-  rooms: z.array(z.strictObject({ roomId: IdSchema, roomNumber: z.string().max(100), buildingId: IdSchema, impact:RoomCheckoutImpactSchema })).max(500),
+  rooms: z.array(z.strictObject({ roomId: IdSchema, roomNumber: z.string().max(100), buildingName: z.string().min(1).max(100), buildingId: IdSchema, impact:RoomCheckoutImpactSchema })).max(500),
 });
 export type DepartureDevicePreviewRequest = z.infer<typeof DepartureDevicePreviewRequestSchema>;

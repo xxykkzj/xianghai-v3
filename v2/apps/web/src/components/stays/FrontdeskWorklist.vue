@@ -20,7 +20,6 @@ const categories: { value: WorkKind; label: string }[] = [
   { value: 'ARRIVAL', label: '今日待入住' },
   { value: 'DEPARTURE', label: '今日计划离开' },
   { value: 'OVERDUE', label: '逾期未退' },
-  { value: 'NO_SHOW_BLOCKED', label: '未到需处理' },
   { value: 'PENDING_RETURN', label: '原卡待收回' },
 ];
 const categoryTitle = computed(() => categories.find(category => category.value === kind.value)?.label);
@@ -77,7 +76,7 @@ onBeforeUnmount(() => { alive = false; ++sequence; controller?.abort(); media?.r
       <h2>前台待办</h2>
       <div class="form-actions">
         <RouterLink to="/key-cards">房卡清单</RouterLink>
-        <RouterLink v-if="session.has('stay.settings.manage')" to="/stay-settings">住宿规则</RouterLink>
+        <RouterLink v-if="session.has('stay.settings.manage')" to="/stay-settings">房卡失效时间</RouterLink>
         <el-button :loading="loading" @click="refresh">刷新待办</el-button>
       </div>
     </div>

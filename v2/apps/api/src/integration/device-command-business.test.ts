@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { sql } from 'kysely';
 import { createDatabase } from '@hms/db';
 import { DeskResponseSchema, type CreateDeviceCommand } from '@hms/contracts';
-import { createDesk, pairDevice, heartbeatDevice } from '../device-control.js';
+import { createDesk, pairDevice, heartbeatDevice, revokeDevice, updateDesk } from '../device-control.js';
 import { createDeviceCommand, applyDeviceCommandResult, readOwnDeviceCommand } from '../device-command-business.js';
 import { claimCommandOnce, recordDeviceCommandResult } from '../device-command-broker.js';
 import { digest, requestHash } from '../security.js';
@@ -31,13 +31,16 @@ async function fixture() {
   await db.insertInto('room_stay').values({id:stay,reservation_id:reservation,room_id:room,during:'[2099-06-01,2099-06-04)',exclusive:true,gender_key:'MALE'}).execute();
   await db.insertInto('bed_hold').values({id:randomUUID(),room_stay_id:stay,room_id:room,bed_id:bed,during:'[2099-06-01,2099-06-04)',active:true}).execute();
  });
- const desk=DeskResponseSchema.parse((await handle.db.transaction().execute(db=>createDesk(db,admin,{name:syntheticLabel(),buildingIds:[building],staffIds:[actor]}))).body).desk;
+ return {building,room,stay,reservation,...await pairedDesk(building)};
+}
+async function pairedDesk(building:string,staffId=actor) {
+ const desk=DeskResponseSchema.parse((await handle.db.transaction().execute(db=>createDesk(db,admin,{name:syntheticLabel(),buildingIds:[building],staffIds:[staffId]}))).body).desk;
  const code=randomBytes(32).toString('base64url'),secret=randomBytes(32).toString('base64url');
  await handle.db.insertInto('device_pairing').values({id:randomUUID(),desk_id:desk.id,created_by:admin,code_digest:digest(`device-pairing:v1:${code}`),created_at:sql<Date>`statement_timestamp()`,expires_at:sql<Date>`statement_timestamp()+interval '10 minutes'`}).execute();
  const {device}=await handle.db.transaction().execute(db=>pairDevice(db,{pairingCode:code,clientSecret:secret,programVersion:'0.8.0'},randomUUID()));
  const authorization=`Device ${device.id}.${secret}`;
  await handle.db.transaction().execute(db=>heartbeatDevice(db,authorization,randomUUID(),{programVersion:'0.8.0',adapterState:'READY',executingCommandId:null}));
- return {building,room,stay,reservation,desk,device,authorization};
+ return {desk,device,authorization};
 }
 const create=(input:CreateDeviceCommand,who=actor)=>handle.db.transaction().execute(async db=>{await db.selectFrom('staff').select('id').where('id','=',who).forUpdate().execute();return createDeviceCommand(db,who,input,randomUUID());});
 const issue=(f:Awaited<ReturnType<typeof fixture>>,amount=3,version=1)=>create({kind:'ISSUE',deskId:f.desk.id,roomStayId:f.stay,expectedStayVersion:version,amount});
@@ -64,6 +67,7 @@ describe('KEY-04 KEY-06 KEY-07 KEY-08 DEV-05 device command business with Postgr
   expect((await handle.db.selectFrom('device_command').select('state').where('id','=',pending.command.id).executeTakeFirstOrThrow()).state).toBe('FAILED');
   const late=await issue(f,1,2);await claimCommandOnce(handle.db,f.authorization,randomUUID(),true);await handle.db.updateTable('room_stay').set({version:3}).where('id','=',f.stay).execute();await report(f,late.command.id,[physical()]);
   const result=await readOwnDeviceCommand(handle.db,actor,late.command.id);expect(result.command.businessState).toBe('REQUIRES_RECONCILIATION');expect(result.command.cards).toHaveLength(1);expect(result.command.cards[0]!.keyCardId).toBeNull();expect(await handle.db.selectFrom('key_card').select('id').where('room_stay_id','=',f.stay).execute()).toHaveLength(0);
+  await expect(issue(f,1,3)).rejects.toMatchObject({code:'COMMAND_RESULT_UNKNOWN'});
  });
  it('DISABLE returns only the accurate physical card and never issues whole-room CHECKOUT',async()=>{
   const f=await fixture(),first=await issue(f,2);await claimCommandOnce(handle.db,f.authorization,randomUUID(),true);await report(f,first.command.id,[physical(),physical()]);
@@ -72,6 +76,21 @@ describe('KEY-04 KEY-06 KEY-07 KEY-08 DEV-05 device command business with Postgr
   await claimCommandOnce(handle.db,f.authorization,randomUUID(),true);await recordDeviceCommandResult(handle.db,f.authorization,disable.command.id,randomUUID(),{kind:'DISABLE',outcome:'SUCCESS',errorCode:null,chipSerial:target.chip_serial});await applyDeviceCommandResult(handle.db,disable.command.id);
   expect((await handle.db.selectFrom('key_card').select('state').where('id','=',target.id).executeTakeFirstOrThrow()).state).toBe('RETURNED');expect((await handle.db.selectFrom('key_card').select('state').where('id','=',cards[1]!.id).executeTakeFirstOrThrow()).state).toBe('ISSUED');
   expect(await handle.db.selectFrom('device_command').select('id').where('room_id','=',f.room).where('kind','=','CHECKOUT').execute()).toHaveLength(0);
+ });
+ it('KEY-08 a failed pre-read leaves both cards issued and never queues another disable',async()=>{
+  const f=await fixture(),first=await issue(f,2);
+  await claimCommandOnce(handle.db,f.authorization,randomUUID(),true);
+  await report(f,first.command.id,[physical(),physical()]);
+  const [target]=await handle.db.selectFrom('key_card').selectAll().where('room_stay_id','=',f.stay).execute();
+  const disable=await create({kind:'DISABLE',deskId:f.desk.id,keyCardId:target!.id,expectedCardVersion:target!.version});
+  const lease=await claimCommandOnce(handle.db,f.authorization,randomUUID(),true);
+  expect(lease.command?.payload).toEqual({kind:'DISABLE',chipSerial:target!.chip_serial});
+  const result={kind:'DISABLE',outcome:'FAILED',errorCode:'CARD_MISMATCH',chipSerial:null};
+  await recordDeviceCommandResult(handle.db,f.authorization,disable.command.id,randomUUID(),result);
+  await applyDeviceCommandResult(handle.db,disable.command.id);
+  expect((await readOwnDeviceCommand(handle.db,actor,disable.command.id)).command).toMatchObject({state:'FAILED',businessState:'NO_CHANGE',result});
+  expect(await handle.db.selectFrom('key_card').select('state').where('room_stay_id','=',f.stay).execute()).toEqual([{state:'ISSUED'},{state:'ISSUED'}]);
+  expect((await claimCommandOnce(handle.db,f.authorization,randomUUID(),true)).command).toBeNull();
  });
  it('READ is only visible to its author with current desk authority, including after a successful physical report',async()=>{
   const f=await fixture(),read=await create({kind:'READ',deskId:f.desk.id});await claimCommandOnce(handle.db,f.authorization,randomUUID(),true);
@@ -152,9 +171,135 @@ describe('DEV-05 KEY-04 employee HTTP command authentication and durable receipt
 });
 
 describe('KEY-05 DEV-05 queued intent and result visibility boundaries',()=>{
- it('a second intent queued before the first lease cannot execute after the first becomes unknown',async()=>{
-  const f=await fixture(),first=await issue(f,1),second=await issue(f,1);expect((await claimCommandOnce(handle.db,f.authorization,randomUUID(),true)).command?.id).toBe(first.command.id);await report(f,first.command.id,[],'UNKNOWN');
-  expect((await claimCommandOnce(handle.db,f.authorization,randomUUID(),true)).command).toBeNull();expect((await readOwnDeviceCommand(handle.db,actor,second.command.id)).command).toMatchObject({state:'FAILED',businessError:'COMMAND_RESULT_UNKNOWN'});
+ async function legacyPending(f:Awaited<ReturnType<typeof fixture>>,sourceId:string) {
+  // Older desks could enqueue duplicate intents before the first lease.
+  const source=await handle.db.selectFrom('device_command').select(['payload','context']).where('id','=',sourceId).executeTakeFirstOrThrow();
+  const id=randomUUID();
+  await handle.db.insertInto('device_command').values({...source,id,actor_id:actor,desk_id:f.desk.id,target_device_id:f.device.id,room_id:f.room,room_stay_id:f.stay,key_card_id:null,kind:'ISSUE'}).execute();
+  return id;
+ }
+ it('a legacy queued intent cannot execute after the first becomes unknown',async()=>{
+  const f=await fixture(),first=await issue(f,1);
+  expect((await claimCommandOnce(handle.db,f.authorization,randomUUID(),true)).command?.id).toBe(first.command.id);
+  const second=await legacyPending(f,first.command.id);
+  await report(f,first.command.id,[],'UNKNOWN');
+  expect((await claimCommandOnce(handle.db,f.authorization,randomUUID(),true)).command).toBeNull();
+  expect((await readOwnDeviceCommand(handle.db,actor,second)).command).toMatchObject({state:'FAILED',businessError:'COMMAND_RESULT_UNKNOWN'});
+ });
+ it.each(['PENDING','CLAIMED'] as const)('DEV-05 revocation frees only unclaimed work (%s)',async state=>{
+  const a=await fixture(),b={...a,...await pairedDesk(a.building)};
+  const first=await issue(a,1);
+  if(state==='CLAIMED')expect((await claimCommandOnce(handle.db,a.authorization,randomUUID(),true)).command?.id).toBe(first.command.id);
+  await handle.db.transaction().execute(db=>revokeDevice(db,a.device.id,admin,{expectedVersion:1,reason:'合成故障设备吊销'}));
+  await expect(claimCommandOnce(handle.db,a.authorization,randomUUID(),true)).rejects.toMatchObject({code:'DEVICE_REVOKED'});
+  if(state==='CLAIMED'){
+   await expect(issue(b,1)).rejects.toMatchObject({code:'COMMAND_ISSUE_PENDING'});
+  }else{
+   const fresh=await issue(b,1);
+   expect((await claimCommandOnce(handle.db,b.authorization,randomUUID(),true)).command?.id).toBe(fresh.command.id);
+  }
+ });
+ it.each([['PENDING','NEW'],['PENDING','COPY'],['CLAIMED','COPY']] as const)('DEV-05 停用桌位仅作废未领取的发卡命令 (%s %s)',async (state,kind)=>{
+  const a=await fixture(),b={...a,...await pairedDesk(a.building)};
+  const version=kind==='COPY'?2:1;
+  if(kind==='COPY'){
+   const seed=await issue(a,1);
+   await claimCommandOnce(handle.db,a.authorization,randomUUID(),true);
+   await report(a,seed.command.id,[physical()]);
+  }
+  const first=(await issue(a,1,version)).command;
+  expect(first.payload).toMatchObject({issueKind:kind});
+  if(state==='CLAIMED')expect((await claimCommandOnce(handle.db,a.authorization,randomUUID(),true)).command?.id).toBe(first.id);
+  await handle.db.transaction().execute(db=>updateDesk(db,a.desk.id,admin,{
+   name:a.desk.name,buildingIds:[a.building],staffIds:[actor],active:false,expectedVersion:a.desk.version,
+  }));
+  await expect(claimCommandOnce(handle.db,a.authorization,randomUUID(),true)).rejects.toMatchObject({code:'DEVICE_DESK_FORBIDDEN'});
+  if(state==='CLAIMED'){
+   await expect(issue(b,1,2)).rejects.toMatchObject({code:'COMMAND_ISSUE_PENDING'});
+  }else{
+   const fresh=(await issue(b,1,version)).command;
+   await handle.db.transaction().execute(db=>updateDesk(db,a.desk.id,admin,{
+    name:a.desk.name,buildingIds:[a.building],staffIds:[actor],active:true,expectedVersion:a.desk.version+1,
+   }));
+   expect((await readOwnDeviceCommand(handle.db,actor,first.id)).command).toMatchObject({
+    state:'FAILED',claimedAt:null,businessError:'DEVICE_DESK_INACTIVE',
+   });
+   expect(await handle.db.selectFrom('audit_event').select('actor_id').where('entity_id','=',first.id)
+    .where('action','=','device.command.cancelled').execute()).toEqual([{actor_id:admin}]);
+   expect((await claimCommandOnce(handle.db,a.authorization,randomUUID(),true)).command).toBeNull();
+   expect((await claimCommandOnce(handle.db,b.authorization,randomUUID(),true)).command?.id).toBe(fresh.id);
+  }
+ });
+ it('KEY-05 a reissue decision requires a new COPY request even when the version and issue kind are unchanged',async()=>{
+  const a=await fixture(),b={...a,...await pairedDesk(a.building)};
+  const seed=await issue(a,1);
+  await claimCommandOnce(handle.db,a.authorization,randomUUID(),true);
+  await report(a,seed.command.id,[physical()]);
+  const original=(await issue(a,2,2)).command;
+  await claimCommandOnce(handle.db,a.authorization,randomUUID(),true);
+  const old=await legacyPending(b,original.id);
+  await report(a,original.id,[],'UNKNOWN');
+  const readCommandId=await recoveredRead(a,null);
+  await reconcile(original.id,{...review,decision:'ALLOW_REISSUE',readCommandId,expectedStayVersion:2,acknowledgedUnverifiedCount:2});
+  const fresh=(await issue(b,1,2)).command;
+  expect((await claimCommandOnce(handle.db,b.authorization,randomUUID(),true)).command).toBeNull();
+  expect((await readOwnDeviceCommand(handle.db,actor,old)).command).toMatchObject({state:'FAILED',claimedAt:null,businessError:'COMMAND_TARGET_CHANGED'});
+  expect((await claimCommandOnce(handle.db,b.authorization,randomUUID(),true)).command).toMatchObject({id:fresh.id,payload:{issueKind:'COPY',amount:1}});
+ });
+ it('KEY-07 different employees concurrently requesting COPY enqueue only one batch across desks',async()=>{
+  const a=await fixture(),b=await pairedDesk(a.building,admin);
+  const seed=await issue(a,1);
+  await claimCommandOnce(handle.db,a.authorization,randomUUID(),true);
+  await report(a,seed.command.id,[physical()]);
+  let second!:Promise<unknown>;
+  await handle.db.transaction().execute(async first=>{
+   await first.selectFrom('staff').select('id').where('id','=',actor).forUpdate().execute();
+   const input={kind:'ISSUE' as const,roomStayId:a.stay,expectedStayVersion:2,amount:1};
+   const batch=await createDeviceCommand(first,actor,{...input,deskId:a.desk.id},randomUUID());
+   expect(batch.command.payload).toMatchObject({issueKind:'COPY'});
+   let waitingPid:number|undefined;
+   second=handle.db.transaction().execute(async db=>{
+    await db.selectFrom('staff').select('id').where('id','=',admin).forUpdate().execute();
+    waitingPid=(await sql<{pid:number}>`select pg_backend_pid() as pid`.execute(db)).rows[0]!.pid;
+    return createDeviceCommand(db,admin,{...input,deskId:b.desk.id},randomUUID());
+   }).catch((error:unknown)=>error);
+   await vi.waitFor(async()=>{
+    if(!waitingPid)throw new Error('Waiting for second transaction');
+    const locks=await sql<{blocked:boolean}>`select pg_backend_pid() = any(pg_blocking_pids(${waitingPid}::int)) as blocked`.execute(first);
+    expect(locks.rows[0]?.blocked).toBe(true);
+   },{timeout:5000,interval:10});
+  });
+  expect(await second).toMatchObject({code:'COMMAND_ISSUE_PENDING'});
+  const claims=await Promise.all([a,b].map(f=>claimCommandOnce(handle.db,f.authorization,randomUUID(),true)));
+  expect(claims.filter(c=>c.command)).toHaveLength(1);
+ });
+ it.each(['SUCCESS','FAILED'] as const)('KEY-04 KEY-07 two desks cannot duplicate COPY while a %s report awaits binding',async outcome=>{
+  const a=await fixture(),b={...a,...await pairedDesk(a.building)};
+  const seed=await issue(a,1);
+  await claimCommandOnce(handle.db,a.authorization,randomUUID(),true);
+  await report(a,seed.command.id,[physical()]);
+  const first=(await issue(a,outcome==='SUCCESS'?1:2,2)).command;
+  expect(first.payload).toMatchObject({issueKind:'COPY'});
+  await expect(issue(b,1,2)).rejects.toMatchObject({code:'COMMAND_ISSUE_PENDING'});
+  expect((await claimCommandOnce(handle.db,a.authorization,randomUUID(),true)).command?.id).toBe(first.id);
+  await expect(issue(b,1,2)).rejects.toMatchObject({code:'COMMAND_ISSUE_PENDING'});
+  await recordDeviceCommandResult(handle.db,a.authorization,first.id,randomUUID(),{
+   kind:'ISSUE',outcome,errorCode:outcome==='SUCCESS'?null:'NO_CARD',cards:[physical()],
+  });
+  expect((await readOwnDeviceCommand(handle.db,actor,first.id)).command).toMatchObject({businessState:'PENDING',currentStayVersion:2});
+  await expect(issue(b,1,2)).rejects.toMatchObject({code:'COMMAND_ISSUE_PENDING'});
+  const queued=await legacyPending(b,first.id);
+  expect((await claimCommandOnce(handle.db,b.authorization,randomUUID(),true)).command).toBeNull();
+  expect((await readOwnDeviceCommand(handle.db,actor,queued)).command).toMatchObject({state:'FAILED',claimedAt:null,businessError:'COMMAND_ISSUE_PENDING'});
+  await applyDeviceCommandResult(handle.db,first.id);
+  await expect(issue(b,1,2)).rejects.toMatchObject({code:'STALE_VERSION'});
+  expect((await claimCommandOnce(handle.db,b.authorization,randomUUID(),true)).command).toBeNull();
+  const next=(await issue(b,1,3)).command;
+  expect(next.id).not.toBe(first.id);
+  expect(next.payload).toMatchObject({issueKind:'COPY',amount:1});
+  expect((await claimCommandOnce(handle.db,b.authorization,randomUUID(),true)).command?.id).toBe(next.id);
+  await report(b,next.id,[physical()]);
+  expect(await handle.db.selectFrom('key_card').select('id').where('room_stay_id','=',a.stay).where('issue_kind','=','COPY').execute()).toHaveLength(2);
  });
  it('known out-of-scope readback stays private even to its author while an unknown lock can be inspected without automatic binding',async()=>{
   const f=await fixture(),other=await fixture(),read=await create({kind:'READ',deskId:f.desk.id});await claimCommandOnce(handle.db,f.authorization,randomUUID(),true);await recordDeviceCommandResult(handle.db,f.authorization,read.command.id,randomUUID(),{kind:'READ',outcome:'SUCCESS',errorCode:null,card:{...physical(),lockCode:other.room}});
@@ -212,6 +357,34 @@ async function timeoutWithoutReport(f:Awaited<ReturnType<typeof fixture>>,amount
  await handle.db.insertInto('device_command').values({id,actor_id:actor,desk_id:f.desk.id,target_device_id:f.device.id,room_id:f.room,room_stay_id:f.stay,key_card_id:null,kind:'ISSUE',state:'UNKNOWN',payload:{kind:'ISSUE',lockCode:f.room,amount,issueKind:'NEW',validFrom:'2099-05-31T16:00:00.000Z',validUntil:'2099-06-04T04:00:00.000Z'},context:{kind:'ISSUE',stayVersion:1,during:'[2099-06-01,2099-06-04)',expiryLocalTime:'12:00',issueKind:'NEW'},created_at:new Date(now.valueOf()-480000),claimed_at:new Date(now.valueOf()-420000),unknown_after:new Date(now.valueOf()-60000),business_state:'REQUIRES_RECONCILIATION',business_error:'COMMAND_RESULT_UNKNOWN'}).execute();return id;
 }
 describe('KEY-05 recovery evidence ownership, races and late facts',()=>{
+ it('late unbound cards invalidate prior permission until a fresh read, registration and new decision',async()=>{
+  const f=await fixture(),id=await timeoutWithoutReport(f),chip=randomUUID();
+  const before=await recoveredRead(f,null);
+  await reconcile(id,{...review,decision:'ALLOW_REISSUE',readCommandId:before,expectedStayVersion:1,acknowledgedUnverifiedCount:1});
+  await handle.db.updateTable('room_stay').set({version:2}).where('id','=',f.stay).execute();
+  await report(f,id,[physical(chip)]);
+  const late=(await readOwnDeviceCommand(handle.db,actor,id)).command;
+  expect(late).toMatchObject({state:'SUCCEEDED',businessState:'REQUIRES_RECONCILIATION',allowedReissue:false,cards:[{keyCardId:null}]});
+  await expect(issue(f,1,2)).rejects.toMatchObject({code:'COMMAND_RESULT_UNKNOWN'});
+  const readCommandId=await recoveredRead(f,{...physical(chip),lockCode:f.room});
+  await reconcile(id,{...review,decision:'REGISTER_CARD',readCommandId,expectedStayVersion:2});
+  await expect(issue(f,1,3)).rejects.toMatchObject({code:'COMMAND_RESULT_UNKNOWN'});
+  const renewed=await reconcile(id,{...review,decision:'ALLOW_REISSUE',readCommandId,expectedStayVersion:3,acknowledgedUnverifiedCount:0});
+  expect(renewed.command.allowedReissue).toBe(true);
+  expect(renewed.command.reconciliations.filter(r=>r.decision==='ALLOW_REISSUE')).toHaveLength(2);
+  expect((await issue(f,1,3)).command.payload).toMatchObject({issueKind:'COPY'});
+ });
+ it('an earlier reissue decision cannot bypass binding of a late UNKNOWN report',async()=>{
+  const f=await fixture(),id=await timeoutWithoutReport(f),readCommandId=await recoveredRead(f,null);
+  await reconcile(id,{...review,decision:'ALLOW_REISSUE',readCommandId,expectedStayVersion:1,acknowledgedUnverifiedCount:1});
+  await recordDeviceCommandResult(handle.db,f.authorization,id,randomUUID(),{
+   kind:'ISSUE',outcome:'UNKNOWN',errorCode:'NETWORK_TIMEOUT',cards:[physical()],
+  });
+  await expect(issue(f,1)).rejects.toMatchObject({code:'COMMAND_RESULT_UNKNOWN'});
+  await applyDeviceCommandResult(handle.db,id);
+  expect((await readOwnDeviceCommand(handle.db,actor,id)).command).toMatchObject({confirmedCardCount:1,currentStayVersion:2});
+  expect((await claimCommandOnce(handle.db,f.authorization,randomUUID(),true)).command).toBeNull();
+ });
  it('concurrent identical confirmations create exactly one card and audit; a read cannot be reused for another original command',async()=>{
   const f=await fixture(),id=await timeoutWithoutReport(f),readCommandId=await recoveredRead(f,{...physical(),lockCode:f.room}),input={...review,decision:'REGISTER_CARD' as const,readCommandId,expectedStayVersion:1};
   const values=await Promise.all([reconcile(id,input),reconcile(id,input)]);expect(values[0]).toEqual(values[1]);expect(await handle.db.selectFrom('key_card').select('id').where('room_stay_id','=',f.stay).execute()).toHaveLength(1);expect(await handle.db.selectFrom('device_command_reconciliation').select('id').where('command_id','=',id).execute()).toHaveLength(1);

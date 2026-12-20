@@ -53,7 +53,7 @@ async function close(c: PoolClient, f: Awaited<ReturnType<typeof fixture>>) {
 async function checkoutEvent(c: PoolClient, f: Awaited<ReturnType<typeof fixture>>) {
   const event = randomUUID(); await c.query("INSERT INTO stay_event(id,room_stay_id,occupant_id,type,actor_id) VALUES($1,$2,$3,'CHECKED_OUT',$4)", [event, f.stay, f.occupants[0]!.id, f.actor]); return event;
 }
-describe('STAY-01–08 INV-F M3 PostgreSQL lifecycle constraints', () => {
+describe('STAY-01–08 INV-F PostgreSQL lifecycle constraints', () => {
   it('INV-F STAY-06 keeps immutable original dates and an anchored same-day empty interval', async () => isolated(async (c) => {
     const f = await fixture(c, false, 1); await checkIn(c, f);
     await c.query("UPDATE room_stay_occupant SET active=false,during='empty',empty_on='2099-01-01',actual_check_out_at='2099-01-01T03:00:00Z',release_kind='CHECKED_OUT' WHERE room_stay_id=$1", [f.stay]);
@@ -119,8 +119,8 @@ describe('STAY-01–08 INV-F M3 PostgreSQL lifecycle constraints', () => {
     await close(c, f); await c.query("UPDATE key_card SET return_required_at='2099-01-02T02:00:00Z',return_reason='CHECKOUT' WHERE id=$1", [card]); await validate(c);
     await expect(c.query("UPDATE key_card SET valid='[2099-01-01T02:00:00Z,2099-01-10T04:00:00Z)' WHERE id=$1", [card])).rejects.toThrow('CARD_FACT_IMMUTABLE');
   }));
-  it('OPS-06 STAY-07 STAY-08 defaults to 22:00 no-show without automatic checkout', async () => isolated(async (c) => {
-    expect((await c.query('SELECT no_show_enabled,no_show_local_time::text AS cutoff,overdue_auto_checkout_enabled,card_expiry_local_time FROM stay_settings')).rows[0]).toEqual({ no_show_enabled: true, cutoff: '22:00:00', overdue_auto_checkout_enabled: false, card_expiry_local_time: null });
+  it('KEY-06 card expiry has no implicit default', async () => isolated(async (c) => {
+    expect((await c.query('SELECT card_expiry_local_time FROM stay_settings')).rows[0]).toEqual({ card_expiry_local_time: null });
   }));
 });
 
@@ -197,13 +197,6 @@ describe('STAY-02–07 INV-F lifecycle history and both-side guards', () => {
     await c.query('UPDATE person_hold SET active=false WHERE occupant_id=$1', [f.occupants[0]!.id]); await c.query('UPDATE bed_hold SET active=false WHERE room_stay_id=$1', [f.stay]);
     await c.query("UPDATE room_stay SET status='NO_SHOW',release_kind='NO_SHOW' WHERE id=$1", [f.stay]); await expect(validate(c)).rejects.toThrow('CARD_RETURN_REQUIRED');
   }));
-  it.each(['NO_SHOW', 'OVERDUE'] as const)('OPS-06 STAY-07 STAY-08 appends %s APPLIED after an earlier outcome but never duplicates it', async (rule) => isolated(async (c) => {
-    const f = await fixture(c); const first = rule === 'NO_SHOW' ? 'BLOCKED' : 'NOTIFIED';
-    await c.query("INSERT INTO stay_rule_execution(id,rule,subject_kind,subject_id,business_date,settings_version,outcome) VALUES($1,$3,'STAY',$2,'2099-01-01',1,$4)", [randomUUID(), f.stay, rule, first]);
-    await c.query("INSERT INTO stay_rule_execution(id,rule,subject_kind,subject_id,business_date,settings_version,outcome) VALUES($1,$3,'STAY',$2,'2099-01-01',2,'APPLIED')", [randomUUID(), f.stay, rule]);
-    expect((await c.query('SELECT id FROM stay_rule_execution WHERE subject_id=$1', [f.stay])).rowCount).toBe(2);
-    await expect(c.query("INSERT INTO stay_rule_execution(id,rule,subject_kind,subject_id,business_date,settings_version,outcome) VALUES($1,$3,'STAY',$2,'2099-01-01',3,'APPLIED')", [randomUUID(), f.stay, rule])).rejects.toMatchObject({ code: '23505' });
-  }));
 });
 
 async function committedFixture() {
@@ -211,7 +204,7 @@ async function committedFixture() {
   try { await c.query('BEGIN'); const f = await fixture(c); await c.query('COMMIT'); return f; }
   catch (error) { await c.query('ROLLBACK'); throw error; } finally { c.release(); }
 }
-describe('HK-01 INV-G M3 independent PostgreSQL connections', () => {
+describe('HK-01 INV-G independent PostgreSQL connections', () => {
   it('HK-01 INV-G five independent connections create exactly one unfinished cleaning task', async () => {
     const f = await committedFixture(); const connections = await Promise.all(Array.from({ length: 5 }, () => handle.pool.connect()));
     try {

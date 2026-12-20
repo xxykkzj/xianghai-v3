@@ -4,8 +4,7 @@ import { updateTeamRoster } from './team-roster.js';
 import { saveTeamMetadata, teamMetadata } from './team-categories.js';
 import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
-import { IdSchema, type ReservationResponseSchema, type CreateReservationSchema, type UpdateReservationSchema, type CreateReservationDraftFromReservationSchema } from '@hms/contracts';
-import { fromKysely } from 'pg-boss';
+import { type CreateReservationSchema, type UpdateReservationSchema, type CreateReservationDraftFromReservationSchema } from '@hms/contracts';
 import { ProtectedDraftPayloadSchema, type ProtectedDraftPayload } from '@hms/domain/server';
 import { asJson, requireVersion } from './inventory-common.js';
 import { ApiFailure } from './errors.js';
@@ -25,25 +24,6 @@ export async function insertReservationRecord(db: ReservationTransaction, runtim
   await db.insertInto('reservation_event').values({ id: randomUUID(), reservation_id: id, type: 'CREATED', actor_id: actorId, details: { memberCount: payload.members.length, memberIds: payload.members.map(m=>m.id), source: payload.source, mode: payload.mode } }).execute();
   return id;
 }
-export async function createApprovalReservation(db: ReservationTransaction, runtime: Runtime, input: ProtectedDraftPayload,
-  context: { inboxId: string; actorId: string | null; requestId: string }): Promise<z.infer<typeof ReservationResponseSchema>> {
-  const parsed = ProtectedDraftPayloadSchema.safeParse(input);
-  if (!parsed.success || parsed.data.source !== 'DINGTALK' || parsed.data.mode !== 'PERSON' || parsed.data.team !== null
-    || !IdSchema.safeParse(context.inboxId).success || !IdSchema.safeParse(context.requestId).success
-    || (context.actorId !== null && !IdSchema.safeParse(context.actorId).success)) throw new ApiFailure(400, 'VALIDATION_ERROR');
-  const payload = parsed.data;
-  const id = await insertReservationRecord(db, runtime, context.actorId, payload);
-  const audit = { inboxId: context.inboxId, version: 1, memberCount: payload.members.length, memberIds: payload.members.map(m=>m.id), source: 'DINGTALK', mode: 'PERSON' };
-  await db.insertInto('audit_event').values({ actor_id: context.actorId, action: 'reservation.created.from_approval', entity_type: 'reservation',
-    entity_id: id, before_after: audit, request_id: context.requestId }).execute();
-  const eventId = randomUUID();
-  await db.insertInto('outbox').values({ id: eventId, topic: 'reservation.created.from_approval',
-    payload: { entityType: 'reservation', entityId: id, inboxId: context.inboxId, text: '审批已生成预订，请前台核对完整名单并安排房间。' },
-    last_error: null, completed_at: null }).execute();
-  if (!await runtime.boss.send(runtime.outboxQueue, { eventId }, { db: fromKysely(db) })) throw new Error('OUTBOX_ENQUEUE_FAILED');
-  return reservationView(db, id);
-}
-
 export async function createReservation(db: ReservationTransaction, runtime: Runtime, actorId: string, input: z.infer<typeof CreateReservationSchema>): Promise<ReservationChange> {
   const draft = await db.selectFrom('reservation_draft').selectAll().where('id', '=', input.draftId).where('actor_id', '=', actorId).forUpdate().executeTakeFirst();
   if (!draft) throw new ApiFailure(404, 'NOT_FOUND');

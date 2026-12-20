@@ -59,7 +59,7 @@ async function facts(id: string) {
 beforeAll(async () => { f = await teamFixture(); });
 afterAll(async () => { await f?.app.close(); });
 
-describe('RES-03 TEAM-01 TEAM-03 M4-R1: whole-order date changes share one rule on both HTTP paths', () => {
+describe('RES-03 TEAM-01 TEAM-03: whole-order date changes share one rule on both HTTP paths', () => {
   it.each(paths)('$mode generic=$generic: pre-arrival dates change with or without allocation; old facts release, member dates follow, audit and event persist', async ({ mode, generic }) => {
     for (const allocated of [false, true]) {
       const { reservation } = await create(mode, allocated), old = await facts(reservation.id);
@@ -154,7 +154,7 @@ describe('RES-03 TEAM-01 TEAM-03 M4-R1: whole-order date changes share one rule 
     else { expect(after.during).toEqual(originalDuring); expect(after.stays[0]!.status).toBe('IN_HOUSE'); expect(after.stays[0]!.actualCheckInAt).not.toBeNull(); }
   });
 
-  it('RES-03 M4-S2: FRONT_DESK ROOM_BLOCK roster membership changes leave the assigned rooms and holds unchanged', async () => {
+  it('RES-03: FRONT_DESK ROOM_BLOCK roster membership changes leave the assigned rooms and holds unchanged', async () => {
     const { reservation } = await create('ROOM_BLOCK', true, 'FRONT_DESK'), before = await facts(reservation.id);
     result(await edit(reservation, true, payload => { payload.members = []; }));
     const after = await facts(reservation.id); expect(after.stays).toEqual(before.stays); expect(after.holds).toEqual(before.holds);

@@ -8,12 +8,12 @@ type Db = Transaction<Database>;
 type Target = { type: 'room' | 'person' | 'reservation'; id: string };
 type Scope = {
  target: Target; stays: string[]; occupants: string[]; members: string[]; people: string[]; rooms: string[];
- reservations: string[]; cards: string[]; tasks: string[]; commands: string[]; preparations: string[]; intents: string[]; exports: string[];
+ reservations: string[]; cards: string[]; tasks: string[]; commands: string[]; intents: string[]; exports: string[];
 };
 type ScopeKey = Exclude<keyof Scope, 'target'>;
 const relationNames: Record<ScopeKey, string> = {
  stays:'audit_target_stays',occupants:'audit_target_occupants',members:'audit_target_members',people:'audit_target_people',rooms:'audit_target_rooms',
- reservations:'audit_target_reservations',cards:'audit_target_cards',tasks:'audit_target_tasks',commands:'audit_target_commands',preparations:'audit_target_preparations',intents:'audit_target_intents',exports:'audit_target_exports',
+ reservations:'audit_target_reservations',cards:'audit_target_cards',tasks:'audit_target_tasks',commands:'audit_target_commands',intents:'audit_target_intents',exports:'audit_target_exports',
 };
 /** Relationships stay SQL subqueries: forced CTE inlining duplicates relation plans and costs heavy JIT even on small histories. */
 function targetRelations(target: Target) {
@@ -44,15 +44,6 @@ function targetRelations(target: Target) {
     ?sql`exists(select 1 from audit_target_occupants o where o.id=ts.occupant_id)`
     :sql`exists(select 1 from audit_target_stays s where s.id=ts.room_stay_id)`})`}
  ),
- audit_target_preparations as (
-  select p.id from device_move_preparation p where ${target.type==='room'
-   ?sql`(p.source_room_id=${target.id}::uuid or p.target_room_id=${target.id}::uuid)`
-   :target.type==='reservation'?sql`p.reservation_id=${target.id}::uuid`
-   :sql`exists(select 1 from audit_target_stays s where s.id=p.target_stay_id) or exists(
-    select 1 from audit_target_occupants o where o.room_stay_id=p.source_stay_id and
-     ((p.move->>'scope'='PEOPLE' and (p.move->'occupantIds') ? o.id::text) or
-      (p.move->>'scope'='ROOM' and o.actual_check_in_at<=p.created_at and (o.actual_check_out_at is null or o.actual_check_out_at>=p.created_at))))`}
- ),
  audit_target_intents as (
   select i.id,i.command_id from room_checkout_intent i where ${target.type==='room'?sql`i.room_id=${target.id}::uuid`
    :sql`exists(select 1 from audit_target_stays s where s.id=any(i.departing_stay_ids)) or exists(
@@ -62,7 +53,6 @@ function targetRelations(target: Target) {
  audit_target_primary_commands as (
   select d.id from device_command d where ${target.type==='room'?sql`d.room_id=${target.id}::uuid`
    :sql`exists(select 1 from audit_target_stays s where s.id=d.room_stay_id)`}
-   or exists(select 1 from device_move_command mc join audit_target_preparations p on p.id=mc.preparation_id where mc.command_id=d.id)
    or exists(select 1 from audit_target_intents i where i.command_id=d.id)
  ),
  audit_target_commands as (
@@ -103,7 +93,6 @@ function relationPredicate(target: Target) {
   or (a.entity_type='task' and ${entityIn('tasks')})
   or (a.entity_type='room_closure' and ${target.type==='room'?sql`exists(select 1 from room_closure c where c.id::text=a.entity_id and c.room_id=${target.id}::uuid)`:sql`false`})
   or (a.entity_type='device_command' and ${entityIn('commands')})
-  or (a.entity_type='device_move_preparation' and ${entityIn('preparations')})
   or (a.entity_type='room_checkout_intent' and ${entityIn('intents')})
   or (a.entity_type='personal_export' and ${entityIn('exports')})`;
 }
@@ -115,7 +104,7 @@ async function pageScope(db: Db,target: Target,details: JsonValue[]): Promise<Sc
   else if(value&&typeof value==='object')Object.values(value).forEach(visit);
  }
  details.forEach(value=>visit(projectAuditDetails(value)));
- const scope: Scope={target,stays:[],occupants:[],members:[],people:[],rooms:[],reservations:[],cards:[],tasks:[],commands:[],preparations:[],intents:[],exports:[]};
+ const scope: Scope={target,stays:[],occupants:[],members:[],people:[],rooms:[],reservations:[],cards:[],tasks:[],commands:[],intents:[],exports:[]};
  if(candidates.size===0)return scope;
  const query=sql.join((Object.keys(relationNames) as ScopeKey[]).map(key=>sql`select ${key}::text as kind,id::text as id from ${sql.table(relationNames[key])} where id::text=any(${[...candidates]}::text[])`),sql` union all `);
  const rows=await sql<{kind:ScopeKey;id:string}>`${targetRelations(target)} ${query}`.execute(db);
@@ -129,10 +118,9 @@ function relatedDetails(input: JsonValue, scope: Scope): JsonValue {
   stayId:scope.stays,roomStayId:scope.stays,sourceStayId:scope.stays,targetStayId:scope.stays,
   ...Object.fromEntries(stayLists.map(key=>[key,scope.stays])),roomId:scope.rooms,roomIds:scope.rooms,confirmedRoomIds:scope.rooms,sourceRoomId:scope.rooms,targetRoomId:scope.rooms,
   reservationId:scope.reservations,cardId:scope.cards,keyCardId:scope.cards,cardIds:scope.cards,taskId:scope.tasks,
-  commandId:scope.commands,readCommandId:scope.commands,preparationId:scope.preparations,intentId:scope.intents,
-  subjectId:[...scope.occupants,...scope.stays],
+  commandId:scope.commands,readCommandId:scope.commands,intentId:scope.intents,
  };
- const safe = new Set(['version','beforeVersion','expectedVersion','settingsVersion','operationId','eventId','reasonEventId','cancellationEventId','type','kind','issueKind','status','state','mode','businessState','outcome','errorCode','code','source','dateChanged','beforeDuring','afterDuring','during','from','to','occurredAt','businessDate','actualCheckInAt','actualCheckOutAt','before','after','current']);
+ const safe = new Set(['version','beforeVersion','expectedVersion','operationId','eventId','reasonEventId','cancellationEventId','type','kind','issueKind','status','state','mode','businessState','outcome','errorCode','code','source','dateChanged','beforeDuring','afterDuring','during','from','to','occurredAt','businessDate','actualCheckInAt','actualCheckOutAt','before','after','current']);
  for (const key of ['cardCount','returnedCount','markedDisabledInLock','needsReview','manualFallback','confirmRoomCardsCleared']) safe.add(key);
  function filter(value: JsonValue): JsonValue {
   if(value===null||typeof value!=='object'||Array.isArray(value))return {};

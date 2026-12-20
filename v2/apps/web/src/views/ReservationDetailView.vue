@@ -1,17 +1,19 @@
 <script setup lang="ts">
+import { roomLabel } from '../ledger/form';
 import PageHeader from '../components/ui/PageHeader.vue';
 import StatusBadge from '../components/ui/StatusBadge.vue';
 import CopyReference from '../components/ui/CopyReference.vue';
 import { reservationStatusTokens } from '../status/tokens';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { AllocationPlanSchema, TeamRoomAddResponseSchema, type TeamRoomAdd, DraftResponseSchema, ReservationResponseSchema, StayOperationResponseSchema, type StayOperationResponse, type Reservation } from '@hms/contracts';
+import { AllocationPlanSchema, TeamRoomAddResponseSchema, type TeamRoomAdd, DraftResponseSchema, ReservationResponseSchema, StayOperationResponseSchema, roomCardClearanceIntent, type StayOperationResponse, type Reservation } from '@hms/contracts';
 import { takeWalkIn } from '../reservations/walk-in-notice';
 import { canClearMember, clearanceBody } from '../blacklists/clearance';
 import { request, RequestFailure, toFailure } from '../api';
 import { useSession } from '../stores/session';
 import { useProtectedOperation } from '../reservations/operation';
 import { useCardRiskConfirmation } from '../stays/card-risk';
+import { roomCardsToClear } from '../stays/room-card-clearance';
 import CardRiskConfirmationPanel from '../components/stays/CardRiskConfirmationPanel.vue';
 import { documentLabel, reservationStatus, sourceLabels, stayLabels } from '../reservations/presentation';
 import OutcomeNotice from '../components/OutcomeNotice.vue';
@@ -53,8 +55,8 @@ function arrangement(memberId: string) {
   if (reservation.value.mode === 'ROOM_BLOCK') return '完整名单，不记录个人房间';
   if (reservation.value.unassignedMemberIds.includes(memberId)) return '待分房';
   return reservation.value.stays.flatMap((stay) => {
-    if (stay.occupants) return stay.occupants.filter(person=>person.memberId===memberId&&person.active).map(person=>`${stay.roomNumber} · ${stayLabels[person.status]}`);
-    return ['RESERVED','IN_HOUSE'].includes(stay.status)&&stay.memberIds.includes(memberId)?[`${stay.roomNumber} · ${stayLabels[stay.status]}`]:[];
+    if (stay.occupants) return stay.occupants.filter(person=>person.memberId===memberId&&person.active).map(person=>`${roomLabel(stay)} · ${stayLabels[person.status]}`);
+    return ['RESERVED','IN_HOUSE'].includes(stay.status)&&stay.memberIds.includes(memberId)?[`${roomLabel(stay)} · ${stayLabels[stay.status]}`]:[];
   }).join('、') || '无有效安排';
 }
 async function edit() { if (reservation.value) await operation.run(`/api/reservations/${id}/draft`, { draftId: crypto.randomUUID(), expectedVersion: reservation.value.version }, DraftResponseSchema); }
@@ -62,10 +64,20 @@ async function allocation(plan: ReturnType<typeof AllocationPlanSchema.parse>) {
 async function addTeamRooms(body:TeamRoomAdd) { await cardRisk.run('TEAM_ADD', `/api/reservations/${id}/team-rooms/add`, body, TeamRoomAddResponseSchema); }
 async function cancel() { if (reservation.value && reason.value.trim()) await operation.run(`/api/reservations/${id}/cancel`, { expectedVersion: reservation.value.version, reason: reason.value }, ReservationResponseSchema); }
 async function restore() { if (reservation.value?.lastCancellationEventId) await operation.run(`/api/reservations/${id}/restore`, { expectedVersion: reservation.value.version, cancellationEventId: reservation.value.lastCancellationEventId }, ReservationResponseSchema); }
+let lastStayWrite: { url: string; intent: string; key: string } | undefined;
 async function stayOperation(command: { url: string; body: unknown }) {
+  if (writesBlocked.value) return;
+  const { intent, confirmed } = roomCardClearanceIntent(command.body);
+  const serialized = JSON.stringify(intent);
+  const resumeKey = confirmed && lastStayWrite?.url === command.url && lastStayWrite.intent === serialized
+    && roomCardsToClear(operation.failure.value).length ? lastStayWrite.key : undefined;
   if (command.url.endsWith('/check-in')) await cardRisk.run('CHECK_IN', command.url, command.body, StayOperationResponseSchema);
-  else if (command.url.endsWith('/move')) await cardRisk.run('MOVE', command.url, command.body, StayOperationResponseSchema);
-  else await operation.run(command.url, command.body, StayOperationResponseSchema);
+  else {
+    const key = command.url.endsWith('/move')
+      ? await cardRisk.run('MOVE', command.url, command.body, StayOperationResponseSchema, 'POST', resumeKey)
+      : await operation.run(command.url, command.body, StayOperationResponseSchema, 'POST', undefined, resumeKey);
+    lastStayWrite = key ? { url: command.url, intent: serialized, key } : undefined;
+  }
 }
 async function acknowledge() { if (reservation.value) await operation.run(`/api/reservations/${id}/acknowledge-warnings`, { expectedVersion: reservation.value.version, warningIds: outstandingWarnings.value.map((warning) => warning.id) }, ReservationResponseSchema); }
 async function clearance(memberId: string) { const member=reservation.value?.members.find(value=>value.id===memberId);if (!reservation.value||!member||member.status!=='ACTIVE'||!canClearMember(member,session.has)||!clearanceReasons.value[memberId]?.trim())return;try{await operation.run(`/api/reservations/${id}/members/${memberId}/blacklist-clearance`,clearanceBody(member,reservation.value.version,clearanceReasons.value[memberId]!),ReservationResponseSchema);}catch(error:unknown){failure.value=toFailure(error);} }
@@ -81,7 +93,6 @@ onMounted(load); onBeforeUnmount(() => { ++sequence; controller?.abort(); });
     <OutcomeNotice v-if="failure" :failure="failure" />
     <template v-if="reservation">
       <section class="reservation-summary inventory-panel" data-testid="reservation-summary"><div class="roster-heading"><h2>{{ reservation.reference }}</h2><CopyReference :reference="reservation.reference" /><StatusBadge :state="reservationStatusTokens[reservation.status]" :label="reservationStatus(reservation)" /></div><p>{{ reservation.during.from }} 至 {{ reservation.during.to }} · {{ sourceLabels[reservation.source] }} · {{ reservation.mode === 'PERSON' ? '按人安排' : reservation.source === 'TEAM' ? '团队按房' : '按房预约' }}</p><p v-if="reservation.source === 'TEAM'">{{reservation.team?.name || '团队名称未登记'}} · {{reservation.team?.categoryNameSnapshot || '类别未登记'}}</p><p>名单 {{ currentMembers.length }} 人<span v-if="reservation.mode === 'PERSON'"> · 待分房 {{ reservation.unassignedMemberIds.length }} 人</span><span v-else> · 有效用房 {{reservation.stays.filter(stay=>['RESERVED','IN_HOUSE'].includes(stay.status)).length}} 间 · 实际在住人数未登记</span></p><p v-if="reservation.contact">联系人 {{ reservation.contact.name }}<span v-if="reservation.contact.phone"> · {{ reservation.contact.phone }}</span></p><p v-if="reservation.referrer">推荐人 {{ reservation.referrer }}</p><p v-if="reservation.remarks">{{ reservation.remarks }}</p><div class="form-actions"><el-button :disabled="writesBlocked || reservation.status === 'CANCELLED'" @click="edit">{{reservation.source === 'TEAM' ? '修改团队名单' : reservation.mode === 'ROOM_BLOCK' ? '修改预约日期' : '修改日期与名单'}}</el-button><el-button v-if="reservation.mode === 'PERSON'" type="primary" :disabled="writesBlocked || reservation.status === 'CANCELLED'" @click="allocationOpen = !allocationOpen">{{ allocationOpen ? '收起分房' : '安排房间' }}</el-button><el-button v-if="reservation.mode === 'ROOM_BLOCK' && reservation.source !== 'TEAM'" type="primary" :disabled="writesBlocked || reservation.status === 'CANCELLED'" @click="allocationOpen = !allocationOpen">{{allocationOpen ? '收起按房安排' : '安排预约房间'}}</el-button><el-button v-if="reservation.mode === 'ROOM_BLOCK' && reservation.source === 'TEAM'" type="primary" :disabled="writesBlocked || reservation.status === 'CANCELLED'" @click="allocationOpen = !allocationOpen">{{allocationOpen ? '收起团队加房' : '给本团加房'}}</el-button></div></section>
-      <section v-if="reservation.migrationRoomDemands?.length" class="inventory-panel" data-testid="migration-room-demands"><h2>原预订的房间需求</h2><p>以下为迁移时核对的原始需求。当前安排请查看下方住宿记录；房型与间数不会自动占用房间。</p><ul><li v-for="demand in reservation.migrationRoomDemands" :key="demand.id">{{demand.roomTypeName}} · {{demand.roomCount}} 间 · {{demand.during.from}} 至 {{demand.during.to}} · {{demand.gender === 'MALE' ? '男众' : demand.gender === 'FEMALE' ? '女众' : '性别待核对'}}</li></ul></section>
       <section v-if="reservation.approval" class="inventory-panel" data-testid="reservation-approval"><h2>来源审批</h2><RouterLink :to="`/approvals/${reservation.approval.inboxId}`">核对审批 {{reservation.approval.instanceReference}}</RouterLink><p v-if="reservation.approval.sourceState === 'REVOKED' || reservation.approval.sourceState === 'REFUSED' || reservation.approval.revokedAt" class="verification-note">来源审批已撤销或终止；订单与已有住宿仍保留，请前台核对，不会自动释放房间。</p><p v-if="reservation.approval.approvalLink"><a :href="reservation.approval.approvalLink" target="_blank" rel="noreferrer noopener">在钉钉查看来源审批</a></p></section>
       <section v-if="outstandingWarnings.length" class="verification-note"><h2>名单提醒 · {{outstandingWarnings.length}} 项</h2><ul class="roster-warning-list"><li v-for="warning in outstandingWarnings" :key="warning.id">{{reservation.members.find(member=>member.id===warning.memberId)?.name || '名单成员'}}：{{ warning.message }}<span v-if="warning.reservationReference"> · 订单 {{ warning.reservationReference }}</span><span v-if="warning.during"> · {{ warning.during.from }} 至 {{ warning.during.to }}</span></li></ul><p>名单重叠可以保留。实际按人分房仍会核对是否已有同日期住宿。</p><el-button :disabled="writesBlocked" @click="acknowledge">已核对这些提醒，保留名单</el-button></section>
       <RoomBlockAllocationEditor v-if="allocationOpen && reservation.mode === 'ROOM_BLOCK' && reservation.source !== 'TEAM'" :key="reservation.version" :reservation="reservation" :disabled="writesBlocked" @confirm="allocation" />

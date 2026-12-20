@@ -1,53 +1,58 @@
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import { DraftResponseSchema, ReservationResponseSchema, RoomResponseSchema, TaskResponseSchema } from '@hms/contracts';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { CardBatchResponseSchema, DraftResponseSchema, ReservationResponseSchema, RoomResponseSchema, TaskResponseSchema } from '@hms/contracts';
 import { expectDashboardDetailsFit, reportLogin, reportWrite } from './helpers/reports.js';
 import { accountMenu, logout } from './helpers/session.js';
 
-// Expectations are written out here rather than imported from navigation.ts.
-const today = [['今日', '/']] as const;
-const stay = [
-    ['预订与分房', '/reservations'], ['住宿审批', '/approvals'],
-    ['房卡清单', '/key-cards'], ['设备与桌位', '/devices'],
+const primary = ['房卡汇总', '入住历史', '房态与清扫', '更多'];
+const business = [
+    ['预订与分房', '/reservations'], ['住宿审批', '/approvals'], ['客档', '/people'],
+    ['住宿统计', '/reports'], ['设备与桌位', '/devices'],
 ] as const;
-const rooms = [['房态', '/rooms'], ['清扫与维修', '/tasks']] as const;
-const people = [['客档', '/people'], ['黑名单', '/blacklists']] as const;
-const reports = [['住宿统计', '/reports']] as const;
 const management = [
-    ['房源维护', '/inventory'], ['团队类别', '/team-categories'], ['住宿规则', '/stay-settings'],
-    ['员工与岗位', '/staff'], ['微信绑定', '/wechat-bindings'],
-    ['通知中心', '/notifications'], ['通知设置', '/notification-settings'],
-    ['审批设置', '/approval-settings'], ['客档设置', '/people/settings'],
-    ['操作审计', '/audit'], ['运行与恢复', '/operations'],
+    ['房源维护', '/inventory'], ['团队类别', '/team-categories'], ['房卡失效时间', '/stay-settings'],
+    ['导入旧房卡汇总', '/card-ledger/import'], ['员工与岗位', '/staff'], ['微信绑定', '/wechat-bindings'],
+    ['黑名单', '/blacklists'], ['客档设置', '/people/settings'], ['通知中心', '/notifications'],
+    ['通知设置', '/notification-settings'], ['审批设置', '/approval-settings'], ['操作审计', '/audit'], ['运行与恢复', '/operations'],
 ] as const;
 const roles = [
-    {
-        name: '合成管理员', file: 'admin', groups: ['住宿', '房态与保洁', '客档', '管理'],
-        links: [...today, ...stay, ...rooms, ...people, ...reports, ...management],
-        mobile: ['今日', '住宿', '房态', '统计', '更多'], more: '员工与岗位', morePath: '/staff',
-    },
-    {
-        name: '合成前台', file: 'front', groups: ['住宿', '房态与保洁'],
-        links: [...today, ...stay, ...rooms, people[0], ...reports],
-        mobile: ['今日', '住宿', '房态', '客档', '更多'], more: '设备与桌位', morePath: '/devices',
-    },
-    {
-        name: '合成保洁', file: 'housekeeping', groups: ['房态与保洁'], links: [...today, ...rooms],
-        mobile: ['今日', '任务', '房态'], more: null, morePath: null,
-    },
+    { name: '合成管理员', file: 'admin', entries: [...business, ...management], destination: management[3] },
+    { name: '合成前台', file: 'front', entries: business, destination: business[0] },
 ] as const;
 
 function workNav(page: Page) {
     return page.getByRole('navigation', { name: '工作导航', exact: true });
 }
 
-async function screenshot(page: Page, filename: string, fullPage = true) {
-    const directory = process.env['HMS024_SCREENSHOT_DIR'];
-    if (!directory || test.info().project.name !== 'chromium') return;
-    await mkdir(directory, { recursive: true });
+function mobileNav(page: Page) {
+    return page.getByRole('navigation', { name: '手机导航', exact: true });
+}
+
+function moreNav(page: Page) {
+    return page.getByRole('navigation', { name: '更多导航', exact: true });
+}
+
+function sectionTabs(page: Page) {
+    return page.getByRole('navigation', { name: '同组导航', exact: true });
+}
+
+async function screenshot(page: Page, filename: string) {
     await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: join(directory, filename), fullPage, animations: 'disabled' });
+    await page.screenshot({ path: test.info().outputPath('shots', filename), animations: 'disabled' });
+}
+
+async function expectPrimary(nav: Locator) {
+    await expect(nav).toBeVisible();
+    await expect(nav.locator(':scope > a, :scope > button')).toHaveText(primary);
+}
+
+async function expectMore(page: Page, entries: readonly (readonly [string, string])[]) {
+    const drawer = moreNav(page);
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole('link')).toHaveCount(entries.length);
+    for (const [label, path] of entries) {
+        await expect(drawer.getByRole('link', { name: label, exact: true })).toHaveAttribute('href', path);
+    }
+    await expect(drawer.getByRole('link', { name: '房卡清单', exact: true })).toHaveCount(0);
 }
 
 async function expectNoOverflow(page: Page) {
@@ -82,134 +87,133 @@ async function roomFixture(page: Page) {
 }
 
 for (const role of roles) {
-    test(`${role.name}桌面分组入口、原 URL 与房态`, async ({ page }) => {
+    test(`${role.name}桌面四入口、二级导航和更多`, async ({ page }) => {
         test.setTimeout(90_000);
         await page.setViewportSize({ width: 1440, height: 900 });
         await reportLogin(page, role.name);
         const nav = workNav(page);
-        await expect(nav).toBeVisible();
+        await expectPrimary(nav);
+        await expect(mobileNav(page)).toBeHidden();
         expect((await page.locator('.workspace-topbar').boundingBox())?.height).toBe(56);
         expect((await page.locator('.synthetic-banner').boundingBox())?.height).toBe(24);
         expect((await page.locator('.workspace-sidebar').boundingBox())?.width).toBe(220);
         await expect(page.locator('.workspace-footer')).toHaveCount(0);
-        await expect(nav.getByRole('heading', { level: 2 })).toHaveText([...role.groups]);
-        await expect(nav.getByRole('link')).toHaveCount(role.links.length);
-        for (const [label, path] of role.links) {
-            await expect(nav.getByRole('link', { name: label, exact: true })).toHaveAttribute('href', path);
-        }
-        await expect(page.getByRole('navigation', { name: '手机导航', exact: true })).toBeHidden();
-        await expect(nav.getByRole('link', { name: '今日', exact: true })).toHaveAttribute('aria-current', 'page');
-        await expect(page.getByRole('heading', { name: `${role.name}，您好`, exact: true })).toBeVisible();
-        if (role.file !== 'housekeeping') {
-            await expect(page.getByTestId('today-summary')).toBeVisible();
-            await expect(page.getByTestId('frontdesk-worklist')).toBeVisible();
-            await expect(page.getByTestId('today-summary').locator('.kpi-item')).toHaveCount(6);
-            const greeting = await page.getByRole('heading', { name: `${role.name}，您好`, exact: true }).boundingBox();
-            const numbers = await page.getByTestId('today-summary').locator('.kpi-strip').boundingBox();
-            const workHeader = await page.getByTestId('frontdesk-worklist').getByRole('heading').first().boundingBox();
-            const columns = page.getByTestId('worklist-table').locator('.el-table__header-wrapper');
-            await expect(columns).toBeVisible();
-            const tableHeader = await columns.boundingBox();
-            if (!greeting || !numbers || !workHeader || !tableHeader) throw new Error('Missing real homepage geometry');
-            for (const area of [greeting, numbers, workHeader, tableHeader]) {
-                expect(area.y).toBeGreaterThanOrEqual(80);
-                expect(area.y + area.height, 'Greeting, six numbers and work header fit the 900px first viewport').toBeLessThanOrEqual(900);
-            }
-        } else await expect(page.getByTestId('housekeeping-home')).toBeVisible();
-        await screenshot(page, `${role.file}-desktop-home.png`);
-        for (const [, path] of role.links) {
-            await page.goto(path);
-            await expect(page).toHaveURL(new URL(path, 'http://127.0.0.1:5173').href);
-            await expect(nav.locator('a[aria-current="page"]')).toHaveAttribute('href', path);
-            await expect(page.getByRole('heading', { name: '当前岗位无权查看此页面' })).toHaveCount(0);
-        }
-        await page.goto('/rooms');
-        await roomFixture(page);
-        await expect(page.getByRole('navigation', { name: '同组导航', exact: true }).getByRole('link')).toHaveText(['房态', '清扫与维修']);
-        await expectNoOverflow(page);
-        await screenshot(page, `${role.file}-desktop-rooms.png`);
-        if (role.file !== 'housekeeping') await reportScreenshots(page, role.file, 'desktop');
-    });
+        await expect(nav.getByRole('link', { name: '房卡汇总', exact: true })).toHaveAttribute('aria-current', 'page');
+        await expect(page.getByTestId('today-summary').locator('.kpi-item')).toHaveCount(6);
+        await expect(page.getByTestId('frontdesk-worklist')).toBeVisible();
+        await expect(sectionTabs(page).getByRole('link')).toHaveText(['房卡汇总', '房卡清单']);
 
-    test(`${role.name}390px底栏、更多入口与房态`, async ({ page }) => {
-        await page.setViewportSize({ width: 390, height: 844 });
-        await reportLogin(page, role.name);
-        const nav = page.getByRole('navigation', { name: '手机导航', exact: true });
-        await expect(nav).toBeVisible();
-        await expect(workNav(page)).toBeHidden();
-        await expect(nav.locator('a, button')).toHaveText([...role.mobile]);
-        await expect(nav.getByRole('link', { name: '今日', exact: true })).toHaveAttribute('aria-current', 'page');
-        if (role.file !== 'housekeeping') {
-            await expect(page.getByTestId('today-summary').locator('.kpi-item')).toHaveCount(6);
-            await expect(page.getByTestId('frontdesk-worklist')).toBeVisible();
-        } else await expect(page.getByTestId('housekeeping-home')).toBeVisible();
-        await expectNoOverflow(page);
-        await screenshot(page, `${role.file}-mobile-home.png`);
-        if (role.more) {
-            const more = nav.getByRole('button', { name: '更多', exact: true });
-            await more.click();
-            const drawerNav = page.getByRole('navigation', { name: '更多导航', exact: true });
-            await expect(drawerNav).toBeVisible();
-            await expect(page.locator('.el-overlay').filter({ has: drawerNav })).toHaveCSS('position', 'fixed');
-            await expect(drawerNav.getByRole('link')).toHaveCount(role.links.length);
-            await expect(drawerNav.getByRole('link', { name: role.more, exact: true })).toBeVisible();
-            await expect(page.locator('.el-drawer.btt')).toHaveCSS('transform', 'none');
-            await screenshot(page, `${role.file}-mobile-more.png`, false);
-            await page.keyboard.press('Escape');
-            await expect(drawerNav).toBeHidden();
-            await expect(more).toBeFocused();
-            await more.click();
-            await drawerNav.getByRole('link', { name: role.more, exact: true }).click();
-            await expect(page).toHaveURL(new URL(role.morePath, 'http://127.0.0.1:5173').href);
-            await expect(drawerNav).toBeHidden();
-        } else {
-            await expect(page.getByRole('button', { name: '更多', exact: true })).toHaveCount(0);
-            await nav.getByRole('link', { name: '任务', exact: true }).click();
-            await expect(page).toHaveURL(/\/tasks$/);
+        const batchIds = [];
+        for (const number of [1, 2, 3]) {
+            const { batch } = CardBatchResponseSchema.parse(await reportWrite(page, '/card-batches', {
+                recipientName: '合成首屏领卡人 ' + role.file + '-' + number, purpose: 'VISITOR', cardCount: 1, expiresOn: '2099-12-31',
+            }));
+            batchIds.push(batch.id);
         }
-        await nav.getByRole('link', { name: '房态', exact: true }).click();
+        await page.reload();
+        const ledger = page.getByTestId('card-ledger');
+        const columns = ledger.locator('.el-table__header-wrapper');
+        await expect(columns.getByRole('columnheader', { name: '领卡人', exact: true })).toBeVisible();
+        for (const item of [
+            page.getByTestId('home-greeting'), ledger.getByRole('button', { name: '登记房卡', exact: true }),
+            columns, ...batchIds.map(id => ledger.getByTestId('ledger-batch-' + id)),
+        ]) {
+            await expect(item).toBeVisible();
+            await expect.poll(async () => {
+                const area = await item.boundingBox();
+                return !!area && area.y >= 80 && area.y + area.height <= 900;
+            }).toBe(true);
+        }
+        await screenshot(page, `${role.file}-desktop-ledger.png`);
+
+        await sectionTabs(page).getByRole('link', { name: '房卡清单', exact: true }).click();
+        await expect(page).toHaveURL(/\/key-cards$/);
+        await expect(nav.getByRole('link', { name: '房卡汇总', exact: true })).toHaveAttribute('aria-current', 'true');
+        await nav.getByRole('link', { name: '入住历史', exact: true }).click();
+        await expect(page).toHaveURL(/\/history$/);
+        await expect(page.getByRole('heading', { name: '入住历史查询', exact: true })).toBeVisible();
+        await nav.getByRole('link', { name: '房态与清扫', exact: true }).click();
         await expect(page).toHaveURL(/\/rooms$/);
         await roomFixture(page);
-        await expect(nav.getByRole('link', { name: '房态', exact: true })).toHaveAttribute('aria-current', 'page');
-        const tabs = page.getByRole('navigation', { name: '同组导航', exact: true });
-        await expect(tabs.getByRole('link', { name: '房态', exact: true })).toHaveAttribute('aria-current', 'page');
+        await expect(sectionTabs(page).getByRole('link')).toHaveText(['房态', '清扫与维修']);
+        await expectNoOverflow(page);
+        await screenshot(page, `${role.file}-desktop-rooms.png`);
+        await nav.getByRole('link', { name: '房卡汇总', exact: true }).click();
+        await expect(page.getByTestId('card-ledger')).toBeVisible();
+
+        const more = nav.getByRole('button', { name: '更多', exact: true });
+        await more.click();
+        await expectMore(page, role.entries);
+        await screenshot(page, `${role.file}-desktop-more.png`);
+        await moreNav(page).getByRole('link', { name: role.destination[0], exact: true }).click();
+        await expect(page).toHaveURL(new URL(role.destination[1], 'http://127.0.0.1:5173').href);
+        await expect(moreNav(page)).toBeHidden();
+        await expect(more).toHaveAttribute('aria-current', 'true');
+        await page.goBack();
+        await expect(page.getByTestId('card-ledger')).toBeVisible();
+        await reportScreenshots(page, role.file, 'desktop');
+    });
+
+    test(`${role.name}360px 底栏不重叠、更多按权限筛选`, async ({ page }) => {
+        await page.setViewportSize({ width: 360, height: 844 });
+        await reportLogin(page, role.name);
+        const nav = mobileNav(page);
+        await expectPrimary(nav);
+        await expect(workNav(page)).toBeHidden();
+        await expect(nav.getByRole('link', { name: '房卡汇总', exact: true })).toHaveAttribute('aria-current', 'page');
+        await expect(page.getByTestId('today-summary').locator('.kpi-item')).toHaveCount(6);
+        await expectNoOverflow(page);
+        await expect.poll(() => nav.locator('.mobile-tab').evaluateAll(tabs => tabs.every(tab => {
+            const text = tab.querySelector('span')?.getBoundingClientRect();
+            const slot = tab.getBoundingClientRect();
+            return text && text.left >= slot.left && text.right <= slot.right && text.height <= 16;
+        }))).toBe(true);
+        await screenshot(page, `${role.file}-mobile-ledger.png`);
+
+        const more = nav.getByRole('button', { name: '更多', exact: true });
+        await more.click();
+        await expectMore(page, role.entries);
+        await expect(page.locator('.el-overlay').filter({ has: moreNav(page) })).toHaveCSS('position', 'fixed');
+        await expect(page.locator('.el-drawer.btt')).toHaveCSS('transform', 'none');
+        await screenshot(page, `${role.file}-mobile-more.png`);
+        await page.keyboard.press('Escape');
+        await expect(moreNav(page)).toBeHidden();
+        await expect(more).toBeFocused();
+        await more.click();
+        await moreNav(page).getByRole('link', { name: role.destination[0], exact: true }).click();
+        await expect(page).toHaveURL(new URL(role.destination[1], 'http://127.0.0.1:5173').href);
+        await expect(moreNav(page)).toBeHidden();
+        await expect(more).toHaveAttribute('aria-current', 'true');
+
+        await nav.getByRole('link', { name: '入住历史', exact: true }).click();
+        await expect(page.getByRole('heading', { name: '入住历史查询', exact: true })).toBeVisible();
+        await nav.getByRole('link', { name: '房态与清扫', exact: true }).click();
+        await expect(page).toHaveURL(/\/rooms$/);
+        await roomFixture(page);
         await expectNoOverflow(page);
         await screenshot(page, `${role.file}-mobile-rooms.png`);
-        await tabs.getByRole('link', { name: '清扫与维修', exact: true }).click();
+        await sectionTabs(page).getByRole('link', { name: '清扫与维修', exact: true }).click();
         await expect(page).toHaveURL(/\/tasks$/);
-        if (role.file !== 'housekeeping') await reportScreenshots(page, role.file, 'mobile');
+        await expect(nav.getByRole('link', { name: '房态与清扫', exact: true })).toHaveAttribute('aria-current', 'true');
+        await nav.getByRole('link', { name: '房卡汇总', exact: true }).click();
+        await expect(page.getByTestId('card-ledger')).toBeVisible();
+        await reportScreenshots(page, role.file, 'mobile');
     });
 }
 
-test('768–1199px菜单抽屉可导航，断点恢复桌面或手机入口', async ({ page }) => {
+test('平板保留一级入口，跨到手机时关闭更多抽屉', async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 900 });
     await reportLogin(page);
-    const open = page.getByRole('button', { name: '打开工作导航', exact: true });
-    await expect(open).toBeVisible();
-    await expect(workNav(page)).toBeHidden();
-    await open.click();
-    await expect(workNav(page)).toBeVisible();
-    await workNav(page).getByRole('link', { name: '住宿规则', exact: true }).click();
-    await expect(page).toHaveURL(/\/stay-settings$/);
-    await expect(workNav(page)).toBeHidden();
-    await page.setViewportSize({ width: 1199, height: 900 });
-    await expect(open).toBeVisible();
-    await open.click();
-    await page.keyboard.press('Escape');
-    await expect(workNav(page)).toBeHidden();
-    await expect(open).toBeFocused();
-    await open.click();
-    const mask = page.locator('.el-overlay').filter({ has: workNav(page) });
-    await expect(mask).toHaveCSS('position', 'fixed');
-    await mask.click({ position: { x: 700, y: 24 } });
-    await expect(workNav(page)).toBeHidden();
-    // Element Plus preserves pointer focus; Escape focus return is checked above.
-    await page.setViewportSize({ width: 1200, height: 900 });
-    await expect(workNav(page)).toBeVisible();
-    await expect(open).toBeHidden();
+    await expectPrimary(workNav(page));
+    await expect(mobileNav(page)).toBeHidden();
+    await workNav(page).getByRole('link', { name: '入住历史', exact: true }).click();
+    await expect(page).toHaveURL(/\/history$/);
+    await workNav(page).getByRole('button', { name: '更多', exact: true }).click();
+    await expect(moreNav(page)).toBeVisible();
     await page.setViewportSize({ width: 767, height: 844 });
+    await expect(moreNav(page)).toBeHidden();
     await expect(workNav(page)).toBeHidden();
-    await expect(page.getByRole('navigation', { name: '手机导航', exact: true })).toBeVisible();
+    await expectPrimary(mobileNav(page));
     await expectNoOverflow(page);
 });
 
@@ -228,19 +232,24 @@ test('真实合成订单、任务详情和客档设置高亮所属入口', async
     const reservation = ReservationResponseSchema.parse(await reportWrite(page, '/reservations', { draftId, draftVersion: draft.version })).reservation;
     await page.goto(`/reservations/${reservation.id}`);
     await expect(page.getByRole('heading', { name: '住宿办理', exact: true })).toBeVisible();
-    await expect(workNav(page).getByRole('link', { name: '预订与分房', exact: true })).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('navigation', { name: '同组导航', exact: true }).getByRole('link', { name: '预订与分房', exact: true })).toHaveAttribute('aria-current', 'page');
+    const more = workNav(page).getByRole('button', { name: '更多', exact: true });
+    await expect(more).toHaveAttribute('aria-current', 'true');
+    await more.click();
+    await expect(moreNav(page).getByRole('link', { name: '预订与分房', exact: true })).toHaveAttribute('aria-current', 'page');
+    await page.keyboard.press('Escape');
+    await expect(moreNav(page)).toBeHidden();
     const room = RoomResponseSchema.parse(await (await page.request.get('/api/rooms/40000000-0000-4000-8000-000000000001')).json()).room;
     const task = TaskResponseSchema.parse(await reportWrite(page, '/tasks', {
         roomId: room.id, expectedRoomVersion: room.version, type: 'INSPECTION', description: '合成导航巡房', closure: null,
     })).task;
     await page.goto(`/tasks/${task.id}`);
     await expect(page.getByRole('heading', { name: '任务详情', exact: true })).toBeVisible();
-    await expect(workNav(page).getByRole('link', { name: '清扫与维修', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(workNav(page).getByRole('link', { name: '房态与清扫', exact: true })).toHaveAttribute('aria-current', 'true');
     await expect(page.getByRole('navigation', { name: '同组导航', exact: true }).getByRole('link', { name: '清扫与维修', exact: true })).toHaveAttribute('aria-current', 'page');
     await page.goto('/people/settings');
-    await expect(workNav(page).getByRole('link', { name: '客档设置', exact: true })).toHaveAttribute('aria-current', 'page');
-    await expect(workNav(page).getByRole('link', { name: '客档', exact: true })).not.toHaveAttribute('aria-current', 'page');
+    await more.click();
+    await expect(moreNav(page).getByRole('link', { name: '客档设置', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(moreNav(page).getByRole('link', { name: '客档', exact: true })).not.toHaveAttribute('aria-current', 'page');
 });
 
 test('IAM-04：账号菜单可用键盘开关和退出，服务器会话失效', async ({ page }) => {

@@ -4,10 +4,10 @@ import { sql, type Kysely, type Selectable, type Transaction } from 'kysely';
 import { z } from 'zod';
 import type { Database, DeviceCommandTable, RoomCheckoutIntentTable } from '@hms/db';
 import { DeviceCommandPayloadSchema, DeviceCommandResultSchema, RoomCheckoutPreviewSchema, RoomCheckoutResponseSchema, RoomCheckoutsResponseSchema, type ConfirmRoomCheckout, type DispatchRoomCheckout, type RoomCheckoutDeskSelection, type RoomCheckoutImpactConfirmation } from '@hms/contracts';
-import { redactSensitiveText } from '@hms/domain';
+import { businessDateAt, redactSensitiveText } from '@hms/domain';
 import { protectDeviceReason } from './device-reasons.js';
 import type { PersonalDataServices } from './personal-data.js';
-import { requireRoomDeviceFence } from './card-risk.js';
+import { blockingRoomCheckouts, requireRoomDeviceFence } from './card-risk.js';
 import { requireDeskCommandAccess } from './device-control.js';
 import { ApiFailure } from './errors.js';
 import { asJson, requireVersion, type InventoryChange } from './inventory-common.js';
@@ -17,7 +17,7 @@ type Db = Kysely<Database>; type Tx = Transaction<Database>; type Command = Sele
 const execution = z.strictObject({ cards:z.array(z.strictObject({id:z.uuid(),version:z.number().int()})), physical:z.array(z.strictObject({commandId:z.uuid(),ordinal:z.number().int()})) });
 const commandContext = z.strictObject({kind:z.literal('CHECKOUT'),intentId:z.uuid(),impactSnapshot:z.string().regex(/^[0-9a-f]{64}$/).optional()});
 async function clock(db:Db){return (await sql<{now:Date}>`select clock_timestamp() as now`.execute(db)).rows[0]!.now;}
-async function roomDetails(db:Db,id:string){const room=await db.selectFrom('room as r').innerJoin('building as b','b.id','r.building_id').select(['r.id','r.number','r.building_id','r.lock_code','r.archived_at','b.key_mode','b.archived_at as building_archived_at']).where('r.id','=',id).executeTakeFirst();if(!room)throw new ApiFailure(404,'NOT_FOUND');return room;}
+async function roomDetails(db:Db,id:string){const room=await db.selectFrom('room as r').innerJoin('building as b','b.id','r.building_id').select(['r.id','r.number','r.building_id','r.lock_code','r.archived_at','b.name as buildingName','b.key_mode','b.archived_at as building_archived_at']).where('r.id','=',id).executeTakeFirst();if(!room)throw new ApiFailure(404,'NOT_FOUND');return room;}
 /** Actual occupancy across all orders; optional exclusions are validated server-side departure IDs. */
 export async function roomsWithActualOccupants(db:Db,roomIds:readonly string[],departing:{occupantIds:readonly string[];roomBlockStayIds:readonly string[]}={occupantIds:[],roomBlockStayIds:[]}):Promise<string[]>{
  if(!roomIds.length)return [];
@@ -36,7 +36,17 @@ export async function roomCheckoutImpact(db:Db,roomId:string,departingStayIds:re
  const facts=await currentFacts(db,roomId),now=await clock(db),scope=[...new Set(departingStayIds)].sort();
  const cards=facts.cards.filter(c=>!scope.includes(c.room_stay_id)&&c.valid_until>now).map(c=>({id:c.id,stayId:c.room_stay_id,version:c.version,state:c.state,validFrom:c.valid_from.toISOString(),validUntil:c.valid_until.toISOString()}));
  const physical=facts.physical.filter(c=>c.valid_until>now).map(c=>({commandId:c.commandId,ordinal:c.ordinal,chipSerial:c.chip_serial,validFrom:c.valid_from.toISOString(),validUntil:c.valid_until.toISOString()}));
- return {snapshot:requestHash({roomId,departingStayIds:scope,cards,physical}),otherStayCardCount:cards.length,unboundCardCount:physical.length};
+ const batches = await db.selectFrom('card_batch_room as l').innerJoin('card_batch as b', 'b.id', 'l.batch_id')
+   .select(['l.id as linkId', 'b.id as batchId', 'b.card_count', 'b.returned_count', 'b.expires_on'])
+   .where('l.room_id', '=', roomId).where('l.removed_at', 'is', null)
+   .where('b.source', '=', 'MANUAL')
+   .where('b.marked_disabled_in_lock', '=', false)
+   .whereRef('b.returned_count', '<', 'b.card_count').where('b.expires_on', '>=', businessDateAt(now))
+   .orderBy('b.id').execute();
+ // 一批可跨房，未收的卡无法逐张归到某个离店段，按可能受影响的上限提示。
+ const outstanding = batches.reduce((sum, batch) => sum + batch.card_count - batch.returned_count, 0);
+ const snapshot = requestHash({roomId,departingStayIds:scope,cards,physical,...(batches.length ? { batches } : {})});
+ return {snapshot,otherStayCardCount:cards.length,unboundCardCount:physical.length + outstanding};
 }
 function requireImpactConfirmation(roomId:string,impact:Awaited<ReturnType<typeof roomCheckoutImpact>>,confirmation?:RoomCheckoutImpactConfirmation){
  if(confirmation){if(confirmation.snapshot!==impact.snapshot)throw new ApiFailure(409,'ROOM_CHECKOUT_CONFIRMATION_STALE',{roomId,impact});}
@@ -55,9 +65,9 @@ async function previewScope(db:Db,roomId:string){
  const candidates=await db.selectFrom('room_checkout_intent').selectAll().where('room_id','=',roomId).where('cancellation_reason','in',impactCancellationCodes).where('completed_at','is',null).where('captured_at','is',null).where('occurrence_kind','=','NOW').where(eb=>eb.not(eb.exists(eb.selectFrom('room_checkout_intent as replacement').select('replacement.id').whereRef('replacement.previous_intent_id','=','room_checkout_intent.id')))).orderBy('created_at','desc').orderBy('id').limit(1).execute();
  const candidate=candidates[0];return candidate&&(await retryState(db,candidate)).retryable?candidate.departing_stay_ids:[];
 }
-async function preview(db:Db,roomId:string){const room=await roomDetails(db,roomId);const facts=await currentFacts(db,roomId),occupied=await roomHasActualOccupants(db,roomId);const fenced=await db.selectFrom('device_command').select('id').where('room_id','=',roomId).where('kind','=','CHECKOUT').where(eb=>eb.or([eb('state','in',['CLAIMED','UNKNOWN']),eb.and([eb('state','=','SUCCEEDED'),eb('business_applied_at','is',null)])])).executeTakeFirst();
+async function preview(db:Db,roomId:string){const room=await roomDetails(db,roomId);const facts=await currentFacts(db,roomId),occupied=await roomHasActualOccupants(db,roomId);const fenced=await blockingRoomCheckouts(db,[roomId]).select('id').executeTakeFirst();
  const impact=await roomCheckoutImpact(db,roomId,await previewScope(db,roomId));
- const values={roomId,impact,roomNumber:redactSensitiveText(room.number),occupied,blocked:Boolean(fenced),cards:facts.cards.map(c=>({id:c.id,version:c.version,state:c.state,printedCardNumber:c.printed_card_number,chipSerial:c.chip_serial,validFrom:c.valid_from.toISOString(),validUntil:c.valid_until.toISOString()})),unboundCards:facts.physical.map(c=>({commandId:c.commandId,ordinal:c.ordinal,chipSerial:c.chip_serial,validFrom:c.valid_from.toISOString(),validUntil:c.valid_until.toISOString()})),unresolvedIssueCommandIds:facts.unknown};return RoomCheckoutPreviewSchema.parse({...values,snapshot:requestHash(values)});
+ const values={roomId,impact,roomNumber:redactSensitiveText(room.number),buildingName:redactSensitiveText(room.buildingName),occupied,blocked:Boolean(fenced),cards:facts.cards.map(c=>({id:c.id,version:c.version,state:c.state,printedCardNumber:c.printed_card_number,chipSerial:c.chip_serial,validFrom:c.valid_from.toISOString(),validUntil:c.valid_until.toISOString()})),unboundCards:facts.physical.map(c=>({commandId:c.commandId,ordinal:c.ordinal,chipSerial:c.chip_serial,validFrom:c.valid_from.toISOString(),validUntil:c.valid_until.toISOString()})),unresolvedIssueCommandIds:facts.unknown};return RoomCheckoutPreviewSchema.parse({...values,snapshot:requestHash(values)});
 }
 export async function previewRoomCheckout(db:Db,roomId:string){return db.transaction().setIsolationLevel('repeatable read').execute(tx=>preview(tx,roomId));}
 async function intentView(db:Db,intent:Intent){const {command,replacementIntentId,retryable}=await retryState(db,intent);

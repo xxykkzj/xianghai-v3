@@ -92,7 +92,7 @@ export function unregisteredPayload(during: { from: string; to: string }) {
 export const approvalStates = {
     RECEIVED: '已接收',
     PROCESSING: '处理中',
-    NEEDS_ACTION: '待处理',
+    NEEDS_ACTION: '已解析或需核对',
     CREATED: '已建单',
     IGNORED: '已忽略',
     REVOKED: '来源已撤销',
@@ -109,7 +109,4 @@ export const notificationTopics = {
     CLEANING: '清扫',
     MAINTENANCE: '维修',
     APPROVAL_ATTENTION: '审批待处理',
-    NO_SHOW: '未到',
-    OVERDUE: '逾期',
-    RULE_FAILURE: '规则处理失败',
 };

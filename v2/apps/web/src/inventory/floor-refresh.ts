@@ -1,12 +1,15 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
 import { FloorRoomsResponseSchema } from '@hms/contracts';
 import { request, toFailure, type RequestFailure } from '../api';
+import { todayInShanghai } from './presentation';
 
 const refreshTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
 
-export function useFloorRefresh(floorId: Ref<string>, businessDate: Ref<string>, refreshSession: () => Promise<void>) {
+export function useFloorRefresh(floorId: Ref<string>, refreshSession: () => Promise<void>) {
+  const businessDate = ref(todayInShanghai());
+  let followsToday = true;
   const floorData = shallowRef<ReturnType<typeof FloorRoomsResponseSchema.parse> | null>(null);
   const floorProblem = shallowRef<RequestFailure | null>(null);
   const loading = ref(false);
@@ -54,7 +57,20 @@ export function useFloorRefresh(floorId: Ref<string>, businessDate: Ref<string>,
   }
 
   function refreshVisibleFloor() {
-    if (document.visibilityState === 'visible' && !loading.value) void loadFloor();
+    if (document.visibilityState !== 'visible') return;
+    if (followsToday) {
+      const today = todayInShanghai();
+      if (today !== businessDate.value) {
+        businessDate.value = today;
+        return;
+      }
+    }
+    if (!loading.value) void loadFloor();
+  }
+
+  function selectBusinessDate(date: string) {
+    followsToday = false;
+    businessDate.value = date;
   }
 
   function handleVisibility() {
@@ -84,5 +100,5 @@ export function useFloorRefresh(floorId: Ref<string>, businessDate: Ref<string>,
     resetFloor();
   });
 
-  return { floorData, floorProblem, loading, updatedTime, loadFloor, resetFloor, startAutoRefresh };
+  return { businessDate, selectBusinessDate, floorData, floorProblem, loading, updatedTime, loadFloor, resetFloor, startAutoRefresh };
 }

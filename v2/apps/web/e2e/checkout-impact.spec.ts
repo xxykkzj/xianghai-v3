@@ -41,19 +41,19 @@ test('KEY-09 R1：离店明确未来预约卡影响，同数量卡变更拒旧�
    await front.getByTestId('stay-'+f.order.stays[0]!.id).getByRole('button',{name:'办理退房',exact:true}).click();
    const data=DepartureDevicePreviewResponseSchema.parse(await(await preview).json());expect(data.rooms[0]?.impact).toMatchObject({otherStayCardCount:1,unboundCardCount:0});snapshot=data.rooms[0]!.impact.snapshot;
    await expect(front.getByTestId('room-checkout-impact')).toContainText('本房还有 1 张其他住宿已做好的卡');await expect(front.getByTestId('room-checkout-impact')).toContainText('需要重新制卡');
-   await front.getByLabel(f.room.number+'整房退房桌位',{exact:true}).selectOption(f.desk.id);
-   const confirmation=front.getByRole('checkbox',{name:'确认'+f.room.number+'离店后整房门锁退房',exact:true});await expect(confirmation).not.toBeChecked();await confirmation.check();
+   await front.getByLabel(f.roomLabel+'整房退房桌位',{exact:true}).selectOption(f.desk.id);
+   const confirmation=front.getByRole('checkbox',{name:'确认'+f.roomLabel+'离店后整房门锁退房',exact:true});await expect(confirmation).not.toBeChecked();await confirmation.check();
   });
   await test.step('真实卡版本改变后相同数量也撤销旧确认',async()=>{
    await reportWrite(page,'/key-cards/'+f.futureCard.id+'/record-lost',{expectedVersion:f.futureCard.version,reason:'合成未来预约卡遗失核对',occurrence:{kind:'NOW'}});
    const failed=front.waitForResponse(r=>r.url().endsWith('/stays/check-out')&&r.request().method()==='POST');await front.getByRole('button',{name:'确认办理退房',exact:true}).click();const response=await failed;
    expect(response.status()).toBe(409);expect(ApiErrorSchema.parse(await response.json()).code).toBe('ROOM_CHECKOUT_CONFIRMATION_STALE');expect(response.request().postDataJSON()).toMatchObject({deviceCheckouts:[{impactConfirmation:{snapshot,confirmed:true}}]});
-   await expect(front.getByRole('checkbox',{name:'确认'+f.room.number+'离店后整房门锁退房',exact:true})).not.toBeChecked();await expect(front.getByTestId('room-checkout-impact')).toContainText('本房还有 1 张其他住宿已做好的卡');
+   await expect(front.getByRole('checkbox',{name:'确认'+f.roomLabel+'离店后整房门锁退房',exact:true})).not.toBeChecked();await expect(front.getByTestId('room-checkout-impact')).toContainText('本房还有 1 张其他住宿已做好的卡');
    expect((await riskLatest(front,f.order.id)).stays[0]?.status).toBe('IN_HOUSE');expect((await riskCards(front,f.futureId))[0]?.state).toBe('LOST');
   });
   await test.step('360px明确重看并确认最新影响后真实执行',async()=>{
    await front.setViewportSize({width:360,height:780});expect(await front.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))).toEqual({width:360,scroll:360});await front.screenshot({path:'.runtime/m8-r1-web/departure-impact-'+info.project.name+'.png',fullPage:true});
-   await front.getByRole('checkbox',{name:'确认'+f.room.number+'离店后整房门锁退房',exact:true}).check();const submitted=front.waitForResponse(r=>r.url().endsWith('/stays/check-out')&&r.request().method()==='POST');await front.getByRole('button',{name:'确认办理退房',exact:true}).click();const response=await submitted;expect(response.status()).toBe(200);expect(response.request().postDataJSON().deviceCheckouts[0].impactConfirmation.snapshot).not.toBe(snapshot);
+   await front.getByRole('checkbox',{name:'确认'+f.roomLabel+'离店后整房门锁退房',exact:true}).check();const submitted=front.waitForResponse(r=>r.url().endsWith('/stays/check-out')&&r.request().method()==='POST');await front.getByRole('button',{name:'确认办理退房',exact:true}).click();const response=await submitted;expect(response.status()).toBe(200);expect(response.request().postDataJSON().deviceCheckouts[0].impactConfirmation.snapshot).not.toBe(snapshot);
    await complete(f);expect(errors).toEqual([]);expect(await front.evaluate(()=>JSON.stringify({...sessionStorage,...localStorage}))).not.toMatch(/impactConfirmation|otherStayCardCount|SYNTH-FUTURE/);
   });
  }finally{await f.close();}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { containsSensitivePersonalText, replaceSensitivePersonalText } from '../src/privacy-text.js';
 
-describe('M1-R3 shared text-number scanner', () => {
+describe('shared text-number scanner', () => {
   it('normalizes country prefix, full-width digits and separators only inside the replaced span', () => {
     const input = 'ﬀＡ①房 +８６－１３８ ００００\t００００ 和 ００００００ ２００００１０１ ０００ｘ 👤';
     const seen: string[] = [];

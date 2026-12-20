@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { roomLabel } from '../ledger/form';
 import PageHeader from '../components/ui/PageHeader.vue';
 import {computed,onBeforeUnmount,onMounted,reactive,ref,shallowRef,watch} from 'vue';
 import {useRoute,useRouter} from 'vue-router';
@@ -14,33 +15,33 @@ import OutcomeNotice from '../components/OutcomeNotice.vue';
 import CardIdentity from '../components/stays/CardIdentity.vue';
 const route=useRoute(),router=useRouter(),form=reactive(emptyCommandDraft()),session=useSession();
 const target=shallowRef<CommandTarget|null>(null),card=shallowRef<KeyCard|null>(null),desks=ref<DeviceDesk[]>([]),devices=ref<Device[]>([]);
-const buildingId=ref<string|null>(null),roomNumber=ref(''),period=ref(''),reservationId=ref<string|null>(null),loading=ref(false),failure=shallowRef<RequestFailure|null>(null);
+const buildingId=ref<string|null>(null),roomText=ref(''),period=ref(''),reservationId=ref<string|null>(null),loading=ref(false),failure=shallowRef<RequestFailure|null>(null);
 let sequence=0,controller:AbortController|null=null,alive=true;
 const model=useDeviceCommandOperation('create',async command=>{await router.replace('/device-commands/'+command.id);});
 const availableDesks=computed(()=>desks.value.filter(desk=>desk.active&&desk.staffIds.includes(session.session?.staff.id??'')&&(!buildingId.value||desk.buildingIds.includes(buildingId.value))));
 const usableDesk=computed(()=>availableDesks.value.find(desk=>desk.id===form.deskId)&&devices.value.some(device=>device.deskId===form.deskId&&device.state==='ACTIVE'&&device.online&&device.adapterState==='READY'));
 const blocked=computed(()=>loading.value||model.operation.blocked.value||!target.value||!!failure.value);
 async function load(){
- const current=++sequence;controller?.abort();controller=new AbortController();const signal=controller.signal;loading.value=true;failure.value=null;target.value=null;card.value=null;roomNumber.value='';period.value='';reservationId.value=null;buildingId.value=null;form.confirmed=false;
+ const current=++sequence;controller?.abort();controller=new AbortController();const signal=controller.signal;loading.value=true;failure.value=null;target.value=null;card.value=null;roomText.value='';period.value='';reservationId.value=null;buildingId.value=null;form.confirmed=false;
  try{
   const [deskData,deviceData]=await Promise.all([request('/api/desks',DesksResponseSchema,{signal}),request('/api/devices',DevicesResponseSchema,{signal})]);
-  let selected:CommandTarget={kind:'READ'},identity:KeyCard|null=null,building:string|null=null,number='',dates='',reservation:string|null=null;
+  let selected:CommandTarget={kind:'READ'},identity:KeyCard|null=null,building:string|null=null,label='',dates='',reservation:string|null=null;
   const kind=route.query['kind']??'READ';
   if(kind==='ISSUE'){
    reservation=IdSchema.parse(route.query['reservationId']);const stayId=IdSchema.parse(route.query['stayId']);
    const order=(await request('/api/reservations/'+reservation,ReservationResponseSchema,{signal})).reservation,stay=order.stays.find(row=>row.id===stayId);
    if(!stay||stay.cardSafety?.keyMode!=='DEVICE'||!['RESERVED','IN_HOUSE'].includes(stay.status))throw new RequestFailure('rejected','CARD_MODE_UNAVAILABLE','此住宿段当前不能使用设备制卡，请核对最新住宿和楼栋模式。');
    const room=(await request('/api/rooms/'+stay.roomId,RoomResponseSchema,{signal})).room;
-   selected={kind:'ISSUE',roomStayId:stay.id,expectedStayVersion:stay.version};building=room.buildingId;number=room.number;dates=stay.during.from+' 至 '+stay.during.to;
+   selected={kind:'ISSUE',roomStayId:stay.id,expectedStayVersion:stay.version};building=room.buildingId;label=roomLabel(stay);dates=stay.during.from+' 至 '+stay.during.to;
   }else if(kind==='DISABLE'){
    const stayId=IdSchema.parse(route.query['stayId']),cardId=IdSchema.parse(route.query['cardId']);
    identity=(await request('/api/key-cards?stayId='+stayId,KeyCardsResponseSchema,{signal})).cards.find(row=>row.id===cardId)??null;
    if(!identity||identity.chipSerial===null||!['ISSUED','LOST'].includes(identity.state))throw new RequestFailure('rejected','COMMAND_TARGET_CHANGED','这张卡当前没有可核对的芯片号或已处理，请刷新房卡清单。');
    const room=(await request('/api/rooms/'+identity.roomId,RoomResponseSchema,{signal})).room;
-   selected={kind:'DISABLE',keyCardId:identity.id,expectedCardVersion:identity.version};building=room.buildingId;number=room.number;reservation=identity.reservationId;
+   selected={kind:'DISABLE',keyCardId:identity.id,expectedCardVersion:identity.version};building=room.buildingId;label=roomLabel(identity);reservation=identity.reservationId;
   }else if(kind!=='READ')throw new Error('Invalid command kind');
   if(!alive||current!==sequence)return;
-  desks.value=deskData.desks;devices.value=deviceData.devices;target.value=selected;card.value=identity;buildingId.value=building;roomNumber.value=number;period.value=dates;reservationId.value=reservation;
+  desks.value=deskData.desks;devices.value=deviceData.devices;target.value=selected;card.value=identity;buildingId.value=building;roomText.value=label;period.value=dates;reservationId.value=reservation;
   const requested=route.query['deskId'];form.deskId=typeof requested==='string'&&availableDesks.value.some(desk=>desk.id===requested)?requested:'';
  }catch(error:unknown){if(alive&&current===sequence)failure.value=error instanceof RequestFailure?error:new RequestFailure('rejected','VALIDATION_ERROR','操作入口资料不完整，请从设备页、住宿段或房卡清单重新进入。');}
  finally{if(alive&&current===sequence)loading.value=false;}
@@ -57,7 +58,7 @@ onMounted(()=>{void load();document.addEventListener('visibilitychange',visibili
 <RouterLink v-if="model.latest.value" :to="'/device-commands/'+model.latest.value.id">打开已确认的命令结果</RouterLink>
 
 <el-button :disabled="model.operation.blocked.value||loading" @click="load">刷新操作对象与桌位</el-button>
-<section v-if="target" class="inventory-panel"><h2>本次核对</h2><p v-if="roomNumber">房间 {{roomNumber}}<span v-if="period"> · 计划 {{period}}</span></p>
+<section v-if="target" class="inventory-panel"><h2>本次核对</h2><p v-if="roomText">房间 {{roomText}}<span v-if="period"> · 计划 {{period}}</span></p>
 <RouterLink v-if="reservationId" :to="'/reservations/'+reservationId">查看原住宿段</RouterLink>
 <CardIdentity v-if="card" :card="card"/><p v-if="card">当前卡仍有效至 {{displayInstant(card.validUntil)}}；芯片序列号须与发卡器上的实物一致。</p>
 <p v-if="target.kind==='ISSUE'">有效期由系统按此住宿的到离日期和寺院配置的截止时刻计算；未配置时拒绝发卡。首次整批新制，后续补发增制；两者都不会使旧卡失效。</p>

@@ -3,6 +3,7 @@ export * from './operations.js';
 import { z } from 'zod';
 
 export * from './ledger.js';
+export * from './ledger-import.js';
 export * from './capabilities.js';
 export * from './session.js';
 import { sessionSchema, staffListSchema, staffAccessSchema } from './session.js';
@@ -30,7 +31,6 @@ export const auditPageSchema = z.strictObject({ events: z.array(auditEventSchema
 export const operationsHealthSchema = z.strictObject({
   operations: operationalStatusSchema,
   outbox: z.array(z.strictObject({ state: z.enum(['PENDING', 'SENT', 'FAILED', 'UNKNOWN', 'SKIPPED']), count: z.number().int().nonnegative() })),
-  stayRules: z.strictObject({ unresolvedFailures: z.number().int().nonnegative(), latestFailureAt: z.iso.datetime({ offset: true }).nullable() }),
 });
 
 export * from './inventory.js';
@@ -60,11 +60,11 @@ export * from './device-command-requests.js';
 
 export * from './room-checkout.js';
 
-export * from './device-move.js';
 
 export * from './departure-device.js';
 
 export * from './people.js';
+export * from './stay-history.js';
 
 export { containsSensitivePersonalText, replaceSensitivePersonalText } from './privacy-text.js';
 

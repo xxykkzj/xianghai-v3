@@ -84,3 +84,166 @@ it('IAM-04 a session change prevents late business results and old operation rep
   const pending=operation.run('/api/reservations',{},schema);mocks.epoch++;finish({saved:true});await pending;
   expect(recovered).not.toHaveBeenCalled();expect(storage.size).toBe(1);await operation.reconcile();expect(mocks.request).toHaveBeenCalledTimes(1);
 });
+
+describe('T11 card registration after reopening the browser', () => {
+  const cardId = '00000000-0000-4000-8000-000000000123';
+  const url = `/api/key-cards/${cardId}/record-return`;
+  const original = { expectedVersion: 4, occurrence: { kind: 'NOW' }, confirmedReturned: true };
+  const recoverCard = { recoverCard: true };
+  const prefix = 'hms:reservation-operation:synthetic-actor:key-cards:';
+  let durable: Record<string, string>;
+  beforeEach(() => {
+    durable = {};
+    Object.defineProperties(durable, {
+      getItem: { value: (key: string) => durable[key] ?? null },
+      setItem: { value: (key: string, value: string) => { durable[key] = value; } },
+      removeItem: { value: (key: string) => { delete durable[key]; } },
+    });
+    vi.stubGlobal('localStorage', durable);
+  });
+
+  it.each(['create', 'rooms', 'departure'] as const)('recovers ledger %s by the original key after reopening', async kind => {
+    const op = useProtectedOperation('card-ledger', vi.fn(), { recoverLedger: true });
+    const base = '/api/card-batches';
+    const url = kind === 'create' ? base : `${base}/${cardId}/${kind === 'rooms' ? 'rooms' : 'returns'}`;
+    const method = kind === 'rooms' ? 'PATCH' : 'POST';
+    const body = kind === 'departure' ? { count: 1, expectedReturnedCount: 2, confirmDeparture: true, departureLinkIds: [cardId], expectedStayVersions: { [cardId]: 3 } }
+      : kind === 'rooms' ? { action: 'add', rooms: [{ roomId: cardId }] } : { recipientName: '合成领卡人', remarks: '合成备注' };
+    mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
+    await op.run(url, body, schema, method);
+    const key = op.pendingKey.value;
+    expect(storage.size).toBe(0);
+    expect(JSON.stringify(durable)).not.toMatch(/合成领卡人|合成备注/);
+    const restored = useProtectedOperation('card-ledger', vi.fn(), { recoverLedger: true });
+    const receiptUrl = `/api/reservation-operations/${key}`;
+    mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' }).mockResolvedValueOnce(kind === 'departure' ? { saved: true }
+      : { state: 'COMPLETED', status: 409, body: { code: 'OPERATION_ABANDONED', message: '已封存', requestId: 'synthetic' } });
+    await restored.reconcileOnOpen();
+    expect(mocks.request.mock.calls[1]?.[0]).toBe(receiptUrl);
+    expect(mocks.request.mock.calls[2]?.[0]).toBe(kind === 'departure' ? url : receiptUrl + '/abandon-card');
+    expect(mocks.request.mock.calls[2]?.[2]).toMatchObject({ method: 'POST', idempotencyKey: key, body: kind === 'departure' ? body : {} });
+    expect(restored.blocked.value).toBe(false);
+    expect(Object.keys(durable)).toEqual([]);
+  });
+
+  it.each([
+    ['replay', 'LEDGER_RETURN_STALE', '情况已变化，请刷新后重新确认'],
+    ['receipt', 'STAY_SELECTION_INVALID', '选中的住宿段已变化'],
+  ] as const)('收卡恢复收到 %s 拒绝后保留批次信息直到确认', async (route, code, message) => {
+    const ledgerOptions = { recoverLedger: true };
+    const op = useProtectedOperation('card-ledger', vi.fn(), ledgerOptions);
+    const returnUrl = `/api/card-batches/${cardId}/returns`;
+    const body = { count: 2, expectedReturnedCount: 0, confirmDeparture: true, departureLinkIds: [cardId],
+      expectedStayVersions: { [cardId]: 3 } };
+    mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
+    await op.run(returnUrl, body, schema, 'POST',
+      { action: 'LEDGER', recipientName: '合成领卡人', departureRoomLabels: ['合成楼/101'] });
+    const key = op.pendingKey.value;
+    const restored = useProtectedOperation('card-ledger', vi.fn(), ledgerOptions);
+    if (route === 'replay') {
+      mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' })
+        .mockRejectedValueOnce(new RequestFailure('rejected', code, message, 'synthetic', 409));
+    } else {
+      mocks.request.mockResolvedValueOnce({ state: 'COMPLETED', status: 409, body: { code, message, requestId: 'synthetic' } });
+    }
+    await restored.reconcileOnOpen();
+    if (route === 'replay') {
+      expect(mocks.request.mock.calls[2]?.[2]).toMatchObject({ idempotencyKey: key });
+      expect(mocks.request.mock.calls[2]?.[2]?.body).toEqual(body);
+    }
+    expect(restored.failure.value).toMatchObject({ code, requestId: 'synthetic' });
+    const notice = restored.failure.value?.message;
+    expect(notice).toContain('合成领卡人');
+    expect(notice).toContain('本次收回 2 张');
+    expect(notice).toContain('合成楼/101');
+    expect(notice).toContain(message);
+    expect(Object.keys(durable)).toHaveLength(1);
+
+    const reopened = useProtectedOperation('card-ledger', vi.fn(), ledgerOptions);
+    await reopened.reconcileOnOpen();
+    await reopened.reconcile();
+    expect(reopened.failure.value?.message).toBe(notice);
+    expect(reopened.awaitingAcknowledgement.value).toBe(true);
+    expect(reopened.blocked.value).toBe(true);
+    expect(mocks.request).toHaveBeenCalledTimes(route === 'replay' ? 3 : 2);
+
+    await reopened.acknowledge();
+    expect(reopened.failure.value).toBeNull();
+    expect(reopened.awaitingAcknowledgement.value).toBe(false);
+    expect(reopened.blocked.value).toBe(false);
+    expect(Object.keys(durable)).toEqual([]);
+  });
+
+  it.each(['receipt', 'replay'] as const)('checks the original key first and resolves through %s', async route => {
+    const op = useProtectedOperation('key-cards', async () => undefined, recoverCard);
+    mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
+    await op.run(url, original, schema, 'POST', { action: 'RETURN', roomNumber: '101', replay: { cardId, expectedVersion: 4 } });
+    const key = op.pendingKey.value;
+    expect(storage.size).toBe(0);
+    expect(JSON.parse(durable[prefix + key]!)).toEqual({ action: 'RETURN', roomNumber: '101', at: expect.any(String), replay: { cardId, expectedVersion: 4 } });
+    const recovered = vi.fn(async () => undefined);
+    const restored = useProtectedOperation('key-cards', recovered, recoverCard);
+    const result = { saved: true };
+    if (route === 'receipt') mocks.request.mockResolvedValueOnce({ state: 'COMPLETED', status: 200, body: result });
+    else mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' }).mockResolvedValueOnce(result);
+    await restored.reconcileOnOpen();
+    expect(mocks.request.mock.calls[1]).toEqual([`/api/reservation-operations/${key}`, expect.anything()]);
+    if (route === 'replay') expect(mocks.request.mock.calls[2]).toEqual([url, expect.anything(), expect.objectContaining({ method: 'POST', body: original, idempotencyKey: key })]);
+    else expect(mocks.request).toHaveBeenCalledTimes(2);
+    expect(recovered).toHaveBeenCalledWith(result);
+    expect(restored.blocked.value).toBe(false);
+    expect(Object.keys(durable)).toEqual([]);
+  });
+
+  it('keeps the receipt available for manual confirmation after losing a printed-number reply', async () => {
+    const op = useProtectedOperation('key-cards', vi.fn(), recoverCard);
+    mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
+    await op.run(`/api/key-cards/${cardId}/printed-number`, { expectedVersion: 4, printedCardNumber: 'NO.000031', reason: '合成核对' }, schema, 'POST', { action: 'PRINTED_NUMBER', roomNumber: '101' });
+    const key = op.pendingKey.value;
+    const recovered = vi.fn(async () => undefined);
+    const restored = useProtectedOperation('key-cards', recovered, recoverCard);
+    await restored.reconcileOnOpen();
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    expect(restored.pendingKey.value).toBe(key);
+    expect(restored.failure.value?.kind).toBe('unknown');
+    expect(restored.busy.value).toBe(false);
+    mocks.request.mockResolvedValueOnce({ state: 'COMPLETED', status: 200, body: { saved: true } });
+    await restored.reconcile();
+    expect(mocks.request.mock.calls[1]).toEqual([`/api/reservation-operations/${key}`, expect.anything()]);
+    expect(mocks.request).toHaveBeenCalledTimes(2);
+    expect(recovered).toHaveBeenCalledWith({ saved: true });
+    expect(Object.keys(durable)).toEqual([]);
+  });
+
+  it.each(['backfill', 'legacy'] as const)('seals an unrecoverable %s operation after an explicit miss', async mode => {
+    let key = crypto.randomUUID() as string;
+    if (mode === 'legacy') storage.set(prefix.slice(0, -1), key);
+    else {
+      const op = useProtectedOperation('key-cards', async () => undefined, recoverCard);
+      mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
+      await op.run(url, { ...original, occurrence: { kind: 'BACKFILL', reason: '合成自由文本', occurredAt: '2026-12-20T00:00:00Z' } }, schema, 'POST', { action: 'RETURN', roomNumber: '101' });
+      key = op.pendingKey.value!;
+      expect(JSON.stringify(durable)).not.toContain('合成自由文本');
+      mocks.request.mockClear();
+    }
+    const receiptUrl = `/api/reservation-operations/${key}`;
+    const restored = useProtectedOperation('key-cards', vi.fn(), recoverCard);
+    if (mode === 'legacy') {
+      await restored.reconcileOnOpen();
+      expect(mocks.request).not.toHaveBeenCalled();
+      expect(restored.pendingKey.value).toBe(key);
+    }
+    const message = '上次操作没有送达，请重新办理';
+    mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' }).mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
+    await restored.reconcile();
+    expect(restored.pendingKey.value).toBe(key);
+    mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' }).mockResolvedValueOnce({ state: 'COMPLETED', status: 409, body: { code: 'OPERATION_ABANDONED', message: '已放弃', requestId: 'synthetic' } });
+    await restored.reconcile();
+    expect(mocks.request.mock.calls.map(call => call[0])).toEqual([receiptUrl, receiptUrl + '/abandon-card', receiptUrl, receiptUrl + '/abandon-card']);
+    expect(mocks.request.mock.calls[3]?.[2]).toMatchObject({ method: 'POST', idempotencyKey: key });
+    expect(restored.failure.value?.message).toBe(message);
+    expect(restored.blocked.value).toBe(false);
+    expect(storage.size).toBe(0);
+    expect(Object.keys(durable)).toEqual([]);
+  });
+});

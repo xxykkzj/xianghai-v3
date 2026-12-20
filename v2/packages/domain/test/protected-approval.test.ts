@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createProtectedApprovalVault } from '../src/server/protected-approval-vault.js';
 const context={scopeId:'synthetic',inboxId:'inbox-1',revisionId:'revision-1',kind:'RAW' as const};
 const config={activeKeyVersion:'v1',encryptionKeys:{v1:new Uint8Array(32).fill(11)},fingerprintKey:new Uint8Array(32).fill(12)};
-describe('M6 protected approval revisions',()=>{
+describe('protected approval revisions',()=>{
  it('[APR-04][IDC-04] protects invalid original values on first write with unique nonce and stable keyed fingerprints',()=>{
   const vault=createProtectedApprovalVault(config); const raw={badDocument:'SYNTHETIC-INVALID',missingDate:null};
   const a=vault.encrypt(raw,context);const b=vault.encrypt(raw,context);

@@ -1,7 +1,7 @@
 import { integrationPersonalDataConfig } from './personal-data-test-config.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { APPROVAL_ISSUE_MESSAGES, ApprovalMappingResponseSchema, ApprovalMappingsResponseSchema, ApprovalOperationReceiptSchema, ApprovalResponseSchema, ApprovalCorrectionResponseSchema, ReservationResponseSchema } from '@hms/contracts';
+import { APPROVAL_ISSUE_MESSAGES, ApprovalMappingResponseSchema, ApprovalMappingsResponseSchema, ApprovalOperationReceiptSchema, ApprovalResponseSchema, ApprovalCorrectionResponseSchema } from '@hms/contracts';
 import type { ProviderApprovalEvent, ProviderApprovalForm, ProviderApprovalTableRow } from '@hms/contracts/server';
 import type { EncryptedApprovalPayload } from '@hms/domain/server';
 import { createDevelopmentApplication } from '../dev-application.js';
@@ -46,10 +46,9 @@ async function process(form:WireForm){
  const {inboxId}=await acceptApprovalEvent(app.runtime,event);await processApprovalInbox(app.runtime,inboxId);
  const response=await read('/approvals/'+inboxId);expect(response.statusCode,response.body).toBe(200);return ApprovalResponseSchema.parse(response.json()).approval;
 }
-async function expectCreated(approval:Awaited<ReturnType<typeof process>>,count=1){
- expect(approval.processingState).toBe('CREATED');expect(approval.reservation).not.toBeNull();expect(approval.parsed).toMatchObject({during:{from:'2060-10-01',to:'2060-10-03'},computedNights:2});
- const response=await read('/reservations/'+approval.reservation!.id);expect(response.statusCode,response.body).toBe(200);const reservation=ReservationResponseSchema.parse(response.json()).reservation;
- expect(reservation).toMatchObject({source:'DINGTALK',mode:'PERSON',during:{from:'2060-10-01',to:'2060-10-03'}});expect(reservation.members).toHaveLength(count);expect(reservation.stays).toHaveLength(0);return reservation;
+async function expectParsed(approval:Awaited<ReturnType<typeof process>>,count=1){
+ expect(approval.processingState).toBe('NEEDS_ACTION');expect(approval.reservation).toBeNull();expect(approval.parsed).toMatchObject({during:{from:'2060-10-01',to:'2060-10-03'},computedNights:2});
+ expect(approval.progress).toEqual({registered:0,total:count,remaining:count});expect(approval.rows).toHaveLength(count);
 }
 
 describe('APR-05 date source persistence and real PostgreSQL pipeline',()=>{
@@ -58,7 +57,7 @@ describe('APR-05 date source persistence and real PostgreSQL pipeline',()=>{
   const persisted=await app.runtime.db.selectFrom('approval_mapping').select('mapping').where('id','=',id).executeTakeFirstOrThrow();expect(persisted.mapping).toEqual(input);
   const list=await read('/approval-mappings');expect(list.statusCode).toBe(200);expect(ApprovalMappingsResponseSchema.parse(list.json()).mappings.find(row=>row.id===id)).toEqual(saved);
   const receipt=await read('/approvals/operations/'+key);expect(ApprovalOperationReceiptSchema.parse(receipt.json())).toMatchObject({state:'COMPLETED',status:200,body:{mapping:saved}});
-  await expectCreated(await process(fixture(input.templateId,null)));
+  await expectParsed(await process(fixture(input.templateId,null)));
  });
  it('APR-05 range mapping saves and reads exact JSON, replays one receipt, and rejects a competing stale update',async()=>{
   const input=mapping('RANGE'),id=randomUUID(),key=randomUUID(),saved=await saveMapping(input,id,0,key);
@@ -70,14 +69,13 @@ describe('APR-05 date source persistence and real PostgreSQL pipeline',()=>{
   expect((await app.runtime.db.selectFrom('approval_mapping').select('version').where('id','=',id).executeTakeFirstOrThrow()).version).toBe(2);
  });
  it('APR-05 provider retains an unused DDDateRangeField when an existing separate-field mapping is selected',async()=>{
-  const input=mapping('SEPARATE');await saveMapping(input);await expectCreated(await process(fixture(input.templateId)));
+  const input=mapping('SEPARATE');await saveMapping(input);await expectParsed(await process(fixture(input.templateId)));
  });
- it('APR-03 APR-05 a range with string duration creates the complete six-person order once with last-night plus one and no automatic allocation',async()=>{
+ it('APR-03 APR-05 a range with string duration keeps all six people in the inbox with last-night plus one and no automatic allocation',async()=>{
   const input=mapping('RANGE');await saveMapping(input);const form=fixture(input.templateId,undefined,Array.from({length:6},(_,index)=>({name:'合成范围住客'+(index+1),document:'',gender:index%2?'女':'男',phone:''})));
   form.fields=form.fields.filter(field=>!['start','end','days'].includes(field.key));
-  const approval=await process(form),reservation=await expectCreated(approval,6);expect(approval.parsed?.declaredDuration).toBe(2);
-  const again=await process(form);expect(again.reservation?.id).toBe(reservation.id);expect(again.rows.map(row=>row.memberId)).toEqual(approval.rows.map(row=>row.memberId));
-  expect(await app.runtime.db.selectFrom('audit_event').select('id').where('action','=','reservation.created.from_approval').where('entity_id','=',reservation.id).execute()).toHaveLength(1);
+  const approval=await process(form);await expectParsed(approval,6);expect(approval.parsed?.declaredDuration).toBe(2);
+  const again=await process(form);expect(again.id).toBe(approval.id);expect(again.reservation).toBeNull();expect(again.rows.map(row=>row.rowId)).toEqual(approval.rows.map(row=>row.rowId));
  });
 });
 
@@ -86,7 +84,7 @@ it.each([
  ['invalid',['2060-10-01','2060-10-02','two'],'DURATION_INVALID'],
  ['mismatched',['2060-10-01','2060-10-02','99'],'DURATION_MISMATCH'],
 ] as const)('APR-05 %s duration is a nonblocking warning and cannot replace the authoritative date range',async(_label,range,code)=>{
- const input=mapping('RANGE');await saveMapping(input);const approval=await process(fixture(input.templateId,[...range]));await expectCreated(approval);
+ const input=mapping('RANGE');await saveMapping(input);const approval=await process(fixture(input.templateId,[...range]));await expectParsed(approval);
  expect(approval.issues).toEqual(expect.arrayContaining([expect.objectContaining({code,severity:'WARNING',blocks:'NONE',field:'duration'})]));
 });
 
@@ -142,7 +140,6 @@ it('APR-04 APR-05 IDC-04 range date errors do not defer identity HMAC/gender che
  const receipt=await read('/approvals/operations/'+key);expect(receipt.statusCode).toBe(200);expect(receipt.body).not.toContain(document);expect(ApprovalOperationReceiptSchema.parse(receipt.json())).toMatchObject({state:'COMPLETED',status:201});
  const audit=await app.runtime.db.selectFrom('audit_event').select('before_after').where('entity_id','in',[approval.id,draft.id]).execute(),outbox=await app.runtime.db.selectFrom('outbox').select('payload').where('payload','@>',{approvalId:approval.id}).execute();expect(JSON.stringify({audit,outbox})).not.toContain(document);expect(JSON.stringify(audit)).not.toContain('合成证件核对');
  const fixed=await write('/approval-correction-drafts/'+draft.id,{expectedInboxVersion:draft.inboxVersion,expectedDraftVersion:draft.version,payload:{...draft.payload,startDate:'2060-10-01',rows:draft.payload.rows.map(row=>({rowId:row.rowId,name:row.name,gender:'MALE',phone:row.phone,document:{action:'KEEP'}}))}});expect(fixed.statusCode,fixed.body).toBe(200);const ready=ApprovalCorrectionResponseSchema.parse(fixed.json());expect(ready.canCreate).toBe(true);
- const created=await write(`/approvals/${approval.id}/create-reservation`,{expectedInboxVersion:ready.draft.inboxVersion,draftId:ready.draft.id,draftVersion:ready.draft.version},'POST');expect(created.statusCode,created.body).toBe(201);await expectCreated(ApprovalResponseSchema.parse(created.json()).approval);
  expect(await app.runtime.db.selectFrom('approval_payload_revision').selectAll().where('id','=',firstForm.id).executeTakeFirstOrThrow()).toEqual(firstForm);
 });
 

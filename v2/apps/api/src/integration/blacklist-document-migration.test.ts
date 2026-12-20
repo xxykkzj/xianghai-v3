@@ -4,7 +4,7 @@ import { sql } from 'kysely';
 import { afterAll,expect,inject,it } from 'vitest';
 import { createDatabase } from '@hms/db';
 const handle=createDatabase(inject('databaseUrl'));afterAll(()=>handle.destroy());
-it('IDC-03 M8 identity snapshot upgrade backfills only consistent history and enforces write-once HMAC',async()=>{
+it('IDC-03 identity snapshot upgrade backfills only consistent history and enforces write-once HMAC',async()=>{
  const source=await readFile(new URL('../../../../packages/db/migrations/0026_blacklist_management.sql',import.meta.url),'utf8');
  const exactUpgrade=source.slice(source.indexOf('-- Preserve the original roster identity'),source.indexOf('CREATE TABLE blacklist_import_batch'));
  expect(exactUpgrade).toContain('CREATE TRIGGER preserve_member_document_hmac');

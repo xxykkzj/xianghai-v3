@@ -15,6 +15,7 @@ const formalAccounts = process.env['V2_TEST_FORMAL_ACCOUNTS'] === 'true';
 
 // Expectations are written out rather than derived from navigation.ts; the router inventory test below catches forgotten pages.
 const frontPages = [
+    ['/history', '入住历史查询'],
     ['/reservations', '预订与分房'],
     ['/approvals', '住宿审批'],
     ['/key-cards', '房卡清单'],
@@ -30,7 +31,7 @@ const managementPages = [
     ['/inventory', '房源维护'],
     ['/inventory/import', '校验后再导入'],
     ['/team-categories', '团队类别'],
-    ['/stay-settings', '住宿规则'],
+    ['/stay-settings', '房卡失效时间'],
     ['/staff', '员工与岗位'],
     ['/wechat-bindings', '微信绑定'],
     ['/notifications', '通知中心'],
@@ -41,14 +42,15 @@ const managementPages = [
     ['/operations', '运行与恢复'],
     ['/blacklists', '黑名单'],
     ['/blacklists/import', '导入黑名单'],
+    ['/card-ledger/import', '导入旧房卡汇总'],
 ] as const;
 const housekeepingPages = [
     ['/tasks', '清扫与维修任务'],
     ['/rooms', '楼层房态'],
 ] as const;
 const roles = [
-    { name: '合成管理员', file: 'admin', pages: [...frontPages, ...managementPages], screenshots: ['/inventory', '/staff', '/reports'] },
-    { name: '合成前台', file: 'front', pages: [...frontPages], screenshots: ['/reservations', '/rooms'] },
+    { name: '合成管理员', file: 'admin', pages: [...frontPages, ...managementPages], screenshots: ['/inventory', '/staff', '/reports', '/card-ledger/import', '/history'] },
+    { name: '合成前台', file: 'front', pages: [...frontPages], screenshots: ['/reservations', '/rooms', '/history'] },
     { name: '合成保洁', file: 'housekeeping', pages: [...housekeepingPages], screenshots: ['/tasks', '/rooms'] },
 ] as const;
 const sizes = [
@@ -115,7 +117,7 @@ test('静态工作页验收清单覆盖当前原始路由', async () => {
         .filter(path => !omitted.has(path) && !path.includes(':'));
     expect(paths.sort()).toEqual([
         ...frontPages.map(page => page[0]), ...managementPages.map(page => page[0]),
-        '/my', '/accounts', '/device-move-preparations/new',
+        '/my', '/accounts',
     ].sort());
 });
 
@@ -134,7 +136,7 @@ for (const role of roles) {
                     await ready();
                     await expectPageHeader(page, path, title);
                     if ((role.screenshots as readonly string[]).includes(path)) {
-                        await screenshot(page, `${role.file}-${size.name}-${path.slice(1)}.png`);
+                        await screenshot(page, `${role.file}-${size.name}-${path.slice(1).replaceAll('/', '-')}.png`);
                     }
                 });
             }
@@ -209,10 +211,6 @@ for (const role of roles) {
                     await expectPageHeader(page, path, title);
                 });
             }
-            test.info().annotations.push({
-                type: 'device-coverage',
-                description: 'design-devices.spec.ts separately accepts DeviceCommandView, DeviceMoveCreateView and DeviceMovePreparationView at 1440/390px with persisted in-house stays, a READY synthetic bridge and successful physical-card results. No missing-record UUID is counted as successful coverage.',
-            });
         });
     }
 }

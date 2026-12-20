@@ -18,7 +18,7 @@ export class RequestFailure extends Error {
 export type Schema<T> = { parse(value: unknown): T };
 interface RequestOptions {
   signal?: AbortSignal;
-  method?: 'GET' | 'POST' | 'PUT';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH';
   body?: unknown;
   csrfToken?: string;
   idempotencyKey?: string;

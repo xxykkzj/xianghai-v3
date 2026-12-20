@@ -8,12 +8,12 @@ const document = '00000020000101000X';
 const fullwidth = (text: string) => text.replace(/[0-9X]/g, c => String.fromCharCode(c.charCodeAt(0) + 0xfee0));
 const variants = (text: string) => [text, [...text].join(' '), [...text].join('-'), fullwidth([...text].join('－')), [...text].join('\u00a0'), [...text].join('\u2011')];
 
-describe('M1-R3 shared personal-number boundaries', () => {
+describe('shared personal-number boundaries', () => {
   it.each(variants(phone).map((value, index) => ({ value, index })))('rejects and redacts synthetic mobile spelling $index across all free text', ({ value }) => {
     for (const schema of [personalText(500), StayReasonSchema, TeamTextSchema, TaskTextSchema]) expect(schema.safeParse(`合成 ${value}`).success).toBe(false);
     expect(CreateBuildingSchema.safeParse({ name: `合成 ${value}`, keyMode: 'MANUAL' }).success).toBe(false);
     expect(redactSensitiveText(`Ａ房 ${value} 结束`)).toBe('Ａ房 138****0000 结束');
-    expect(() => renderNotificationTemplate('{{ruleName}}', { ruleName: value })).toThrow();
+    expect(() => renderNotificationTemplate('{{status}}', { status: value })).toThrow();
   });
   it.each(variants(document).map((value, index) => ({ value, index })))('rejects and redacts synthetic identity spelling $index with the same rule', ({ value }) => {
     expect(personalText(500).safeParse(value).success).toBe(false);

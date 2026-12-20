@@ -3,6 +3,7 @@ import { BusinessDateSchema, IdSchema } from './inventory.js';
 import { PersonGenderSchema, personalText } from './reservations.js';
 import { CardRiskConfirmationSchema, ConfirmRoomCardsClearedSchema } from './card-risk.js';
 import { PrintedCardNumberSchema } from './stay-facts.js';
+import { containsSensitivePersonalText } from './privacy-text.js';
 
 const count = z.int32().positive();
 const purpose = z.enum(['VISITOR', 'GUEST', 'GUEST_AND_LEADER']);
@@ -34,21 +35,41 @@ const occupancy = {
 export const CreateCardBatchSchema = z.strictObject({
   ...occupancy,
   ...fields,
+  approvalInboxId: IdSchema.optional(),
+  arrivalOn: BusinessDateSchema.optional(),
+  departureOn: BusinessDateSchema.optional(),
+  occurredAt: z.iso.datetime({ local: true, offset: true })
+    .transform(value => /(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : value + '+08:00')
+    .optional().describe('实际制卡时间，未带时区按北京时间，限最近 7 天。'),
   headcount: fields.headcount.default(null),
   teamName: fields.teamName.default(''),
   remarks: fields.remarks.default(''),
   cardNumbers: fields.cardNumbers.default([]),
   rooms: rooms.default([]),
-}).refine(input => input.cardNumbers.length <= input.cardCount, { path: ['cardNumbers'], message: '卡号数量超过卡数。' })
+}).refine(input => !input.arrivalOn || !input.departureOn || input.arrivalOn < input.departureOn,
+  { path: ['departureOn'], message: '离开日期须晚于到达日期。' })
+  .refine(input => input.cardNumbers.length <= input.cardCount, { path: ['cardNumbers'], message: '卡号数量超过卡数。' })
   .refine(input => {
     const numbers = input.cardNumbers.filter(value => value !== null);
     return new Set(numbers).size === numbers.length;
   }, { path: ['cardNumbers'], message: '卡面号重复。' });
 
-export const ReturnCardsSchema = z.union([
-  z.strictObject({ count, markedDisabledInLock: z.boolean().optional() }),
-  z.strictObject({ count: z.literal(0), markedDisabledInLock: z.literal(true) }),
-]);
+export const ReturnCardsSchema = z.strictObject({
+  expectedReturnedCount: z.int32().nonnegative(),
+  count: z.int32().nonnegative(),
+  expectedStayVersions: z.record(IdSchema.toLowerCase(), count).optional().describe('仅含本次确认离店的住宿段 ID 和版本。'),
+  markedDisabledInLock: z.boolean().optional(),
+  confirmDeparture: z.boolean().optional().describe('确认离店，未指定房间时结束本批次全部在住段。'),
+  departureLinkIds: z.array(IdSchema.toLowerCase()).min(1).max(500)
+    .refine(ids => new Set(ids).size === ids.length, '同一房间关联只能选择一次。').optional(),
+}).refine(input => input.count > 0 || input.markedDisabledInLock || input.confirmDeparture,
+  { path: ['count'], message: '请登记收回张数、注销或确认离店。' })
+  .refine(input => input.departureLinkIds === undefined || input.confirmDeparture === true,
+    { path: ['departureLinkIds'], message: '选择离店房间时须确认离店。' })
+  .refine(input => input.confirmDeparture
+    ? input.expectedStayVersions && Object.keys(input.expectedStayVersions).length > 0
+    : input.expectedStayVersions === undefined,
+  { path: ['expectedStayVersions'], message: '确认离店时须提供所选住宿段的版本。' });
 export const EditCardBatchRoomsSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('add'), rooms: rooms.min(1), ...occupancy }),
   z.strictObject({ action: z.literal('remove'), confirmRoomCardsCleared: ConfirmRoomCardsClearedSchema, linkId: IdSchema.toLowerCase(), reason: personalText(500).min(1) }),
@@ -67,7 +88,12 @@ export const CardBatchQuerySchema = z.strictObject({
 
 export const CardBatchSchema = z.strictObject({
   ...fields,
+  remarks: z.string().max(2000).refine(value => !containsSensitivePersonalText(value)),
   id: IdSchema,
+  approvalInboxId: IdSchema.nullable().optional(),
+  approvalRevoked: z.boolean().optional(),
+  arrivalOn: BusinessDateSchema.nullable().optional(),
+  departureOn: BusinessDateSchema.nullable().optional(),
   issuedBy: IdSchema,
   issuedByName: z.string(),
   issuedAt: z.iso.datetime(),
@@ -75,14 +101,23 @@ export const CardBatchSchema = z.strictObject({
   markedDisabledInLock: z.boolean(),
   needsReview: z.boolean(),
   manualFallback: z.boolean().default(false),
-  source: z.literal('MANUAL'),
+  source: z.enum(['MANUAL', 'IMPORT']),
+  withdrawnRoomTokens: z.array(z.string()).optional(),
   status,
   rooms: z.array(z.strictObject({
     linkId: IdSchema, roomId: IdSchema, roomNumber: z.string(), buildingName: z.string(),
     stayId: IdSchema.nullable(), reservationId: IdSchema.nullable(), gender: PersonGenderSchema.nullable(),
+    canDepart: z.boolean().optional(),
+    departed: z.boolean().optional(),
+    stayVersion: count.nullable().optional(),
   })),
 });
-export const CardBatchResponseSchema = z.strictObject({ batch: CardBatchSchema });
+export const checkoutWarningMessage = '该房正在执行注销，刚做的卡可能已失效，请等注销完成后在必达重新制卡';
+export const CardBatchResponseSchema = z.strictObject({
+  checkoutWarning: z.strictObject({ roomIds: z.array(IdSchema).min(1), message: z.literal(checkoutWarningMessage) }).optional(),
+  batch: CardBatchSchema,
+  departedRooms: z.array(z.strictObject({ linkId: IdSchema, roomId: IdSchema, stayId: IdSchema })).optional(),
+});
 export const CardBatchListSchema = z.strictObject({
   items: z.array(CardBatchSchema), total: z.int().nonnegative(), page: count, pageSize: count,
 });

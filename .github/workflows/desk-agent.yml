@@ -1,0 +1,110 @@
+# PR 上只在标签 ci:full 时打包；main 按路径打包；每天北京时间 03:00 兜底一次。
+name: Desk agent Windows package
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 19 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'v2/apps/desk-agent/**'
+      - 'v2/packages/contracts/**'
+      - 'v2/.node-version'
+      - 'v2/pnpm-lock.yaml'
+      - 'v2/package.json'
+      - 'v2/pnpm-workspace.yaml'
+      - 'v2/tsconfig.base.json'
+      - '.github/workflows/desk-agent.yml'
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - 'v2/apps/desk-agent/**'
+      - 'v2/packages/contracts/**'
+      - 'v2/.node-version'
+      - 'v2/pnpm-lock.yaml'
+      - 'v2/package.json'
+      - 'v2/pnpm-workspace.yaml'
+      - 'v2/tsconfig.base.json'
+      - '.github/workflows/desk-agent.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: v2
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: v2/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: v2/.node-version
+          cache: pnpm
+          cache-dependency-path: v2/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @hms/desk-agent build
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Download and verify official Windows x64 Node
+        run: |
+          $nodeVersion = (Get-Content -LiteralPath .node-version -Raw).Trim()
+          $release = "https://nodejs.org/dist/v$nodeVersion"
+          $nodeExe = "$env:RUNNER_TEMP/node.exe"
+          $checksums = "$env:RUNNER_TEMP/SHASUMS256.txt"
+          Invoke-WebRequest -Uri "$release/SHASUMS256.txt" -OutFile $checksums
+          Invoke-WebRequest -Uri "$release/win-x64/node.exe" -OutFile $nodeExe
+          $entry = @(Select-String -LiteralPath $checksums -Pattern '^([0-9a-f]{64}) [ *]win-x64/node\.exe$')
+          if ($entry.Count -ne 1) { throw 'Expected one checksum for win-x64/node.exe.' }
+          $expected = $entry[0].Matches[0].Groups[1].Value
+          if ((Get-FileHash -LiteralPath $nodeExe -Algorithm SHA256).Hash -ine $expected) {
+            throw 'Official Windows x64 Node checksum mismatch.'
+          }
+
+      - name: Build the unsigned agent and smoke fixture
+        run: |
+          $agent = './apps/desk-agent'
+          $nodeExe = "$env:RUNNER_TEMP/node.exe"
+          & "$agent/tools/build-windows.ps1" -BundlePath "$agent/dist/desk-agent.cjs" -NodeExe $nodeExe -OutDir "$env:RUNNER_TEMP/desk-agent" -SkipSign
+          & "$agent/tools/build-windows.ps1" -BundlePath "$agent/tools/scm-fixture.cjs" -NodeExe $nodeExe -OutDir "$env:RUNNER_TEMP/desk-agent-fixture" -SkipSign
+
+      - name: Smoke test Windows service lifecycle
+        run: |
+          ./apps/desk-agent/tools/windows-smoke.ps1 `
+            -Executable "$env:RUNNER_TEMP/desk-agent/XiangHaiDeskAgent.exe" `
+            -FixtureExecutable "$env:RUNNER_TEMP/desk-agent-fixture/XiangHaiDeskAgent.exe" `
+            -EvidenceDir "$env:RUNNER_TEMP/desk-agent-smoke"
+
+      - name: Verify unsigned executable and generate checksums
+        run: |
+          $package = "$env:RUNNER_TEMP/desk-agent"
+          $exe = "$package/XiangHaiDeskAgent.exe"
+          if ((Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') {
+            throw 'The CI executable must be unsigned.'
+          }
+          Copy-Item -LiteralPath ./apps/desk-agent/tools/pair.ps1 -Destination $package
+          '未签名，Windows 可能提示未知发布者' | Set-Content -LiteralPath "$package/UNSIGNED.txt" -Encoding utf8
+          $sums = foreach ($file in @('XiangHaiDeskAgent.exe', 'pair.ps1', 'UNSIGNED.txt')) {
+            $hash = (Get-FileHash -LiteralPath "$package/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $file"
+          }
+          $sums | Set-Content -LiteralPath "$package/SHA256SUMS.txt" -Encoding ascii
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XiangHaiDeskAgent-windows-x64
+          path: |
+            ${{ runner.temp }}/desk-agent/XiangHaiDeskAgent.exe
+            ${{ runner.temp }}/desk-agent/pair.ps1
+            ${{ runner.temp }}/desk-agent/SHA256SUMS.txt
+            ${{ runner.temp }}/desk-agent/UNSIGNED.txt
+          if-no-files-found: error
+          retention-days: 30

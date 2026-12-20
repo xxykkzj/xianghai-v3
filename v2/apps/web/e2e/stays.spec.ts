@@ -36,7 +36,7 @@ async function setup(page: Page, keyMode: 'NONE' | 'MANUAL' = 'NONE', shared = f
   ] })).reservation;
   await page.goto(`/reservations/${reservation.id}`);
   await expect(page.getByRole('heading', { name: '住宿办理', exact: true })).toBeVisible();
-  return { reservation: placed, rooms, members };
+  return { reservation: placed, rooms, members, building };
 }
 
 test.describe.configure({ mode: 'default' });
@@ -87,24 +87,27 @@ test('STAY-01 KEY-03 KEY-09：人工卡未登记拒绝入住，逐张登记后�
   await room.getByRole('button', { name: '办理退房', exact: true }).click();
   await page.getByRole('button', { name: '确认办理退房', exact: true }).click();
   await expect(room).toContainText('已退房');
-  await page.getByRole('navigation', { name: '工作导航', exact: true }).getByRole('link', { name: '房卡清单', exact: true }).click();
+  await page.getByRole('navigation', { name: '工作导航', exact: true }).getByRole('link', { name: '房卡汇总', exact: true }).click();
+  await page.getByRole('navigation', { name: '同组导航', exact: true }).getByRole('link', { name: '房卡清单', exact: true }).click();
   await expect(page.getByTestId('key-card-list')).toContainText(`NO.${printedNumber}`);
   await expect(page.getByTestId('key-card-list')).toContainText('待收回');
 });
 
-test('OPS-06 STAY-07 STAY-08：管理员真实保存规则，前台只能查看待办', async ({ page }) => {
+test('KEY-06：管理员保存房卡失效时刻，前台只能查看待办', async ({ page }) => {
   await login(page); await page.goto('/stay-settings');
-  await expect(page.getByRole('heading', { name: '住宿规则', exact: true })).toBeVisible();
-  await expect(page.getByLabel('逾期自动退房')).not.toBeChecked();
-  await page.getByLabel('启用未到标记').uncheck();
-  await page.getByLabel('规则修改原因').fill('合成规则关闭演练');
-  await page.getByRole('button', { name: '保存住宿规则', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: '规则已保存' })).toBeVisible();
-  await page.reload(); await expect(page.getByLabel('启用未到标记')).not.toBeChecked();
-  await page.getByLabel('启用未到标记').check();
-  await page.getByLabel('规则修改原因').fill('合成规则恢复');
-  await page.getByRole('button', { name: '保存住宿规则', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: '规则已保存' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '房卡失效时间', exact: true })).toBeVisible();
+  const expiry = page.getByLabel('房卡离店失效时刻');
+  const original = await expiry.inputValue();
+  const next = original === '12:00' ? '13:00' : '12:00';
+  await expiry.fill(next);
+  await page.getByLabel('修改原因').fill('合成失效时间调整');
+  await page.getByRole('button', { name: '保存房卡失效时间', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '房卡失效时间已保存' })).toBeVisible();
+  await page.reload(); await expect(expiry).toHaveValue(next);
+  await expiry.fill(original);
+  await page.getByLabel('修改原因').fill('合成失效时间恢复');
+  await page.getByRole('button', { name: '保存房卡失效时间', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '房卡失效时间已保存' })).toBeVisible();
   await logout(page); await login(page, '合成前台');
   await page.goto('/stay-settings'); await expect(page.getByRole('heading', { name: '当前岗位无权查看此页面' })).toBeVisible();
   await page.goto('/'); await expect(page.getByRole('heading', { name: '前台待办', exact: true })).toBeVisible();
@@ -283,8 +286,8 @@ test('STAY-04 KEY-08 KEY-09：换房提示原卡仍有效，逐卡收回与人�
 test('STAY-02 STAY-05：按房批量入住，已入住未用不清扫，已退后更正保留实际退房', async ({ page }) => {
   await login(page);const fixture=await setup(page);
   await page.getByText('按房间批量办理',{exact:true}).click();
-  await page.getByLabel('选择 合成甲房 批量办理',{exact:true}).check();
-  await page.getByLabel('选择 合成乙房 批量办理',{exact:true}).check();
+  await page.getByLabel('选择 ' + fixture.building.name + '/合成甲房 批量办理',{exact:true}).check();
+  await page.getByLabel('选择 ' + fixture.building.name + '/合成乙房 批量办理',{exact:true}).check();
   await page.getByRole('button',{name:'确认所选房间入住',exact:true}).click();
   const first=fixture.reservation.stays.find(row=>row.roomId===fixture.rooms[0]!.id)!;
   const second=fixture.reservation.stays.find(row=>row.roomId===fixture.rooms[1]!.id)!;

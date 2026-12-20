@@ -51,14 +51,6 @@ it('KEY-09 整房门锁核对入口与房卡记录使用相同读权限', () => 
     }
     expect(canVisit(path, () => false)).toBe(false);
 });
-it('KEY-08 设备换房准备和回执页同时要求住宿办理与设备命令权限',()=>{
- for(const path of ['/device-move-preparations/new','/device-move-preparations/00000000-0000-4000-8000-000000000001']){
-  expect(canVisit(path,()=>false)).toBe(false);
-  expect(canVisit(path,cap=>cap==='devices.commands')).toBe(false);
-  expect(canVisit(path,cap=>cap==='reservations.manage')).toBe(false);
-  expect(canVisit(path,cap=>['devices.commands','reservations.manage'].includes(cap))).toBe(true);
- }
-});
 it('PPL-01 PPL-04 IDC-03 客档与管理入口按当前能力分开，保洁均不可进入',()=>{
  for(const role of ['ADMIN','FRONT_DESK','HOUSEKEEPING'] as const){const caps=capabilitiesForRoles([role]);for(const path of ['/people','/people/new','/people/00000000-0000-4000-8000-000000000001'])expect(canVisit(path,cap=>caps.includes(cap)),path+role).toBe(role!=='HOUSEKEEPING');for(const path of ['/people/settings','/blacklists','/blacklists/import'])expect(canVisit(path,cap=>caps.includes(cap)),path+role).toBe(role==='ADMIN');}
 });
@@ -68,4 +60,22 @@ it('OPS-01 OPS-04 audit and operations pages require current audit capability', 
   const caps = capabilitiesForRoles([role]);
   for (const path of ['/audit', '/audit/person/00000000-0000-4000-8000-000000000001', '/operations']) expect(canVisit(path, cap => caps.includes(cap))).toBe(role === 'ADMIN');
  }
+});
+
+it('LED-05 入住历史和房卡地址按当前能力控制，允许岗位继续访问根工作区', () => {
+    for (const roles of [
+        ['ADMIN'], ['FRONT_DESK'], ['HOUSEKEEPING'], ['HOUSEKEEPING', 'FRONT_DESK'], [],
+    ] as const) {
+        const caps = capabilitiesForRoles([...roles]);
+        const has = (capability: (typeof caps)[number]) => caps.includes(capability);
+        const desk = caps.includes('reservations.read');
+        for (const path of ['/history', '/History/?q=synthetic#results', '/key-cards/', '/reservations/example', '/people/example']) {
+            expect(canVisit(path, has), path + roles.join(',')).toBe(desk);
+        }
+        expect(canVisit('/card-ledger/import/', has)).toBe(caps.includes('inventory.manage'));
+        expect(canVisit('/', has)).toBe(true);
+    }
+    expect(canVisit('/history', capability => capability === 'people.read')).toBe(false);
+    expect(canVisit('/history', capability => capability === 'reservations.read')).toBe(false);
+    expect(canVisit('/tasks/example', capability => capability === 'tasks.read')).toBe(true);
 });

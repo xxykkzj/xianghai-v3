@@ -89,19 +89,15 @@ describe('STAY-08 complete bounded front desk worklist',()=>{
   const f=await overdue(),before=await handle.db.selectFrom('room_stay_occupant').selectAll().where('room_stay_id','=',f.stay).orderBy('id').execute();
   const items=(await readAll('OVERDUE',1)).filter(item=>item.stayId===f.stay);expect(items).toHaveLength(2);expect(items.map(item=>item.person?.name).sort()).toEqual(['合成操作客0','合成操作客1']);expect(items.map(item=>item.person?.occupantId).sort()).toEqual(f.occupants.map(o=>o.id).sort());expect(await handle.db.selectFrom('room_stay_occupant').selectAll().where('room_stay_id','=',f.stay).orderBy('id').execute()).toEqual(before);
  });
- it('STAY-08 partial arrival, unknown room, disabled no-show and multiple unreturned cards retain distinct meanings',async()=>{
-  const f=await fixture(false,'PERSON','NONE',`[${day(-3)},${day(-1)})`),room=await fixture(true,'ROOM_BLOCK','NONE',`[${day(-3)},${day(-1)})`),settings=await handle.db.selectFrom('stay_settings').selectAll().executeTakeFirstOrThrow();
+ it('STAY-08 partial arrival, unknown room, multiple unreturned cards retain distinct meanings',async()=>{
+  const f=await fixture(false,'PERSON','NONE',`[${day(-3)},${day(-1)})`),room=await fixture(true,'ROOM_BLOCK','NONE',`[${day(-3)},${day(-1)})`);
   await command(async db=>{for(const id of [f.stay,room.stay])await db.updateTable('room_stay').set({status:'IN_HOUSE',actual_check_in_at:new Date(`${day(-3)}T03:00:00Z`)}).where('id','=',id).execute();await db.updateTable('room_stay_occupant').set({actual_check_in_at:new Date(`${day(-3)}T03:00:00Z`)}).where('id','=',f.occupants[0]!.id).execute();});
   for(let i=0;i<2;i++)await handle.db.insertInto('key_card').values({id:randomUUID(),room_stay_id:f.stay,room_id:f.room,source:'MANUAL',issue_kind:i?'COPY':'NEW',valid:`[${day(-3)}T00:00:00Z,${day(1)}T00:00:00Z)`}).execute();
-  try{
-   await handle.db.updateTable('stay_settings').set({no_show_enabled:true,no_show_local_time:'00:00',overdue_auto_checkout_enabled:false}).execute();
-   const overdueItems=await readAll('OVERDUE');expect(overdueItems.filter(i=>i.stayId===f.stay).flatMap(i=>i.occupantIds)).toEqual([f.occupants[0]!.id]);expect(overdueItems.find(i=>i.stayId===room.stay)).toMatchObject({mode:'ROOM_BLOCK',person:null,occupantIds:[]});expect((await readAll('NO_SHOW_BLOCKED')).filter(i=>i.stayId===f.stay).flatMap(i=>i.occupantIds)).toEqual([f.occupants[1]!.id]);
-   await handle.db.updateTable('stay_settings').set({no_show_enabled:false,overdue_auto_checkout_enabled:true}).execute();expect((await readAll('NO_SHOW_BLOCKED')).filter(i=>i.stayId===f.stay)).toEqual([]);expect((await readAll('OVERDUE')).filter(i=>i.stayId===f.stay)).toHaveLength(1);
-  }finally{await handle.db.updateTable('stay_settings').set({no_show_enabled:settings.no_show_enabled,no_show_local_time:settings.no_show_local_time,overdue_auto_checkout_enabled:settings.overdue_auto_checkout_enabled}).execute();}
+  const overdueItems=await readAll('OVERDUE');expect(overdueItems.filter(i=>i.stayId===f.stay).flatMap(i=>i.occupantIds)).toEqual([f.occupants[0]!.id]);expect(overdueItems.find(i=>i.stayId===room.stay)).toMatchObject({mode:'ROOM_BLOCK',person:null,occupantIds:[]});
  });
- it('STAY-07 STAY-08 no-show cutoff matches Beijing time and all-kind pages do not repeat a person within one kind',async()=>{
-  const f=await fixture(),settings=await handle.db.selectFrom('stay_settings').selectAll().executeTakeFirstOrThrow();await handle.db.insertInto('key_card').values({id:randomUUID(),room_stay_id:f.stay,room_id:f.room,source:'MANUAL',issue_kind:'NEW',valid:'[2099-06-01T00:00:00Z,2099-06-04T00:00:00Z)'}).execute();
-  try{await handle.db.updateTable('stay_settings').set({no_show_enabled:true,no_show_local_time:'22:00'}).execute();expect((await readAt('NO_SHOW_BLOCKED',new Date('2099-06-01T13:59:59Z'))).filter(i=>i.stayId===f.stay)).toEqual([]);expect((await readAt('NO_SHOW_BLOCKED',new Date('2099-06-01T14:00:00Z'))).filter(i=>i.stayId===f.stay)).toHaveLength(2);const all=(await readAt('',new Date('2099-06-01T14:00:00Z'),1)).filter(i=>i.stayId===f.stay);expect(all.map(i=>i.kind).sort()).toEqual(['ARRIVAL','ARRIVAL','NO_SHOW_BLOCKED','NO_SHOW_BLOCKED']);expect(new Set(all.map(i=>`${i.kind}:${i.person?.occupantId}`)).size).toBe(4);}finally{await handle.db.updateTable('stay_settings').set({no_show_enabled:settings.no_show_enabled,no_show_local_time:settings.no_show_local_time}).execute();}
+ it('STAY-08 late pending arrivals with cards appear exactly once per person',async()=>{
+  const f=await fixture();await handle.db.insertInto('key_card').values({id:randomUUID(),room_stay_id:f.stay,room_id:f.room,source:'MANUAL',issue_kind:'NEW',valid:'[2099-06-01T00:00:00Z,2099-06-04T00:00:00Z)'}).execute();
+  const all=(await readAt('',new Date('2099-06-01T14:00:00Z'),1)).filter(i=>i.stayId===f.stay);expect(all.map(i=>i.kind).sort()).toEqual(['ARRIVAL','ARRIVAL']);expect(new Set(all.map(i=>`${i.kind}:${i.person?.occupantId}`)).size).toBe(2);
  });
  it('STAY-08 empty ended stays still expose one pending-card work item and no phantom people',async()=>{
   const f=await fixture(true,'ROOM_BLOCK','NONE',`[${day()},${day(1)})`),at=new Date();
@@ -125,9 +121,9 @@ describe('STAY-08 complete bounded front desk worklist',()=>{
   expect((await readAll('DEPARTURE')).filter(i=>i.stayId===due.stay)).toHaveLength(2);expect((await readAll('OVERDUE')).filter(i=>i.stayId===due.stay)).toEqual([]);expect((await readAt('OVERDUE',new Date(at.getTime()+86_400_000))).filter(i=>i.stayId===due.stay)).toHaveLength(2);
   expect((await readAll('ARRIVAL')).filter(i=>(i.stayId===future.stay||i.stayId===retained.stay))).toEqual([]);expect((await readAll('',2)).filter(i=>i.stayId===retained.stay)).toEqual([]);
  });
- it('STAY-08 rejects invalid cursor and mismatched filter, page size, day or rule version',async()=>{
+ it('STAY-08 rejects invalid cursor and mismatched filter, page size or day',async()=>{
   await overdue();const first=await app.app.inject({url:'/api/stay-worklist?kind=OVERDUE&limit=1',headers:{cookie}}),body=StayWorklistResponseSchema.parse(first.json());expect(body.nextCursor).not.toBeNull();const after=body.nextCursor!;
   for(const query of ['limit=101','kind=BAD','after=YWJj',`kind=ARRIVAL&limit=1&after=${after}`,`kind=OVERDUE&limit=2&after=${after}`]){const response=await app.app.inject({url:'/api/stay-worklist?'+query,headers:{cookie}});expect(response.statusCode).toBe(400);expect(response.json()).toMatchObject({code:'VALIDATION_ERROR'});}
-  const decoded=JSON.parse(Buffer.from(after,'base64url').toString()) as Record<string,unknown>;for(const change of [{settings:999999},{at:`${day(-1)}T00:00:00.000Z`}]){const stale=Buffer.from(JSON.stringify({...decoded,...change})).toString('base64url');const response=await app.app.inject({url:`/api/stay-worklist?kind=OVERDUE&limit=1&after=${stale}`,headers:{cookie}});expect(response.statusCode).toBe(409);expect(response.json()).toMatchObject({code:'STALE_VERSION'});}
+  const decoded=JSON.parse(Buffer.from(after,'base64url').toString()) as Record<string,unknown>;const change={at:`${day(-1)}T00:00:00.000Z`};const stale=Buffer.from(JSON.stringify({...decoded,...change})).toString('base64url');const response=await app.app.inject({url:`/api/stay-worklist?kind=OVERDUE&limit=1&after=${stale}`,headers:{cookie}});expect(response.statusCode).toBe(409);expect(response.json()).toMatchObject({code:'STALE_VERSION'});
  });
 });

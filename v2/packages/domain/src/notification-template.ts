@@ -18,7 +18,7 @@ export function renderNotificationTemplate(template:string,values:NotificationTe
  if(result.length>4000)throw new Error('通知内容超过安全长度。');
  return result;
 }
-export const SYNTHETIC_NOTIFICATION_VARIABLES:Readonly<Required<NotificationTemplateVariables>>={reservationReference:'SYNTH-0001',roomNumber:'合成101',ruleName:'合成规则',status:'待处理',internalLink:'/reservations/00000000-0000-4000-8000-000000000001',maskedPhone:'199****0000'};
+export const SYNTHETIC_NOTIFICATION_VARIABLES:Readonly<Required<NotificationTemplateVariables>>={reservationReference:'SYNTH-0001',roomNumber:'合成101',status:'待处理',internalLink:'/reservations/00000000-0000-4000-8000-000000000001',maskedPhone:'199****0000'};
 export type NotificationRecipientOutcome='PENDING'|'SUCCEEDED'|'FAILED'|'UNKNOWN'|'SKIPPED';
 export function aggregateNotificationState(outcomes:readonly NotificationRecipientOutcome[]):NotificationState{
  if(outcomes.includes('UNKNOWN'))return 'UNKNOWN';

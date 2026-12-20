@@ -29,7 +29,6 @@ onMounted(reader.refresh);
     <section v-for="checkpoint in checkpoints" :key="checkpoint.name" class="inventory-panel"><h2>{{ checkpoint.name }}</h2><dl><dt>最近成功</dt><dd>{{ localTime(checkpoint.value.lastSucceededAt) }}</dd><dt>最近开始</dt><dd>{{ localTime(checkpoint.value.lastAttemptAt) }}</dd><dt>最近结果</dt><dd>{{ checkpoint.value.lastState ? runStates[checkpoint.value.lastState] : '暂无记录' }}</dd><dt>本期是否待完成</dt><dd>{{ checkpoint.value.due ? '是，请核对' : '否' }}</dd></dl></section>
    </div>
    <section class="inventory-panel"><h2>通知处理</h2><dl class="notification-counts"><template v-for="counter in counters" :key="counter.name"><dt>{{ counter.name }}</dt><dd>{{ counter.count }} 条</dd></template></dl></section>
-   <section class="inventory-panel"><h2>住宿自动规则</h2><p>未解决的处理失败：<strong>{{ reader.value.value.stayRules.unresolvedFailures }}</strong> 条</p><p>最近失败：{{ localTime(reader.value.value.stayRules.latestFailureAt) }}</p><p v-if="reader.value.value.stayRules.unresolvedFailures" class="muted">请核对相关业务记录及规则处理结果。</p></section>
    <p class="inventory-panel">自动清理保持关闭。个人资料保留与清理须按经确认的规则办理。</p>
    <p class="muted">时间按北京时间显示。<RouterLink to="/audit">查询操作审计</RouterLink></p>
   </div>

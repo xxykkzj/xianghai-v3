@@ -53,7 +53,7 @@ beforeAll(async () => {
   admin = await login(ids.admin);
 });
 afterAll(async () => { await app?.close(); });
-describe('M1 inventory through real PostgreSQL and authenticated HTTP', () => {
+describe('inventory through real PostgreSQL and authenticated HTTP', () => {
   it('INV-01 INV-05 N4: floor listing preserves asset metadata, null plans and order with one query as floors grow', async () => {
     const buildingResponse = await write('/buildings', { name: `合成批量楼层${syntheticLabel()}`, keyMode: 'MANUAL' });
     expect(buildingResponse.statusCode).toBe(201);
@@ -186,7 +186,7 @@ describe('M1 inventory through real PostgreSQL and authenticated HTTP', () => {
     expect((await write(`/rooms/${utility.id}/archive`, { expectedVersion: utility.version })).statusCode).toBe(200);
     expect((await app.runtime.db.selectFrom('room').select('archived_at').where('id', '=', utility.id).executeTakeFirstOrThrow()).archived_at).not.toBeNull();
   });
-  it('INV-02 INV-03 INV-B: injected future-stay facts stop occupied bed removal, closure and incompatible room-type gender; M2 must replace the port with persistent stays', async () => {
+  it('INV-02 INV-03 INV-B: injected future-stay facts stop occupied bed removal, closure and incompatible room-type gender', async () => {
     const f = await fixture();
     activityFacts.set(f.room.id, { uses: [{ reservationId: randomUUID(), reservationReference: '合成订单冲突', startDate: '2026-10-02', endDate: '2099-10-05', status: 'RESERVED', gender: 'MALE', bedIds: [f.room.beds[0]!.id], people: 1, occupiedBeds: 1, heldBeds: 1, unknownReason: null }], cleaning: [], verificationReasons: [] });
     const beds = await write(`/rooms/${f.room.id}/beds`, { expectedVersion: f.room.version, beds: [{ id: f.room.beds[1]!.id, label: '保留床' }] }, admin, 'PUT');
@@ -257,7 +257,7 @@ describe('M1 inventory through real PostgreSQL and authenticated HTTP', () => {
     expect((await app.runtime.db.selectFrom('floor').select('version').where('id', '=', floor.id).executeTakeFirstOrThrow()).version).toBe(floor.version);
     const large = await write('/buildings', { name: '合成'.repeat(40000), keyMode: 'MANUAL' }); expect(large.statusCode).toBe(413); expect(large.json<{ code: string }>().code).toBe('VALIDATION_ERROR');
   });
-  it('M1-R2: uploaded metadata never reaches stored/downloaded PNG or audit; digest binds the exact sanitized image', async () => {
+  it('uploaded metadata never reaches stored/downloaded PNG or audit; digest binds the exact sanitized image', async () => {
     const f = await fixture(), marker = 'SYNTHETIC_PRIVATE_PNG_AUTHOR';
     const clean = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYOACAAAOAAveix9kAAAAAElFTkSuQmCC', 'base64');
     const exactDigest = 'be7d001b34a91753880959f28c8b2b716876f32984c46a72bdb6bd3ff50c20fc';
@@ -281,7 +281,7 @@ describe('M1 inventory through real PostgreSQL and authenticated HTTP', () => {
     expect((await write(`/floors/${floor.id}/plan`, { expectedVersion: floor.version, filename: '合成损坏元数据.png', contentBase64: corrupted.toString('base64') }, admin, 'PUT')).statusCode).toBe(400);
     expect((await app.runtime.db.selectFrom('floor').select(['version', 'plan_asset_id']).where('id', '=', floor.id).executeTakeFirstOrThrow())).toEqual({ version: floor.version, plan_asset_id: assetId });
   });
-  it('M1-R2: unsupported ICC upload explains standard sRGB export and never creates an asset or changes the floor', async () => {
+  it('unsupported ICC upload explains standard sRGB export and never creates an asset or changes the floor', async () => {
     const f = await fixture(), source = syntheticPlanPng(2, 2);
     const payload = Buffer.concat([Buffer.from('iCCP'), Buffer.from('Synthetic\0\0'), deflateSync(Buffer.from('SYNTHETIC_PROFILE'))]), size = Buffer.alloc(4), checksum = Buffer.alloc(4);
     size.writeUInt32BE(payload.length - 4); checksum.writeUInt32BE(crc32(payload));

@@ -45,7 +45,6 @@
     "@hms/contracts": "workspace:*",
     "@hms/domain": "workspace:*",
     "@hms/uat-data": "workspace:*",
-    "@hms/legacy-import": "workspace:*",
     "@hms/providers": "workspace:*"
   }
 }

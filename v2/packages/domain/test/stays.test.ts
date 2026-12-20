@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as domain from '../src/index.js';
 const during = { from: '2026-10-03', to: '2026-10-05' };
-describe('M3 pure stay decisions', () => {
+describe('pure stay decisions', () => {
   it('STAY-06 INV-D truncates a same-day departure to anchored zero nights without inventing a bed night', () => {
     expect(domain.closeStayPeriod).toBeDefined();
     expect(domain.closeStayPeriod(during, '2026-10-03')).toEqual({ during: { from: '2026-10-03', to: '2026-10-03' }, emptyOn: '2026-10-03' });
@@ -28,18 +28,6 @@ describe('M3 pure stay decisions', () => {
     expect(domain.decideCheckoutCapacity({ ...facts, disposition: 'KEEP' })).toBe('KEEP');
     expect(() => domain.decideCheckoutCapacity({ ...facts, disposition: 'KEEP', reservationStatus: 'PARTIALLY_CANCELLED' })).toThrow();
     expect(domain.decideCheckoutCapacity({ ...facts, remainingPending: 1 })).toBe('CONTINUE');
-  });
-  it('STAY-07 STAY-08 default no-show cutoff is Beijing 22:00, departure day is not overdue, unresolved cards block release', () => {
-    expect(domain.evaluateStayRules).toBeDefined();
-    const settings = { noShowEnabled: true, noShowLocalTime: '22:00', overdueAutoCheckoutEnabled: false };
-    const pending = { plannedDuring: during, actualCheckInAt: null, actualCheckOutAt: null, active: true, capacityRetained: false, unresolvedCards: false };
-    expect(domain.evaluateStayRules(pending, settings, '2026-10-03T13:59:59Z')).toEqual([]);
-    expect(domain.evaluateStayRules(pending, settings, '2026-10-03T14:00:00Z')).toEqual(['NO_SHOW']);
-    expect(domain.evaluateStayRules({ ...pending, unresolvedCards: true }, settings, '2026-10-03T14:00:00Z')).toEqual(['NO_SHOW_BLOCKED']);
-    const actual = { ...pending, actualCheckInAt: '2026-10-03T00:00:00Z' };
-    expect(domain.evaluateStayRules(actual, settings, '2026-10-05T12:00:00Z')).toEqual([]);
-    expect(domain.evaluateStayRules(actual, settings, '2026-10-05T16:00:00Z')).toEqual(['OVERDUE_NOTIFY']);
-    expect(domain.evaluateStayRules({ ...pending, capacityRetained: true }, settings, '2026-10-03T14:00:00Z')).toEqual([]);
   });
   it('KEY-01 KEY-03 KEY-06 actual manual validity covers arrival and planned departure, without an invented noon expiry', () => {
     expect(domain.manualCardCoversStay).toBeDefined();

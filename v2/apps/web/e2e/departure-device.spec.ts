@@ -12,7 +12,7 @@ async function occupied(page:Page,browser:Browser,options:{source?:'FRONT_DESK'|
  return f;
 }
 async function intents(f:Awaited<ReturnType<typeof commandFixture>>){return RoomCheckoutsResponseSchema.parse(await(await f.staff.request.get('/api/rooms/'+f.room.id+'/checkout-intents')).json()).intents;}
-async function selectDeparture(f:Awaited<ReturnType<typeof commandFixture>>){const page=f.staff;await page.getByLabel(f.room.number+'整房退房桌位',{exact:true}).selectOption(f.desk.id);await page.getByRole('checkbox',{name:'确认'+f.room.number+'离店后整房门锁退房',exact:true}).check();}
+async function selectDeparture(f:Awaited<ReturnType<typeof commandFixture>>){const page=f.staff;await page.getByLabel(f.roomLabel+'整房退房桌位',{exact:true}).selectOption(f.desk.id);await page.getByRole('checkbox',{name:'确认'+f.roomLabel+'离店后整房门锁退房',exact:true}).check();}
 async function completeCheckout(f:Awaited<ReturnType<typeof commandFixture>>){const pending=(await intents(f))[0]!;expect(pending.state).toBe('PENDING');expect(pending.deskId).toBe(f.desk.id);const lease=await f.claim(pending.commandId!);expect(lease.payload).toEqual({kind:'CHECKOUT',lockCode:f.room.lockCode});await f.report(lease.id,{kind:'CHECKOUT',outcome:'SUCCESS',errorCode:null});expect((await intents(f))[0]?.state).toBe('COMPLETED');}
 
 test('KEY-09：单房最后实际离开可明确选择整房退房，补登不显示，360px登记与设备结果分开',async({page,browser},info)=>{
@@ -31,7 +31,7 @@ test('KEY-09：批量真实离店选择离线桌位仍成功，设备保持待�
  await reportLogin(page);const f=await occupied(page,browser),front=f.staff;
  try{
   await test.step('离线心跳',()=>f.heartbeat('OFFLINE'));
-  await test.step('打开批量退房并选择本房',async()=>{await front.goto('/reservations/'+f.order.id);await front.getByText('按房间批量办理',{exact:true}).click();await front.getByLabel('批量办理类型',{exact:true}).selectOption('CHECK_OUT');await front.getByLabel('选择 '+f.room.number+' 批量办理',{exact:true}).check();});
+  await test.step('打开批量退房并选择本房',async()=>{await front.goto('/reservations/'+f.order.id);await front.getByText('按房间批量办理',{exact:true}).click();await front.getByLabel('批量办理类型',{exact:true}).selectOption('CHECK_OUT');await front.getByLabel('选择 '+f.roomLabel+' 批量办理',{exact:true}).check();});
   await test.step('选择离线桌位',async()=>{await selectDeparture(f);await expect(front.getByTestId('departure-device-panel')).toContainText('此桌位设备尚未就绪');});
   await test.step('真实离店与设备待办',async()=>{await front.getByRole('button',{name:'确认所选房间退房',exact:true}).click();await expect(front.getByTestId('stay-'+f.order.stays[0]!.id)).toContainText('已退房');expect((await intents(f))[0]).toMatchObject({state:'WAITING_DEVICE',deskId:f.desk.id,commandId:null});expect((await f.cards())[0]?.state).toBe('ISSUED');});
  }catch(error){await test.info().attach('safe-underlying-failure',{body:error instanceof Error?error.message:'Unknown failure',contentType:'text/plain'});throw error;}finally{await f.close();}
@@ -52,6 +52,23 @@ test('KEY-07 KEY-09：同房另单首次新制保留原卡，仍有人实际在�
   expect(await f.cards()).toEqual(originalCards);
   const current=await riskLatest(front,placed.id);await acknowledgeSetupRisk(front,'/reservations/'+placed.id+'/stays/check-in',{expectedVersion:current.version,selections:[{scope:'ROOM',stayId:current.stays[0]!.id,expectedStayVersion:current.stays[0]!.version}],occurrence:{kind:'NOW'}});
   await front.goto('/reservations/'+f.order.id);const preview=front.waitForResponse(r=>r.url().endsWith('/departure-device-preview'));await front.getByTestId('stay-'+f.order.stays[0]!.id).getByRole('button',{name:'办理退房',exact:true}).click();expect(await(await preview).json()).toEqual({rooms:[]});await expect(front.getByTestId('departure-device-panel')).toHaveCount(0);await front.getByRole('button',{name:'确认办理退房',exact:true}).click();await expect(front.getByTestId('stay-'+f.order.stays[0]!.id)).toContainText('已退房');expect(await intents(f)).toEqual([]);expect((await riskLatest(front,placed.id)).stays[0]?.status).toBe('IN_HOUSE');
+ }finally{await f.close();}
+});
+
+test('STAY-04：选到设备模式目标房时提示改选，保留原住宿',async({page,browser})=>{
+ await reportLogin(page);
+ const f=await occupied(page,browser),front=f.staff;
+ try{
+  const target=RoomResponseSchema.parse(await reportWrite(page,'/rooms',{
+   buildingId:f.room.buildingId,floorId:f.room.floorId,roomTypeId:f.room.roomTypeId,kind:'GUEST',number:'合成设备目标',
+   bedCount:3,genderPolicyOverride:null,lockCode:'SYNTH-'+crypto.randomUUID(),tags:[],position:null,
+  })).room;
+  await front.goto('/reservations/'+f.order.id);
+  await front.getByTestId('stay-'+f.order.stays[0]!.id).getByRole('button',{name:'换房',exact:true}).click();
+  await front.getByLabel('目标房间',{exact:true}).selectOption(target.id);
+  await expect(front.getByText('暂不支持换到设备模式的房间',{exact:false})).toBeVisible();
+  await expect(front.getByRole('button',{name:/核查换房|确认换房/})).toHaveCount(0);
+  expect((await riskLatest(front,f.order.id)).stays).toMatchObject([{roomId:f.room.id,status:'IN_HOUSE'}]);
  }finally{await f.close();}
 });
 
