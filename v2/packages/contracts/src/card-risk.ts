@@ -38,7 +38,7 @@ export const CardRiskUnboundCardSchema = z.strictObject({
 });
 export const CardRiskCommandSchema = z.strictObject({ id: IdSchema, kind: z.literal('ISSUE'), state: z.enum(['CLAIMED', 'UNKNOWN']), validFrom: Instant.nullable(), validUntil: Instant.nullable() });
 export const CardRiskRoomSchema = z.strictObject({
-  roomId: IdSchema, roomNumber: z.string().max(40), cards: z.array(CardRiskCardSchema), unboundCards: z.array(CardRiskUnboundCardSchema),
+  roomId: IdSchema, roomNumber: z.string().max(40), buildingName: z.string().min(1).max(100), cards: z.array(CardRiskCardSchema), unboundCards: z.array(CardRiskUnboundCardSchema),
   batches: z.array(z.strictObject({
     batchId: IdSchema, stayId: IdSchema.nullable(), outstanding: z.int32().positive(), expiresOn: BusinessDateSchema,
     recipientName: z.string().max(100).optional(),

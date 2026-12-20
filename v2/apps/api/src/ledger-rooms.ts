@@ -8,6 +8,7 @@ import type { Runtime } from './runtime.js';
 import type { ReservationTransaction } from './reservation-common.js';
 import { insertReservationRecord } from './reservation-orders.js';
 import { lockReservationRooms } from './reservation-locks.js';
+import { blockingRoomCheckouts } from './card-risk.js';
 import { commitAllocation } from './reservation-allocation.js';
 import { requireActualSpace } from './stay-common.js';
 import { markUnusedStay, recordCheckIn } from './stay-operations.js';
@@ -81,9 +82,7 @@ export async function addBatchRooms(db: ReservationTransaction, runtime: Runtime
   const ids = rooms.map(room => room.roomId);
   // 领取和回报也持有房间锁。超时转为未知后仍可能收到迟到的结果。
   await lockReservationRooms(db, ids);
-  const outstanding = await db.selectFrom('device_command').select('room_id').distinct()
-    .where('room_id', 'in', ids).where('kind', '=', 'CHECKOUT')
-    .where('state', 'in', ['CLAIMED', 'UNKNOWN']).where('finished_at', 'is', null).orderBy('room_id').execute();
+  const outstanding = await blockingRoomCheckouts(db, ids).select('room_id').distinct().orderBy('room_id').execute();
   const checkoutRoomIds = outstanding.map(row => row.room_id!);
   const allocation = registerOnly ? null : await occupy(db, runtime, actor, batch.id, input, batch.expiresOn, now, at,
     new Set(checkoutRoomIds));

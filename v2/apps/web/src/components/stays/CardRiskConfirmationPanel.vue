@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { roomLabel } from '../../ledger/form';
 import { nextTick, onMounted, ref } from 'vue';
 import type { CardRiskSnapshot } from '@hms/contracts';
 import { displayInstant } from '../../stays/time';
@@ -14,7 +15,7 @@ onMounted(async () => { await nextTick(); panel.value?.focus({ preventScroll: tr
     <p v-if="stale" class="verification-note" role="alert">房卡或房间情况已经变化。以下是新的风险清单，请重新逐项核对并勾选，原确认不再适用。</p>
     <p>未收回的卡在有效期内仍可能开门。这里的确认不会收回、注销或使实体卡失效，也不会把未知制卡结果变为成功。</p>
     <article v-for="room in risk.rooms" :key="room.roomId" class="risk-room" :data-testid="'card-risk-room-' + room.roomId">
-        <h3>房间 {{ room.roomNumber }}</h3>
+        <h3>房间 {{ roomLabel(room) }}</h3>
         <p v-if="room.occupied" class="verification-note">同房仍有人在住，不能按整间房办理门锁退房。</p>
         <p class="risk-remedy">{{ room.remedy }}</p>
         <ul v-if="room.batches?.length">
@@ -49,7 +50,7 @@ onMounted(async () => { await nextTick(); panel.value?.focus({ preventScroll: tr
         </ul>
     </article>
     <p v-if="requestId" class="muted">本次核对编号：{{ requestId }}</p>
-    <label class="checkbox-label"><input type="checkbox" :checked="confirmed" :disabled="disabled" @change="emit('update:confirmed', ($event.target as HTMLInputElement).checked)" />已逐项核对上述房卡风险和补救办法，仍确认本次{{ actionLabel ?? actions[props.risk.action] }}</label>
+    <label class="checkbox-label"><input type="checkbox" :checked="confirmed" :disabled="disabled" @change="emit('update:confirmed', ($event.target as HTMLInputElement).checked)" />已逐项核对 {{ risk.rooms.map(roomLabel).join('、') }} 的房卡风险和补救办法，仍确认本次{{ actionLabel ?? actions[props.risk.action] }}</label>
     <div class="form-actions"><el-button type="primary" :disabled="disabled || !confirmed" @click="emit('confirm')">确认风险并继续{{ actionLabel ?? actions[risk.action] }}</el-button><el-button :disabled="disabled" @click="emit('cancel')">返回修改，暂不继续</el-button></div>
 </section>
 </template>

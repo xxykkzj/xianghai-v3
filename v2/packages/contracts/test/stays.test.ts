@@ -51,8 +51,21 @@ describe('stay contracts', () => {
   });
 });
 
+const legacyStay = {
+  id, version: 1, roomId: other, roomNumber: '合成房', during: { from: '2026-10-03', to: '2026-10-03' },
+  status: 'CHECKED_OUT', allocationMode: 'EXCLUSIVE', gender: 'MALE', memberIds: [], bedAssignments: [], heldBedIds: [],
+  actualCheckInAt: '2026-10-03T00:00:00Z', actualCheckOutAt: '2026-10-03T01:00:00Z', cancellationEventId: null, emptyOn: '2026-10-03',
+};
+
 describe('STAY-06 strict historical projections', () => {
-  const history = { id, version: 1, roomId: other, roomNumber: '合成房', during: { from: '2026-10-03', to: '2026-10-03' }, status: 'CHECKED_OUT', allocationMode: 'EXCLUSIVE', gender: 'MALE', memberIds: [], bedAssignments: [], heldBedIds: [], actualCheckInAt: '2026-10-03T00:00:00Z', actualCheckOutAt: '2026-10-03T01:00:00Z', cancellationEventId: null, emptyOn: '2026-10-03' };
+  const history = { ...legacyStay, buildingName: '合成东楼' };
+  it('accepts legacy stays without a building and validates supplied building names', () => {
+    expect(contracts.RoomStaySchema.parse(legacyStay)).toEqual(legacyStay);
+    expect(contracts.RoomStaySchema.parse(history).buildingName).toBe('合成东楼');
+    for (const buildingName of ['', '楼'.repeat(101), null]) {
+      expect(contracts.RoomStaySchema.safeParse({ ...history, buildingName }).success).toBe(false);
+    }
+  });
   it('accepts anchored closed zero nights but rejects active or unanchored emptiness', () => {
     expect(contracts.RoomStaySchema.safeParse(history).success).toBe(true);
     expect(contracts.RoomStaySchema.safeParse({ ...history, status: 'IN_HOUSE' }).success).toBe(false);
@@ -71,7 +84,7 @@ it('STAY-09 INV-G a completed safe settings receipt differs from absence or an u
 
 it('STAY-09 INV-G validates an actual expanded operation receipt including operation timestamps and pending cards', () => {
   const body = {
-    reservation: { team:null, id, reference: 'SYNTHETIC-RECEIPT', version: 2, source: 'FRONT_DESK', mode: 'ROOM_BLOCK', during: { from: '2026-10-03', to: '2026-10-05' }, contact: null, referrer: null, remarks: '', status: 'ACTIVE', lastCancellationEventId: null, members: [], stays: [], unassignedMemberIds: [], warnings: [] },
+    reservation: { team:null, id, reference: 'SYNTHETIC-RECEIPT', version: 2, source: 'FRONT_DESK', mode: 'ROOM_BLOCK', during: { from: '2026-10-03', to: '2026-10-05' }, contact: null, referrer: null, remarks: '', status: 'ACTIVE', lastCancellationEventId: null, members: [], stays: [legacyStay], unassignedMemberIds: [], warnings: [] },
     operation: { id: other, type: 'CHECKED_OUT', occurredAt: '2026-10-03T01:00:00Z', recordedAt: '2026-10-03T02:00:00Z', affectedStayIds: [id], affectedOccupantIds: [], createdStayIds: [] },
     cleaningTasks: [{ id: other, roomId: id, status: 'PENDING', actionable: true }],
     pendingReturnCards: [{ id: other, stayId: id, roomId: id, state: 'LOST' }],

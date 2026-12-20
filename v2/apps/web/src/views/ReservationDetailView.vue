@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { roomLabel } from '../ledger/form';
 import PageHeader from '../components/ui/PageHeader.vue';
 import StatusBadge from '../components/ui/StatusBadge.vue';
 import CopyReference from '../components/ui/CopyReference.vue';
@@ -54,8 +55,8 @@ function arrangement(memberId: string) {
   if (reservation.value.mode === 'ROOM_BLOCK') return '完整名单，不记录个人房间';
   if (reservation.value.unassignedMemberIds.includes(memberId)) return '待分房';
   return reservation.value.stays.flatMap((stay) => {
-    if (stay.occupants) return stay.occupants.filter(person=>person.memberId===memberId&&person.active).map(person=>`${stay.roomNumber} · ${stayLabels[person.status]}`);
-    return ['RESERVED','IN_HOUSE'].includes(stay.status)&&stay.memberIds.includes(memberId)?[`${stay.roomNumber} · ${stayLabels[stay.status]}`]:[];
+    if (stay.occupants) return stay.occupants.filter(person=>person.memberId===memberId&&person.active).map(person=>`${roomLabel(stay)} · ${stayLabels[person.status]}`);
+    return ['RESERVED','IN_HOUSE'].includes(stay.status)&&stay.memberIds.includes(memberId)?[`${roomLabel(stay)} · ${stayLabels[stay.status]}`]:[];
   }).join('、') || '无有效安排';
 }
 async function edit() { if (reservation.value) await operation.run(`/api/reservations/${id}/draft`, { draftId: crypto.randomUUID(), expectedVersion: reservation.value.version }, DraftResponseSchema); }
