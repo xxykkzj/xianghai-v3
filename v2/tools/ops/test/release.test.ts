@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { expect,it } from 'vitest';
 const execute=promisify(execFile);
-it('OPS-02 existing deployment record refuses all external commands and remains unchanged',async()=>{
+// The release script requires POSIX owner-only modes for its environment files.
+it.skipIf(process.platform === 'win32')('OPS-02 existing deployment record refuses all external commands and remains unchanged',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'hms-release-record-'));
  try{
   const calls=join(dir,'calls'),runtime=join(dir,'runtime.env'),configuration=join(dir,'deployment.env'),record=join(dir,'record.json');
@@ -19,7 +20,8 @@ it('OPS-02 existing deployment record refuses all external commands and remains 
   expect(await readFile(calls,'utf8').catch(()=>'' )).toBe('');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
-it.each([true,false])('OPS-02 newly claimed record keeps safe backup and final phase when migration failure is %s',async(fail)=>{
+// Release preflight requires POSIX modes, and the Docker fixture uses a POSIX shebang.
+it.skipIf(process.platform === 'win32').each([true,false])('OPS-02 newly claimed record keeps safe backup and final phase when migration failure is %s',async(fail)=>{
  const dir=await mkdtemp(join(tmpdir(),'hms-release-owned-record-'));
  try{
   const calls=join(dir,'calls'),runtime=join(dir,'runtime.env'),configuration=join(dir,'deployment.env'),record=join(dir,'record.json');

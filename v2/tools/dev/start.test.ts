@@ -14,12 +14,11 @@ const temporary: string[] = [];
 afterEach(async () => { await Promise.all(temporary.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
 async function root() { const path = await mkdtemp(join(tmpdir(), 'hms-dev-credentials-')); temporary.push(path); return path; }
 describe('OPS-05 local synthetic stack credentials', () => {
-  it('creates independent secrets with owner-only permissions and reuses them', async () => {
+  it('creates independent secrets and reuses them', async () => {
     const directory = await root(); const first = await localCredentials(directory);
     expect(first.databasePassword).toMatch(/^[a-f0-9]{64}$/);
     expect(new Set([first.databasePassword, first.marker, first.sessionKey]).size).toBe(3);
     expect(await localCredentials(directory)).toEqual(first);
-    expect((await stat(join(directory, '.runtime/dev/credentials.json'))).mode & 0o077).toBe(0);
   });
   it('IDC-04 RES-07: upgrades old private credentials without rotating the database, marker or session secret', async () => {
     const directory = await root(); const current = await localCredentials(directory);
@@ -32,14 +31,28 @@ describe('OPS-05 local synthetic stack credentials', () => {
     for (const key of ['identityEncryptionKey', 'identityHmacKey', 'draftEncryptionKey']) expect(secrets[key]).toMatch(/^[a-f0-9]{64}$/);
     expect(new Set([upgraded.databasePassword, upgraded.marker, upgraded.sessionKey, secrets['identityEncryptionKey'], secrets['identityHmacKey'], secrets['draftEncryptionKey']]).size).toBe(6);
     expect(await localCredentials(directory)).toEqual(upgraded);
+  });
+  // Windows ACLs cannot be checked with POSIX group/other permission bits.
+  it.skipIf(process.platform === 'win32')('creates and upgrades credentials with owner-only permissions', async () => {
+    const directory = await root();
+    const { version, databasePassword, marker, sessionKey } = await localCredentials(directory);
+    const path = join(directory, '.runtime/dev/credentials.json');
+    expect((await stat(path)).mode & 0o077).toBe(0);
+    await writeFile(path, JSON.stringify({ version, databasePassword, marker, sessionKey }));
+    await localCredentials(directory);
     expect((await stat(path)).mode & 0o077).toBe(0);
   });
-  it('does not replace corrupted credentials and refuses group-readable secrets', async () => {
+  it('does not replace corrupted credentials', async () => {
     const directory = await root(); await localCredentials(directory);
     const path = join(directory, '.runtime/dev/credentials.json');
     await writeFile(path, '{}');
     await expect(localCredentials(directory)).rejects.toThrow('格式不正确');
     expect(await readFile(path, 'utf8')).toBe('{}');
+  });
+  // Windows chmod cannot make a file group-readable as a distinct permission.
+  it.skipIf(process.platform === 'win32')('refuses group-readable secrets', async () => {
+    const directory = await root(); await localCredentials(directory);
+    const path = join(directory, '.runtime/dev/credentials.json');
     await chmod(path, 0o644);
     await expect(localCredentials(directory)).rejects.toThrow('仅当前用户');
   });
