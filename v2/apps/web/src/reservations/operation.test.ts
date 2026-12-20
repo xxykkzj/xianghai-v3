@@ -114,12 +114,32 @@ describe('T11 card registration after reopening the browser', () => {
     const result = { saved: true };
     if (route === 'receipt') mocks.request.mockResolvedValueOnce({ state: 'COMPLETED', status: 200, body: result });
     else mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' }).mockResolvedValueOnce(result);
-    await restored.reconcile();
+    await restored.reconcileOnOpen();
     expect(mocks.request.mock.calls[1]).toEqual([`/api/reservation-operations/${key}`, expect.anything()]);
     if (route === 'replay') expect(mocks.request.mock.calls[2]).toEqual([url, expect.anything(), expect.objectContaining({ method: 'POST', body: original, idempotencyKey: key })]);
     else expect(mocks.request).toHaveBeenCalledTimes(2);
     expect(recovered).toHaveBeenCalledWith(result);
     expect(restored.blocked.value).toBe(false);
+    expect(Object.keys(durable)).toEqual([]);
+  });
+
+  it('keeps the receipt available for manual confirmation after losing a printed-number reply', async () => {
+    const op = useProtectedOperation('key-cards', vi.fn(), recoverCard);
+    mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
+    await op.run(`/api/key-cards/${cardId}/printed-number`, { expectedVersion: 4, printedCardNumber: 'NO.000031', reason: '合成核对' }, schema, 'POST', { action: 'PRINTED_NUMBER', roomNumber: '101' });
+    const key = op.pendingKey.value;
+    const recovered = vi.fn(async () => undefined);
+    const restored = useProtectedOperation('key-cards', recovered, recoverCard);
+    await restored.reconcileOnOpen();
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    expect(restored.pendingKey.value).toBe(key);
+    expect(restored.failure.value?.kind).toBe('unknown');
+    expect(restored.busy.value).toBe(false);
+    mocks.request.mockResolvedValueOnce({ state: 'COMPLETED', status: 200, body: { saved: true } });
+    await restored.reconcile();
+    expect(mocks.request.mock.calls[1]).toEqual([`/api/reservation-operations/${key}`, expect.anything()]);
+    expect(mocks.request).toHaveBeenCalledTimes(2);
+    expect(recovered).toHaveBeenCalledWith({ saved: true });
     expect(Object.keys(durable)).toEqual([]);
   });
 
@@ -136,6 +156,11 @@ describe('T11 card registration after reopening the browser', () => {
     }
     const receiptUrl = `/api/reservation-operations/${key}`;
     const restored = useProtectedOperation('key-cards', vi.fn(), recoverCard);
+    if (mode === 'legacy') {
+      await restored.reconcileOnOpen();
+      expect(mocks.request).not.toHaveBeenCalled();
+      expect(restored.pendingKey.value).toBe(key);
+    }
     const message = '上次操作没有送达，请重新办理';
     mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' }).mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
     await restored.reconcile();

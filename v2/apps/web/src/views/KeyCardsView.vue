@@ -81,7 +81,7 @@ async function submit() {
 watch(() => route.query['stay'], () => { pendingOnly.value = !route.query['stay']; void load(); });
 watch(pendingOnly, load);
 onMounted(async () => {
-  if (operation.pendingKey.value) await operation.reconcile();
+  await operation.reconcileOnOpen();
   if (!freshRead.value) await load();
 });
 onBeforeUnmount(() => { alive = false; ++sequence; controller?.abort(); });

@@ -9,10 +9,15 @@ type PendingCard = {
   replay?: { cardId: string; expectedVersion: number };
 };
 type PendingRequest = { url: string; body: unknown; schema: Schema<unknown>; method: 'POST' | 'PUT' };
+function cardSummary(value: string | null): Partial<PendingCard> | null {
+  try { return JSON.parse(value ?? 'null') as Partial<PendingCard> | null; }
+  catch { return null; }
+}
 function cardReplay(value: string | null): PendingRequest | null {
   try {
-    const { action, replay } = JSON.parse(value ?? '{}') as Partial<PendingCard>;
-    if (action !== 'RETURN' || !replay) return null;
+    const summary = cardSummary(value);
+    if (summary?.action !== 'RETURN' || !summary.replay) return null;
+    const { replay } = summary;
     const cardId = IdSchema.parse(replay.cardId);
     const body = RecordCardReturnSchema.parse({ expectedVersion: replay.expectedVersion, occurrence: { kind: 'NOW' }, confirmedReturned: true });
     return { url: `/api/key-cards/${cardId}/record-return`, method: 'POST', body, schema: StayOperationResponseSchema };
@@ -152,11 +157,20 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
     } catch (error: unknown) { if (active()) await rejected(error, false); }
     finally { busy.value = false; nextCard(); }
   }
+  async function reconcileOnOpen() {
+    if (!persistedCardKey) return;
+    try {
+      const action = cardSummary(localStorage.getItem(persistedCardKey))?.action;
+      if (action !== 'RETURN' && action !== 'VOID' && action !== 'LOST') return;
+    }
+    catch { return; }
+    await reconcile();
+  }
   async function retryDraft(url: string, body: unknown, schema: Schema<unknown>) {
     if (!active() || !canReenterDraft.value || !/^\/api\/(?:reservation-drafts|approval-correction-drafts)\/[a-f\d-]{36}$/.test(url)) return;
     inMemory = { url, body: JSON.parse(JSON.stringify(body)) as unknown, schema, method: 'PUT' };
     receiptMissing.value = false;
     await send();
   }
-  return { pendingKey, failure, busy, blocked, success, canReenterDraft, canReenterRequest, run, reconcile, retryDraft };
+  return { pendingKey, failure, busy, blocked, success, canReenterDraft, canReenterRequest, run, reconcile, reconcileOnOpen, retryDraft };
 }
