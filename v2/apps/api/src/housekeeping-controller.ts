@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { IdSchema, TaskQuerySchema, TaskCreateSchema, TaskVersionSchema, TaskCompleteSchema, TaskAssignSchema, TaskCancelSchema } from '@hms/contracts';
@@ -8,7 +8,7 @@ import { ApiFailure } from './errors.js';
 import { INVENTORY_FACTS, type InventoryFactsSource } from './inventory-facts.js';
 import { initialTaskActor } from './task-authorization.js';
 import { taskOptions, taskPage, taskResponse } from './housekeeping-read.js';
-import { writeTask, taskReceipt } from './housekeeping-write.js';
+import { writeTask, taskReceipt, abandonTaskOperation } from './housekeeping-write.js';
 function parse<T>(schema: z.ZodType<T>, input: unknown): T { const value = schema.safeParse(input); if (!value.success) throw new ApiFailure(400, 'VALIDATION_ERROR'); return value.data; }
 const uuid = (id: string) => parse(IdSchema, id);
 @Controller('api/tasks')
@@ -46,6 +46,8 @@ export class MiniHousekeepingController {
   options(@Req() request: FastifyRequest) { return taskOptions(this.runtime.db, initialTaskActor(request)); }
   @Get(':id/operations/:key') @MiniAccess('tasks.read')
   receipt(@Param('id') id: string, @Param('key') key: string, @Req() request: FastifyRequest) { return taskReceipt(this.runtime, request, uuid(key), uuid(id)); }
+  @Post(':id/operations/:key/abandon') @HttpCode(200) @MiniAccess('tasks.read', true)
+  abandon(@Param('id') id: string, @Param('key') key: string, @Req() request: FastifyRequest) { return abandonTaskOperation(this.runtime, request, uuid(key), uuid(id)); }
   @Get(':id') @MiniAccess('tasks.read')
   read(@Param('id') id: string, @Req() request: FastifyRequest) { uuid(id); return this.runtime.db.transaction().setIsolationLevel('repeatable read').execute(db => taskResponse(db, this.facts, id, initialTaskActor(request))); }
   @Post(':id/claim') @MiniAccess('tasks.claim', true)

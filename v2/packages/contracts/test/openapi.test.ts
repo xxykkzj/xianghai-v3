@@ -40,6 +40,7 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
       '/api/reservations/{id}/cancel', '/api/reservations/{id}/restore', '/api/reservations/{id}/acknowledge-warnings',
       '/api/reservations/{id}/stays/{stayId}/unused', '/api/reservations/{id}/members/{memberId}/blacklist-clearance',
       '/api/walk-ins', '/api/reservation-operations/{operationId}',
+      '/api/reservation-operations/{key}/abandon-card',
       '/api/team-categories','/api/team-categories/{id}','/api/team-categories/{id}/archive','/api/reservations/{id}/team-roster',
       '/api/team-roster-imports/template','/api/team-roster-imports/{batchId}','/api/team-roster-imports/{batchId}/commit',
       '/api/reservations/{id}/team-rooms/add/preview','/api/reservations/{id}/team-rooms/add','/api/reservations/{id}/team-rooms/{stayId}/remove',
@@ -53,6 +54,7 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
       '/api/tasks', '/api/tasks/options', '/api/tasks/{id}', '/api/tasks/{id}/claim', '/api/tasks/{id}/start', '/api/tasks/{id}/complete',
       '/api/tasks/{id}/assign', '/api/tasks/{id}/cancel', '/api/tasks/{id}/operations/{key}', '/api/tasks/operations/{key}',
       '/api/mini/tasks', '/api/mini/tasks/options', '/api/mini/tasks/{id}', '/api/mini/tasks/{id}/claim', '/api/mini/tasks/{id}/start', '/api/mini/tasks/{id}/complete', '/api/mini/tasks/{id}/operations/{key}',
+      '/api/mini/tasks/{id}/operations/{key}/abandon',
       '/api/wechat/bindings', '/api/wechat/invitations', '/api/wechat/invitations/{id}/revoke', '/api/wechat/bindings/{id}/revoke', '/api/wechat/operations/{key}',
       '/api/mini/auth/login', '/api/mini/session', '/api/mini/binding', '/api/mini/logout',
     ].sort());
