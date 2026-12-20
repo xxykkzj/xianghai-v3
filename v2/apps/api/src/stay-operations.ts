@@ -30,13 +30,18 @@ export async function checkInStays(db:ReservationTransaction,id:string,actor:str
  prepareStayReasons(db,actor,input);
  const risk=await requireCardRiskConfirmation(db,'CHECK_IN',{id,...cardRiskIntent(input)},selections.map(({stay})=>({roomId:stay.room_id,during:dateInterval(stay.during),normalStayId:stay.id,actualFrom:at})),input.cardRiskConfirmation);
  if(input.occurrence.kind==='NOW')await cancelPendingRoomCheckouts(db,selections.map(s=>s.stay.room_id));
+ return withCardRiskAudit(await recordCheckIn(db,id,actor,selections,input.occurrence,at,now),risk);
+}
+
+export async function recordCheckIn(db: ReservationTransaction, id: string, actor: string,
+ selections: ReturnType<typeof selectStay>[], occurrence: z.infer<typeof CheckInSchema>['occurrence'], at: Date, now: Date) {
  for(const {stay,occupants} of selections){
   if(occupants.length)await db.updateTable('room_stay_occupant').set({actual_check_in_at:at,actual_check_out_at:null,version:sql<number>`version+1`,updated_at:now}).where('id','in',occupants.map(o=>o.id)).execute();
   await db.updateTable('room_stay').set({status:'IN_HOUSE',actual_check_in_at:stay.actual_check_in_at&&stay.actual_check_in_at<at?stay.actual_check_in_at:at,actual_check_out_at:null,capacity_retained:false,capacity_retention_event_id:null,version:sql<number>`version+1`,updated_at:now}).where('id','=',stay.id).execute();
-  if(occupants.length)for(const o of occupants)await appendStayEvent(db,stay.id,'CHECKED_IN',actor,at,{occurrence:input.occurrence.kind},o.id);
+  if(occupants.length)for(const o of occupants)await appendStayEvent(db,stay.id,'CHECKED_IN',actor,at,{occurrence:occurrence.kind},o.id);
   else await appendStayEvent(db,stay.id,'CHECKED_IN',actor,at,{mode:'ROOM_BLOCK'});
  }
- return withCardRiskAudit(await finishStayOperation(db,id,'CHECKED_IN',actor,at,selections.map(s=>s.stay.id),selections.flatMap(s=>s.occupants.map(o=>o.id)),[],input.occurrence.kind==='BACKFILL'?input.occurrence.reason:null),risk);
+ return finishStayOperation(db,id,'CHECKED_IN',actor,at,selections.map(s=>s.stay.id),selections.flatMap(s=>s.occupants.map(o=>o.id)),[],occurrence.kind==='BACKFILL'?occurrence.reason:null);
 }
 async function markReturnRequired(db:ReservationTransaction,stay:StayRow,cardIds:string[]|null,at:Date){
  const cards=await db.selectFrom('key_card').selectAll().where('room_stay_id','=',stay.id).where('state','in',['ISSUED','LOST']).orderBy('id').forUpdate().execute();

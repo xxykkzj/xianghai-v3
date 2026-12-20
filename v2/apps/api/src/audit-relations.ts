@@ -99,6 +99,7 @@ function relationPredicate(target: Target) {
  return sql<boolean>`(a.entity_type='reservation' and ${entityIn('reservations')} and (${reservation}))
   or (a.entity_type='room_stay' and ${entityIn('stays')} and ${target.type==='person'
    ?sql`(a.before_after->>'subjectId' is null or a.before_after->>'subjectId'=a.entity_id or exists(select 1 from audit_target_occupants o where o.id::text=a.before_after->>'subjectId'))`:sql`true`})
+  or (a.entity_type='card_batch' and ${target.type==='room'?lists(['roomIds'],'rooms'):target.type==='reservation'?stay:sql`false`})
   or (a.entity_type='task' and ${entityIn('tasks')})
   or (a.entity_type='room_closure' and ${target.type==='room'?sql`exists(select 1 from room_closure c where c.id::text=a.entity_id and c.room_id=${target.id}::uuid)`:sql`false`})
   or (a.entity_type='device_command' and ${entityIn('commands')})
@@ -132,6 +133,7 @@ function relatedDetails(input: JsonValue, scope: Scope): JsonValue {
   subjectId:[...scope.occupants,...scope.stays],
  };
  const safe = new Set(['version','beforeVersion','expectedVersion','settingsVersion','operationId','eventId','reasonEventId','cancellationEventId','type','kind','issueKind','status','state','mode','businessState','outcome','errorCode','code','source','dateChanged','beforeDuring','afterDuring','during','from','to','occurredAt','businessDate','actualCheckInAt','actualCheckOutAt','before','after','current']);
+ for (const key of ['cardCount','returnedCount','markedDisabledInLock','needsReview']) safe.add(key);
  function filter(value: JsonValue): JsonValue {
   if(value===null||typeof value!=='object'||Array.isArray(value))return {};
   const result:Record<string,JsonValue>={};
