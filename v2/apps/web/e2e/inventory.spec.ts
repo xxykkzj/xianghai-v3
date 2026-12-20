@@ -338,6 +338,7 @@ test('KEY-01 T19：补齐跨楼层的门锁代号后可切换设备模式', asyn
   await login(page);
   await page.goto('/inventory');
   const newMode = page.getByLabel('新楼栋房卡模式', { exact: true });
+  await expect(newMode).toBeEnabled();
   await expect(newMode.locator('option[value="DEVICE"]')).toBeDisabled();
   await expect(page.getByText('先建楼栋、填门锁代号，再切换', { exact: true })).toBeVisible();
   const buildingName = `合成设备试点楼-${info.project.name}`;

@@ -213,7 +213,7 @@ onBeforeUnmount(() => { ++catalogSequence; ++floorSequence; ++roomSequence; floo
           <fieldset :disabled="mutation.blocked.value">
             <label>新楼栋名称<input v-model="newBuilding" required maxlength="100" aria-label="新楼栋名称" /></label>
             <label>新楼栋房卡模式
-              <select v-model="newBuildingKeyMode" aria-describedby="new-building-device-hint">
+              <select v-model="newBuildingKeyMode" aria-label="新楼栋房卡模式" aria-describedby="new-building-device-hint">
                 <option v-for="(label, mode) in keyModeLabels" :key="mode" :value="mode" :disabled="mode === 'DEVICE'">{{ label }}</option>
               </select>
             </label>
@@ -226,7 +226,7 @@ onBeforeUnmount(() => { ++catalogSequence; ++floorSequence; ++roomSequence; floo
           <fieldset :disabled="mutation.blocked.value">
             <label>楼栋名称<input v-model="buildingForm.name" required maxlength="100" /></label>
             <label>房卡模式
-              <select v-model="buildingForm.keyMode">
+              <select v-model="buildingForm.keyMode" aria-label="房卡模式">
                 <option v-for="(label, mode) in keyModeLabels" :key="mode" :value="mode">{{ label }}</option>
               </select>
             </label>
