@@ -66,8 +66,13 @@ const drawerOpen = computed({
   get: () => mode.value !== null || risk.pending.value !== null,
   set: (open: boolean) => { if (!open) closeDrawer(); },
 });
+const checkoutNotice = ref('');
 const operation = useProtectedOperation('card-ledger', async body => {
-  const { batch, departedRooms } = CardBatchResponseSchema.parse(body);
+  const { batch, departedRooms, checkoutWarning } = CardBatchResponseSchema.parse(body);
+  if (checkoutWarning) {
+    const affected = batch.rooms.filter(room => checkoutWarning.roomIds.includes(room.roomId)).map(roomLabel);
+    checkoutNotice.value = affected.join('、') + ' · ' + checkoutWarning.message;
+  }
   operation.success.value = departedRooms?.length ? `已退房 ${departedRooms.length} 间，已生成清扫任务。` : `已保存批次 · ${batch.recipientName}`;
   const keepDetail = mode.value === 'detail' && selected.value?.id === batch.id;
   if (mode.value !== 'detail') closeDrawer();
@@ -110,6 +115,7 @@ function closeDrawer() {
 function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
   if (intake.loading.value || operation.busy.value || risk.pending.value) return;
   if (action !== 'detail' && writeBlocked.value) return;
+  checkoutNotice.value = '';
   operation.success.value = '';
   if (!operation.blocked.value) operation.failure.value = null;
   selected.value = batch ?? null;
@@ -153,6 +159,7 @@ function changeStatus(event: Event) {
 
 async function save(write: LedgerWrite) {
   if (writeBlocked.value) return;
+  checkoutNotice.value = '';
   canRegisterOnly.value = false;
   occupationAttempt = write.kind !== 'return' && 'registerOnly' in write.input
     && !write.input.registerOnly && write.input.rooms.length > 0;
@@ -219,6 +226,7 @@ onMounted(async () => {
         <el-button :disabled="writeBlocked" @click="openDrawer('team')">登记团队</el-button>
       </div>
     </div>
+    <p v-if="!drawerOpen && checkoutNotice" class="verification-note" role="alert"><strong>{{ checkoutNotice }}</strong></p>
     <ProtectedOperationNotice v-if="!drawerOpen" :operation="risk.noticeOperation" />
     <OutcomeNotice v-if="reader.failure.value" :failure="reader.failure.value" />
     <OutcomeNotice v-if="intake.failure.value" :failure="intake.failure.value" />
@@ -277,6 +285,7 @@ onMounted(async () => {
     </div>
     <DetailDrawer v-model="drawerOpen" :title="drawerTitle">
       <div class="ledger-fields">
+        <p v-if="drawerOpen && checkoutNotice" class="verification-note" role="alert"><strong>{{ checkoutNotice }}</strong></p>
         <ProtectedOperationNotice v-if="drawerOpen" :operation="risk.noticeOperation" />
         <CardRiskConfirmationPanel v-if="risk.pending.value" :key="risk.pending.value.snapshot" :risk="risk.pending.value"
           v-model:confirmed="risk.confirmed.value" :stale="risk.stale.value" :disabled="operationBlocked"

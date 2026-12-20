@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { CardBatchResponseSchema, type CardBatch, type CreateCardBatch, type EditCardBatchRooms, type ReturnCards } from '@hms/contracts';
+import { CardBatchResponseSchema, checkoutWarningMessage, type CardBatch, type CreateCardBatch, type EditCardBatchRooms, type ReturnCards } from '@hms/contracts';
 import { businessDateAt, ledgerReturnTotal } from '@hms/domain';
 import type { Runtime } from './runtime.js';
 import { lockCardIdentities, requireCardIdentityAvailable } from './card-identity.js';
@@ -27,13 +27,15 @@ function snapshot(batch: CardBatch) {
 
 function change(before: CardBatch | null, batch: CardBatch, options: {
   manualFallback?: boolean | undefined;
+  checkoutRoomIds?: string[];
   departedRooms?: Awaited<ReturnType<typeof departBatchRooms>> | undefined;
 } = {}): ReservationChange {
-  const { manualFallback = false, departedRooms } = options;
+  const { manualFallback = false, departedRooms, checkoutRoomIds = [] } = options;
+  const checkoutWarning = checkoutRoomIds.length ? { roomIds: checkoutRoomIds, message: checkoutWarningMessage } : undefined;
   const rooms = [...(before?.rooms ?? []), ...batch.rooms];
   return {
     status: before ? 200 : 201, entityType: 'card_batch', entityId: batch.id, notify: false,
-    body: asJson(CardBatchResponseSchema.parse({ batch, ...(departedRooms ? { departedRooms } : {}) })),
+    body: asJson(CardBatchResponseSchema.parse({ batch, ...(checkoutWarning ? { checkoutWarning } : {}), ...(departedRooms ? { departedRooms } : {}) })),
     audit: {
       manualFallback,
       roomIds: [...new Set(rooms.map(r => r.roomId))],
@@ -67,7 +69,7 @@ export async function createBatch(db: ReservationTransaction, runtime: Runtime, 
     issued_by: actor, issued_at: issuedAt, needs_review: registerOnly && input.rooms.length > 0,
     manual_fallback: input.manualFallback === true,
   }).execute();
-  const proof = await addBatchRooms(db, runtime, actor, { id, expiresOn: input.expiresOn, rooms: [] },
+  const { proof, checkoutRoomIds } = await addBatchRooms(db, runtime, actor, { id, expiresOn: input.expiresOn, rooms: [] },
     { ...input, registerOnly }, now, issuedAt);
   const printedCardNumbers = input.cardNumbers.filter(n => n !== null);
   await lockCardIdentities(db, { printedCardNumbers });
@@ -75,19 +77,20 @@ export async function createBatch(db: ReservationTransaction, runtime: Runtime, 
   if (input.cardNumbers.length) await db.insertInto('card_batch_number').values(
     input.cardNumbers.map((number, i) => ({ batch_id: id, position: i + 1, printed_number: number })),
   ).execute();
-  return withCardRiskAudit(change(null, await loadBatch(db, id, today), { manualFallback: input.manualFallback }), proof);
+  return withCardRiskAudit(change(null, await loadBatch(db, id, today), { manualFallback: input.manualFallback, checkoutRoomIds }), proof);
 }
 
 export async function returnCards(db: ReservationTransaction, actor: string, id: string, input: ReturnCards) {
   const today = businessDateAt(await stayClock(db));
   const before = await loadBatch(db, id, today);
+  if (before.returnedCount !== input.expectedReturnedCount) throw new ApiFailure(409, 'LEDGER_RETURN_STALE');
   const total = input.count === 0 && input.confirmDeparture ? before.returnedCount
     : ledgerReturnTotal(before.cardCount, before.returnedCount, input.count, input.markedDisabledInLock);
   if (total === null) throw new ApiFailure(409, 'VALIDATION_ERROR', {
     remaining: before.cardCount - before.returnedCount,
     fields: [{ field: 'count', message: '本次收回张数超过未收张数。' }],
   });
-  const departedRooms = input.confirmDeparture ? await departBatchRooms(db, actor, before, input.departureLinkIds) : undefined;
+  const departedRooms = input.confirmDeparture ? await departBatchRooms(db, actor, before, input) : undefined;
   const disabled = before.markedDisabledInLock || input.markedDisabledInLock === true;
   await db.updateTable('card_batch').set({ returned_count: total, marked_disabled_in_lock: disabled })
     .where('id', '=', id).execute();
@@ -99,11 +102,11 @@ export async function editBatchRooms(db: ReservationTransaction, runtime: Runtim
   const today = businessDateAt(now);
   const before = await loadBatch(db, id, today);
   if (before.source === 'IMPORT') throw new ApiFailure(409, 'RESERVATION_STATE_CONFLICT', { reason: '历史批次的房间关联在导入时确认。' });
-  let proof = null;
+  let addition;
   let removal;
   if (input.action === 'add') {
     if (before.status === 'returned') throw new ApiFailure(409, 'RESERVATION_STATE_CONFLICT');
-    proof = await addBatchRooms(db, runtime, actor, before, { ...input, registerOnly: input.registerOnly || before.status === 'overdue' }, now);
+    addition = await addBatchRooms(db, runtime, actor, before, { ...input, registerOnly: input.registerOnly || before.status === 'overdue' }, now);
   } else {
     removal = await removeBatchRoom(db, actor, before, input, now);
   }
@@ -113,7 +116,7 @@ export async function editBatchRooms(db: ReservationTransaction, runtime: Runtim
   after.manualFallback ||= fallback;
   await db.updateTable('card_batch').set({ needs_review: after.needsReview, manual_fallback: after.manualFallback })
     .where('id', '=', id).execute();
-  const result = withCardRiskAudit(change(before, after, { manualFallback: fallback }), proof);
+  const result = withCardRiskAudit(change(before, after, { manualFallback: fallback, checkoutRoomIds: addition?.checkoutRoomIds ?? [] }), addition?.proof ?? null);
   if (removal) {
     result.protectedReason = removal.protectedReason;
     result.auditEventId = removal.protectedReason.eventId;

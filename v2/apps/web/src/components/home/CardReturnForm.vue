@@ -13,8 +13,8 @@ const remaining = computed(() => remainingCards(props.batch));
 const rooms = computed(() => departureRooms(props.batch));
 const depart = ref(false);
 const selectedLinks = ref(rooms.value.map(room => room.linkId));
-const result = computed(() => parseReturnForm(mode.value, amount.value, remaining.value, disabledInLock.value,
-  depart.value ? rooms.value.filter(room => selectedLinks.value.includes(room.linkId)).map(room => room.linkId) : undefined));
+const result = computed(() => parseReturnForm(mode.value, amount.value, props.batch, disabledInLock.value,
+  depart.value ? rooms.value.filter(room => selectedLinks.value.includes(room.linkId)) : undefined));
 
 function submit() {
   if (!props.disabled && result.value) emit('save', result.value);

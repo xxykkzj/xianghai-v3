@@ -199,13 +199,16 @@ describe('KEY-05 DEV-05 queued intent and result visibility boundaries',()=>{
    expect((await claimCommandOnce(handle.db,b.authorization,randomUUID(),true)).command?.id).toBe(fresh.command.id);
   }
  });
- it.each(['PENDING','CLAIMED'] as const)('DEV-05 停用桌位仅放行未领取的增制任务 (%s)',async state=>{
+ it.each([['PENDING','NEW'],['PENDING','COPY'],['CLAIMED','COPY']] as const)('DEV-05 停用桌位仅作废未领取的发卡命令 (%s %s)',async (state,kind)=>{
   const a=await fixture(),b={...a,...await pairedDesk(a.building)};
-  const seed=await issue(a,1);
-  await claimCommandOnce(handle.db,a.authorization,randomUUID(),true);
-  await report(a,seed.command.id,[physical()]);
-  const first=(await issue(a,1,2)).command;
-  expect(first.payload).toMatchObject({issueKind:'COPY'});
+  const version=kind==='COPY'?2:1;
+  if(kind==='COPY'){
+   const seed=await issue(a,1);
+   await claimCommandOnce(handle.db,a.authorization,randomUUID(),true);
+   await report(a,seed.command.id,[physical()]);
+  }
+  const first=(await issue(a,1,version)).command;
+  expect(first.payload).toMatchObject({issueKind:kind});
   if(state==='CLAIMED')expect((await claimCommandOnce(handle.db,a.authorization,randomUUID(),true)).command?.id).toBe(first.id);
   await handle.db.transaction().execute(db=>updateDesk(db,a.desk.id,admin,{
    name:a.desk.name,buildingIds:[a.building],staffIds:[actor],active:false,expectedVersion:a.desk.version,
@@ -214,7 +217,16 @@ describe('KEY-05 DEV-05 queued intent and result visibility boundaries',()=>{
   if(state==='CLAIMED'){
    await expect(issue(b,1,2)).rejects.toMatchObject({code:'COMMAND_ISSUE_PENDING'});
   }else{
-   const fresh=(await issue(b,1,2)).command;
+   const fresh=(await issue(b,1,version)).command;
+   await handle.db.transaction().execute(db=>updateDesk(db,a.desk.id,admin,{
+    name:a.desk.name,buildingIds:[a.building],staffIds:[actor],active:true,expectedVersion:a.desk.version+1,
+   }));
+   expect((await readOwnDeviceCommand(handle.db,actor,first.id)).command).toMatchObject({
+    state:'FAILED',claimedAt:null,businessError:'DEVICE_DESK_INACTIVE',
+   });
+   expect(await handle.db.selectFrom('audit_event').select('actor_id').where('entity_id','=',first.id)
+    .where('action','=','device.command.cancelled').execute()).toEqual([{actor_id:admin}]);
+   expect((await claimCommandOnce(handle.db,a.authorization,randomUUID(),true)).command).toBeNull();
    expect((await claimCommandOnce(handle.db,b.authorization,randomUUID(),true)).command?.id).toBe(fresh.id);
   }
  });

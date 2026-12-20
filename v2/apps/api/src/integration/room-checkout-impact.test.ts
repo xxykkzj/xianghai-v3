@@ -58,6 +58,7 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
   const result = await register(f.room, action);
   expect(result.statusCode, result.body).toBe(action === 'create' ? 201 : 200);
   expect(result.json()).toMatchObject({ batch: { needsReview: true, rooms: [{ stayId: null }] } });
+  expect(result.json()).not.toHaveProperty('checkoutWarning');
   expect((await intents(f.room))[0]).toMatchObject({ id: queued.id, state: 'PENDING' });
   expect((await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command).toBeNull();
   expect((await intents(f.room))[0]).toMatchObject({ id: queued.id, state: 'CANCELLED' });
@@ -73,7 +74,35 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
   const result = await register(f.room, action);
   expect(result.statusCode, result.body).toBe(action === 'create' ? 201 : 200);
   expect(result.json()).toMatchObject({ batch: { needsReview: true, rooms: [{ stayId: null }] } });
+  expect(CardBatchResponseSchema.parse(result.json()).checkoutWarning).toEqual({
+   roomIds: [f.room], message: '该房正在执行注销，刚做的卡可能已失效，请等注销完成后在必达重新制卡',
+  });
   expect((await intents(f.room))[0]!.state).toBe('CLAIMED');
+ });
+
+ it('注销已领取时仍核对旧卡，核对后可占房登记，回执保留制卡提示', async () => {
+  const f = await arrived(), d = await device(f.building);
+  await leave(f, undefined, d.desk.id);
+  const command = (await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command!;
+  expect(command.payload.kind).toBe('CHECKOUT');
+  await handle.db.updateTable('task').set({ status: 'DONE', completed_at: new Date(), completed_by: admin })
+   .where('room_id', '=', f.room).where('type', '=', 'CLEANING').execute();
+  const input = { ...batch, manualFallback: true, rooms: [{ roomId: f.room, gender: 'MALE' }] };
+  const key = randomUUID();
+  const risk = await write('/card-batches', input, key);
+  expect(risk.json()).toMatchObject({ code: 'CARD_RISK_CONFIRMATION_REQUIRED' });
+  const snapshot = risk.json<{ details: { cardRisk: { snapshot: string } } }>().details.cardRisk.snapshot;
+  const confirmed = { ...input, confirmCardRisk: { snapshot, confirmed: true } };
+  const result = await write('/card-batches', confirmed, key);
+  expect(result.statusCode, result.body).toBe(201);
+  expect(CardBatchResponseSchema.parse(result.json())).toMatchObject({
+   batch: { rooms: [{ roomId: f.room, canDepart: true }] }, checkoutWarning: { roomIds: [f.room] },
+  });
+  expect((await intents(f.room))[0]).toMatchObject({ state: 'CLAIMED', commandId: command.id });
+  await recordDeviceCommandResult(handle.db, d.authorization, command.id, randomUUID(),
+   { kind: 'CHECKOUT', outcome: 'SUCCESS', errorCode: null });
+  expect((await write('/card-batches', confirmed, key)).json()).toEqual(result.json());
+  expect((await register(f.room, 'create')).json()).not.toHaveProperty('checkoutWarning');
  });
 
  it.each(['create', 'add'] as const)('%s 过期补登记不影响今天排队或已领取的整房注销', async action => {
@@ -124,13 +153,13 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
   const queued = (await intents(f.room))[0]!;
   expect(queued.state).toBe('PENDING');
   const returns = '/card-batches/' + saved.id + '/returns';
-  expect((await write(returns, { count: 1 })).statusCode).toBe(200);
+  expect((await write(returns, { count: 1, expectedReturnedCount: 0 })).statusCode).toBe(200);
   expect((await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command).toBeNull();
   expect(await handle.db.selectFrom('device_command').select('business_error').where('id', '=', queued.commandId!)
    .executeTakeFirst()).toEqual({ business_error: 'ROOM_CHECKOUT_CONFIRMATION_STALE' });
   const preview = async () => RoomCheckoutPreviewSchema.parse((await read('/rooms/' + f.room + '/lock-checkout-preview')).json());
   expect((await preview()).impact.unboundCardCount).toBe(2);
-  expect((await write(returns, { count: 0, markedDisabledInLock: true })).statusCode).toBe(200);
+  expect((await write(returns, { count: 0, expectedReturnedCount: 1, markedDisabledInLock: true })).statusCode).toBe(200);
   expect((await preview()).impact.unboundCardCount).toBe(0);
  });
 });
