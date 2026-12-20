@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import PageHeader from '../components/ui/PageHeader.vue';
+import { ElDialog } from 'element-plus';
+import 'element-plus/theme-chalk/el-dialog.css';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
@@ -10,6 +12,7 @@ import {
 } from '@hms/contracts';
 import { request, RequestFailure, toFailure } from '../api';
 import { useSession } from '../stores/session';
+import { readMissingLockCodes, readOnlineDesk } from '../inventory/device-mode';
 import { useMutation, uploadBody } from '../inventory/mutation';
 import { todayInShanghai } from '../inventory/presentation';
 import MutationNotice from '../components/MutationNotice.vue';
@@ -20,7 +23,10 @@ const buildings = ref<Building[]>([]); const floors = ref<Floor[]>([]); const ty
 const buildingId = ref(''); const floorId = ref(''); const typeId = ref(''); const roomId = ref('');
 const roomDetail = shallowRef<RoomDetail | null>(null); const readFailure = shallowRef<RequestFailure | null>(null);
 const loading = ref(false); const newBuilding = ref(''); const newFloor = ref(''); const newFloorOrder = ref(0);
-const buildingForm = reactive({ name: '', keyMode: 'MANUAL' }); const floorForm = reactive({ name: '', sortOrder: 0 });
+const keyModeLabels: Record<Building['keyMode'], string> = { NONE: '无需房卡', MANUAL: '人工登记', DEVICE: '设备制卡（试点）' };
+const newBuildingKeyMode = ref<Building['keyMode']>('MANUAL');
+const buildingForm = reactive<{ name: string; keyMode: Building['keyMode'] }>({ name: '', keyMode: 'MANUAL' });
+const floorForm = reactive({ name: '', sortOrder: 0 });
 const typeForm = reactive({ name: '', defaultBedCount: 2, genderPolicy: 'ANY' as GenderPolicy, price: '' });
 const roomForm = reactive({ number: '', roomTypeId: '', kind: 'GUEST' as RoomKind, tags: '', lockCode: '', genderPolicyOverride: '', hasPosition: false, x: 0, y: 0, width: 12, height: 18, bedCount: '' });
 const beds = ref<{ id?: string; label: string }[]>([]);
@@ -29,6 +35,12 @@ const archiveTarget = shallowRef<{ kind: 'building' | 'floor' | 'roomType' | 'ro
 const selectedBuilding = computed(() => buildings.value.find((item) => item.id === buildingId.value));
 const selectedFloor = computed(() => floors.value.find((item) => item.id === floorId.value));
 const selectedType = computed(() => types.value.find((item) => item.id === typeId.value));
+const roomCheck = shallowRef<string[] | 'loading' | 'unavailable'>('loading');
+const deskCheck = ref<boolean | 'loading' | 'unavailable'>('loading');
+const checkRevision = ref(0);
+const confirmModeChange = ref(false);
+const deviceModeBlocked = computed(() => buildingForm.keyMode === 'DEVICE' &&
+  (typeof roomCheck.value === 'string' || roomCheck.value.length > 0));
 let catalogSequence = 0; let floorSequence = 0; let roomSequence = 0;
 let detailController: AbortController | null = null; let floorController: AbortController | null = null;
 const mutation = useMutation('catalog', {
@@ -41,9 +53,10 @@ const mutation = useMutation('catalog', {
   if (operation === 'building') {
     const saved = BuildingResponseSchema.parse(value).building;
     await loadCatalog(); if (!saved.archived) buildingId.value = saved.id;
-    newBuilding.value = '';
+    newBuilding.value = ''; newBuildingKeyMode.value = 'MANUAL';
   } else if (operation === 'floor') {
     const saved = FloorResponseSchema.parse(value).floor;
+    checkRevision.value++;
     await loadFloors(); if (!saved.archived) floorId.value = saved.id;
     newFloor.value = ''; planFile.value = null;
   } else if (operation === 'roomType') {
@@ -53,6 +66,7 @@ const mutation = useMutation('catalog', {
     fillType();
   } else {
     const saved = RoomResponseSchema.parse(value).room;
+    checkRevision.value++;
     await loadRooms(); roomId.value = saved.archived ? '' : saved.id;
     if (!saved.archived) { roomDetail.value = saved; fillRoom(saved); }
   }
@@ -124,8 +138,23 @@ function fillRoom(room: RoomDetail) {
   Object.assign(roomForm, { number: room.number, roomTypeId: room.roomTypeId ?? '', kind: room.kind, tags: room.tags.join('、'), lockCode: room.lockCode ?? '', genderPolicyOverride: room.genderPolicyOverride ?? '', hasPosition: room.position !== null, x: (room.position?.x ?? 0) * 100, y: (room.position?.y ?? 0) * 100, width: (room.position?.width ?? 0.12) * 100, height: (room.position?.height ?? 0.18) * 100, bedCount: '' });
   beds.value = room.beds.map((bed) => ({ ...bed }));
 }
-async function createBuilding() { const body = validated(CreateBuildingSchema, { name: newBuilding.value, keyMode: 'MANUAL' }); if (body) await mutation.submit('building', '/api/buildings', body); }
-async function saveBuilding() { if (!selectedBuilding.value) return; const body = validated(UpdateBuildingSchema, { ...buildingForm, expectedVersion: selectedBuilding.value.version }); if (body) await mutation.submit('building', `/api/buildings/${buildingId.value}`, body, 'PUT'); }
+async function createBuilding() {
+  if (newBuildingKeyMode.value === 'DEVICE') return;
+  const body = validated(CreateBuildingSchema, { name: newBuilding.value, keyMode: newBuildingKeyMode.value });
+  if (body) await mutation.submit('building', '/api/buildings', body);
+}
+async function saveBuilding(confirmed = false) {
+  const building = selectedBuilding.value;
+  if (!building || deviceModeBlocked.value || mutation.blocked.value) return;
+  const body = validated(UpdateBuildingSchema, { ...buildingForm, expectedVersion: building.version });
+  if (!body) return;
+  if (!confirmed && body.keyMode !== building.keyMode && (body.keyMode === 'DEVICE' || building.keyMode === 'DEVICE')) {
+    confirmModeChange.value = true;
+    return;
+  }
+  confirmModeChange.value = false;
+  await mutation.submit('building', `/api/buildings/${building.id}`, body, 'PUT');
+}
 async function createFloor() { const body = validated(CreateFloorSchema, { buildingId: buildingId.value, name: newFloor.value, sortOrder: newFloorOrder.value }); if (body) await mutation.submit('floor', '/api/floors', body); }
 async function saveFloor() { if (!selectedFloor.value) return; const body = validated(UpdateFloorSchema, { ...floorForm, buildingId: buildingId.value, expectedVersion: selectedFloor.value.version }); if (body) await mutation.submit('floor', `/api/floors/${floorId.value}`, body, 'PUT'); }
 async function saveType() {
@@ -149,6 +178,23 @@ async function savePlan() {
 function choosePlan(event: Event) { const input = event.target; if (input instanceof HTMLInputElement) planFile.value = input.files?.[0] ?? null; }
 async function archive() { const target = archiveTarget.value; if (!target) return; const resource = { building: 'buildings', floor: 'floors', roomType: 'room-types', room: 'rooms' }[target.kind]; await mutation.submit(target.kind, `/api/${resource}/${target.id}/archive`, { expectedVersion: target.version }); }
 watch(buildingId, () => { fillBuilding(); void loadFloors(); });
+watch([() => selectedBuilding.value?.id, () => buildingForm.keyMode, checkRevision], ([id, mode], _, onCleanup) => {
+  confirmModeChange.value = false;
+  roomCheck.value = 'loading';
+  deskCheck.value = 'loading';
+  if (!id || mode !== 'DEVICE') return;
+  const controller = new AbortController();
+  const { signal } = controller;
+  onCleanup(() => controller.abort());
+  void readMissingLockCodes(id, signal).then(
+    missing => { if (!signal.aborted) roomCheck.value = missing; },
+    () => { if (!signal.aborted) roomCheck.value = 'unavailable'; },
+  );
+  void readOnlineDesk(id, signal).then(
+    online => { if (!signal.aborted) deskCheck.value = online; },
+    () => { if (!signal.aborted) deskCheck.value = 'unavailable'; },
+  );
+}, { immediate: true });
 watch(floorId, () => { fillFloor(); void loadRooms(); });
 watch(typeId, fillType); watch(roomId, loadDetail);
 onMounted(loadCatalog);
@@ -163,9 +209,42 @@ onBeforeUnmount(() => { ++catalogSequence; ++floorSequence; ++roomSequence; floo
     <div v-if="archiveTarget" class="confirm-panel"><p>确认归档「{{ archiveTarget.name }}」？归档后不再用于新安排，历史保留。同名或同号新建会生成新的对象编号，不继承旧床位与历史。</p><el-button :disabled="mutation.blocked.value" type="primary" @click="archive">确认归档</el-button><el-button @click="archiveTarget = null">暂不归档</el-button></div>
     <div v-if="session.has('inventory.manage')" class="inventory-panels">
       <section class="inventory-panel"><h2>楼栋与楼层</h2>
-        <form class="inventory-form inline-form" @submit.prevent="createBuilding"><fieldset :disabled="mutation.blocked.value"><label>新楼栋名称<input v-model="newBuilding" required maxlength="100" aria-label="新楼栋名称" /></label><el-button native-type="submit">新增楼栋</el-button></fieldset></form>
+        <form class="inventory-form inline-form" @submit.prevent="createBuilding">
+          <fieldset :disabled="mutation.blocked.value">
+            <label>新楼栋名称<input v-model="newBuilding" required maxlength="100" aria-label="新楼栋名称" /></label>
+            <label>新楼栋房卡模式
+              <select v-model="newBuildingKeyMode" aria-describedby="new-building-device-hint">
+                <option v-for="(label, mode) in keyModeLabels" :key="mode" :value="mode" :disabled="mode === 'DEVICE'">{{ label }}</option>
+              </select>
+            </label>
+            <small id="new-building-device-hint">先建楼栋、填门锁代号，再切换</small>
+            <el-button native-type="submit">新增楼栋</el-button>
+          </fieldset>
+        </form>
         <label>管理楼栋<select v-model="buildingId" aria-label="管理楼栋"><option v-if="!buildings.length" value="">暂无楼栋</option><option v-for="building in buildings" :key="building.id" :value="building.id">{{ building.name }}</option></select></label>
-        <form v-if="selectedBuilding" class="inventory-form" @submit.prevent="saveBuilding"><fieldset :disabled="mutation.blocked.value"><label>楼栋名称<input v-model="buildingForm.name" required maxlength="100" /></label><label>房卡模式<select v-model="buildingForm.keyMode"><option value="NONE">无需房卡</option><option value="MANUAL">人工登记</option><option value="DEVICE" disabled>设备制卡（后续启用）</option></select></label><div class="form-actions"><el-button native-type="submit">保存楼栋</el-button><el-button @click="archiveTarget = { kind: 'building', ...selectedBuilding }">归档楼栋</el-button></div></fieldset></form>
+        <form v-if="selectedBuilding" class="inventory-form" @submit.prevent="saveBuilding()">
+          <fieldset :disabled="mutation.blocked.value">
+            <label>楼栋名称<input v-model="buildingForm.name" required maxlength="100" /></label>
+            <label>房卡模式
+              <select v-model="buildingForm.keyMode">
+                <option v-for="(label, mode) in keyModeLabels" :key="mode" :value="mode">{{ label }}</option>
+              </select>
+            </label>
+            <div v-if="buildingForm.keyMode === 'DEVICE'">
+              <div role="status">
+                <p v-if="roomCheck === 'loading'">正在核对本楼栋的客房门锁代号…</p>
+                <p v-else-if="roomCheck === 'unavailable'">无法核对客房门锁代号，请重新核对后保存。</p>
+                <p v-else>未填门锁代号的客房 {{ roomCheck.length }} 间<span v-if="roomCheck.length">（{{ roomCheck.slice(0, 5).join('、') }}{{ roomCheck.length > 5 ? '等' : '' }}），请补齐后保存。</span></p>
+                <p v-if="deskCheck === 'loading'" class="muted">正在核对桌位在线状态…</p>
+                <p v-else-if="deskCheck === 'unavailable'" class="muted">暂时无法核对桌位在线状态。</p>
+                <p v-else-if="deskCheck" class="muted">已有启用且在线的桌位覆盖本楼栋。</p>
+                <p v-else class="muted">暂无启用且在线的桌位覆盖本楼栋。</p>
+              </div>
+              <el-button v-if="roomCheck === 'unavailable' || deskCheck === 'unavailable' || deskCheck === false" @click="checkRevision++">重新核对</el-button>
+            </div>
+            <div class="form-actions"><el-button native-type="submit" :disabled="deviceModeBlocked">保存楼栋</el-button><el-button @click="archiveTarget = { kind: 'building', ...selectedBuilding }">归档楼栋</el-button></div>
+          </fieldset>
+        </form>
         <template v-if="selectedBuilding"><hr /><form class="inventory-form" @submit.prevent="createFloor"><fieldset :disabled="mutation.blocked.value"><label>新楼层名称<input v-model="newFloor" required maxlength="100" /></label><label>新楼层顺序<input v-model.number="newFloorOrder" type="number" min="-1000" max="1000" /></label><el-button native-type="submit">新增楼层</el-button></fieldset></form>
           <label>管理楼层<select v-model="floorId" aria-label="管理楼层"><option v-if="!floors.length" value="">暂无楼层</option><option v-for="floor in floors" :key="floor.id" :value="floor.id">{{ floor.name }}</option></select></label>
           <form v-if="selectedFloor" class="inventory-form" @submit.prevent="saveFloor"><fieldset :disabled="mutation.blocked.value"><label>楼层名称<input v-model="floorForm.name" required maxlength="100" /></label><label>楼层顺序<input v-model.number="floorForm.sortOrder" type="number" min="-1000" max="1000" /></label><div class="form-actions"><el-button native-type="submit">保存楼层</el-button><el-button @click="archiveTarget = { kind: 'floor', ...selectedFloor }">归档楼层</el-button></div></fieldset></form>
@@ -185,5 +264,14 @@ onBeforeUnmount(() => { ++catalogSequence; ++floorSequence; ++roomSequence; floo
         <form v-if="roomDetail?.kind === 'GUEST'" class="inventory-form beds-form" @submit.prevent="saveBeds"><fieldset :disabled="mutation.blocked.value"><legend>逐床维护 · {{ beds.length }} 张床</legend><p class="muted">床号改名保留原床位。删除仍被占用的床位会被服务器拒绝。</p><div v-for="(bed, index) in beds" :key="bed.id ?? `new-${index}`" class="bed-row"><label>床位编号<input v-model="bed.label" required maxlength="100" aria-label="床位编号" /></label><el-button :aria-label="`移除第 ${index + 1} 张床`" @click="beds.splice(index, 1)">移除</el-button></div><div class="form-actions"><el-button :disabled="beds.length >= 100" @click="beds.push({ label: `${beds.length + 1}` })">添加床位</el-button><el-button native-type="submit" type="primary">保存床位</el-button></div></fieldset></form>
       </section>
     </div>
+    <ElDialog v-model="confirmModeChange" title="确认切换房卡模式" width="min(440px, 94vw)">
+      <p>将「{{ selectedBuilding?.name }}」的房卡模式切换为{{ keyModeLabels[buildingForm.keyMode] }}？</p>
+      <p v-if="buildingForm.keyMode === 'DEVICE'">切回人工登记时，系统会取消未领取的设备命令。</p>
+      <p v-else>切换后，系统会取消未领取的设备命令。</p>
+      <template #footer>
+        <el-button @click="confirmModeChange = false">取消</el-button>
+        <el-button type="primary" :disabled="deviceModeBlocked || mutation.blocked.value" @click="saveBuilding(true)">确认切换</el-button>
+      </template>
+    </ElDialog>
   </section>
 </template>

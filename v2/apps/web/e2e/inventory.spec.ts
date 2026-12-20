@@ -1,6 +1,6 @@
 import { expectSignedIn } from './helpers/session.js';
 import { expect, test, type Page } from '@playwright/test';
-import { RoomResponseSchema } from '@hms/contracts';
+import { BuildingResponseSchema, FloorResponseSchema, RoomResponseSchema, SessionResponseSchema } from '@hms/contracts';
 
 const buildingA = '10000000-0000-4000-8000-000000000001';
 const floorA1 = '20000000-0000-4000-8000-000000000001';
@@ -301,7 +301,6 @@ test('INV-01 INV-02 R1：新增房型与楼层，重复编号拒绝及归档后�
 
 test('INV-01 INV-G：真实 Excel 校验、提交丢响应同键恢复和重复房号行错误', async ({ page }) => {
   const { createSyntheticInventoryWorkbook } = await import('../../../packages/domain/test/helpers/inventory-workbook.js');
-  const { SessionResponseSchema, RoomResponseSchema } = await import('@hms/contracts');
   const number = `导入演练-${test.info().project.name}`;
   const bytes = await createSyntheticInventoryWorkbook([{ buildingName: '合成演练A楼', floorName: '1层', roomTypeName: '合成单人房', number, kind: 'GUEST', bedCount: 2, genderPolicyOverride: null, lockCode: null, tags: ['合成导入'], position: null }]);
   await login(page); await page.goto('/inventory/import');
@@ -333,4 +332,75 @@ test('INV-01 INV-G：真实 Excel 校验、提交丢响应同键恢复和重复�
   const session = SessionResponseSchema.parse(await (await page.request.get('/api/session')).json());
   const response = await page.request.post(`/api/rooms/${roomId}/archive`, { headers: { Origin: new URL(page.url()).origin, 'x-csrf-token': session.csrfToken, 'idempotency-key': crypto.randomUUID() }, data: { expectedVersion: current.room.version } });
   expect(response.ok()).toBe(true);
+});
+
+test('KEY-01 T19：补齐跨楼层的门锁代号后可切换设备模式', async ({ page }, info) => {
+  await login(page);
+  await page.goto('/inventory');
+  const newMode = page.getByLabel('新楼栋房卡模式', { exact: true });
+  await expect(newMode.locator('option[value="DEVICE"]')).toBeDisabled();
+  await expect(page.getByText('先建楼栋、填门锁代号，再切换', { exact: true })).toBeVisible();
+  const buildingName = `合成设备试点楼-${info.project.name}`;
+  await page.getByLabel('新楼栋名称').fill(buildingName);
+  await page.getByRole('button', { name: '新增楼栋', exact: true }).click();
+  const buildings = page.getByLabel('管理楼栋');
+  await expect(buildings.locator('option:checked')).toHaveText(buildingName);
+  const buildingId = await buildings.inputValue();
+
+  const session = SessionResponseSchema.parse(await (await page.request.get('/api/session')).json());
+  async function post(path: string, data: object): Promise<unknown> {
+    const response = await page.request.post(`/api${path}`, {
+      data, headers: { origin: new URL(page.url()).origin, 'x-csrf-token': session.csrfToken, 'idempotency-key': crypto.randomUUID() },
+    });
+    expect(response.ok(), `${path}: ${response.status()}`).toBe(true);
+    return response.json();
+  }
+  const firstFloor = FloorResponseSchema.parse(await post('/floors', { buildingId, name: '1层', sortOrder: 1 })).floor;
+  const secondFloor = FloorResponseSchema.parse(await post('/floors', { buildingId, name: '2层', sortOrder: 2 })).floor;
+  const { room: seedRoom } = RoomResponseSchema.parse(await (await page.request.get(`/api/rooms/${roomA101}`)).json());
+  const roomInput = { buildingId, kind: 'GUEST', roomTypeId: seedRoom.roomTypeId, tags: [], position: null, genderPolicyOverride: null };
+  const firstRoom = RoomResponseSchema.parse(await post('/rooms', { ...roomInput, floorId: firstFloor.id, number: '101', lockCode: 'PILOT-101' })).room;
+  const secondRoom = RoomResponseSchema.parse(await post('/rooms', { ...roomInput, floorId: secondFloor.id, number: '201', lockCode: null })).room;
+
+  await page.goto(`/inventory?building=${buildingId}`);
+  const floors = page.getByLabel('管理楼层');
+  await expect(floors).toHaveValue(firstFloor.id);
+  const mode = page.getByLabel('房卡模式', { exact: true });
+  const saveBuilding = page.getByRole('button', { name: '保存楼栋', exact: true });
+  const roomCheck = page.getByRole('status').filter({ hasText: '未填门锁代号的客房' });
+  await mode.selectOption({ label: '设备制卡（试点）' });
+  await expect(roomCheck).toContainText('未填门锁代号的客房 1 间（201）');
+  await expect(roomCheck).toContainText('暂无启用且在线的桌位覆盖本楼栋。');
+  await expect(saveBuilding).toBeDisabled();
+  await page.screenshot({ path: `.runtime/ui-shots/inventory-device-mode-before-${info.project.name}.png`, fullPage: true });
+
+  await floors.selectOption(secondFloor.id);
+  await page.getByLabel('管理房间').selectOption(secondRoom.id);
+  const lockCode = page.getByLabel('门锁编码', { exact: true });
+  await lockCode.fill('PILOT-201');
+  const roomSaved = page.waitForResponse(response => response.url().endsWith(`/api/rooms/${secondRoom.id}`) && response.request().method() === 'PUT');
+  await page.getByRole('button', { name: '保存房间', exact: true }).click();
+  const updatedRoom = RoomResponseSchema.parse(await (await roomSaved).json()).room;
+  expect(updatedRoom.lockCode).toBe('PILOT-201');
+  await expect(roomCheck).toContainText('未填门锁代号的客房 0 间');
+  await expect(roomCheck).toContainText('暂无启用且在线的桌位覆盖本楼栋。');
+  await expect(saveBuilding).toBeEnabled();
+  await saveBuilding.click();
+  const confirmation = page.getByRole('dialog', { name: '确认切换房卡模式' });
+  await expect(confirmation).toContainText('切回人工登记时，系统会取消未领取的设备命令。');
+  const buildingSaved = page.waitForResponse(response => response.url().endsWith(`/api/buildings/${buildingId}`) && response.request().method() === 'PUT');
+  await confirmation.getByRole('button', { name: '确认切换', exact: true }).click();
+  const savedBuilding = BuildingResponseSchema.parse(await (await buildingSaved).json()).building;
+  expect(savedBuilding.keyMode).toBe('DEVICE');
+  await expect(confirmation).toBeHidden();
+  await expect(saveBuilding).toBeEnabled();
+  await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible();
+  await expect(mode).toHaveValue('DEVICE');
+  await page.screenshot({ path: `.runtime/ui-shots/inventory-device-mode-after-${info.project.name}.png`, fullPage: true });
+
+  await post(`/rooms/${firstRoom.id}/archive`, { expectedVersion: firstRoom.version });
+  await post(`/rooms/${secondRoom.id}/archive`, { expectedVersion: updatedRoom.version });
+  await post(`/floors/${firstFloor.id}/archive`, { expectedVersion: firstFloor.version });
+  await post(`/floors/${secondFloor.id}/archive`, { expectedVersion: secondFloor.version });
+  await post(`/buildings/${buildingId}/archive`, { expectedVersion: savedBuilding.version });
 });
