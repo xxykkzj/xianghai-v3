@@ -11,7 +11,7 @@ import { dateInterval } from './reservation-common.js';
 import { ApiFailure } from './errors.js';
 import { requireVersion } from './inventory-common.js';
 import { blacklistMatches, isBlacklistCleared } from './reservation-read.js';
-import { requireCardsReturned } from './reservation-locks.js';
+import { requireCardsReturned, requireLedgerClearance, withRoomClearance } from './reservation-locks.js';
 import { actualOpen, appendStayEvent, cleaningForDeparture, closedRange, finishStayOperation, lockStayContext, occurrenceAt, stayClock, pending, requireActualSpace, selectStay, syncStayHolds, type StayRow } from './stay-common.js';
 import { requireStayCardReady } from './stay-cards.js';
 export async function checkInStays(db:ReservationTransaction,id:string,actor:string,input:z.infer<typeof CheckInSchema>,now?:Date):Promise<ReservationChange>{
@@ -30,13 +30,18 @@ export async function checkInStays(db:ReservationTransaction,id:string,actor:str
  prepareStayReasons(db,actor,input);
  const risk=await requireCardRiskConfirmation(db,'CHECK_IN',{id,...cardRiskIntent(input)},selections.map(({stay})=>({roomId:stay.room_id,during:dateInterval(stay.during),normalStayId:stay.id,actualFrom:at})),input.cardRiskConfirmation);
  if(input.occurrence.kind==='NOW')await cancelPendingRoomCheckouts(db,selections.map(s=>s.stay.room_id));
+ return withCardRiskAudit(await recordCheckIn(db,id,actor,selections,input.occurrence,at,now),risk);
+}
+
+export async function recordCheckIn(db: ReservationTransaction, id: string, actor: string,
+ selections: ReturnType<typeof selectStay>[], occurrence: z.infer<typeof CheckInSchema>['occurrence'], at: Date, now: Date) {
  for(const {stay,occupants} of selections){
   if(occupants.length)await db.updateTable('room_stay_occupant').set({actual_check_in_at:at,actual_check_out_at:null,version:sql<number>`version+1`,updated_at:now}).where('id','in',occupants.map(o=>o.id)).execute();
   await db.updateTable('room_stay').set({status:'IN_HOUSE',actual_check_in_at:stay.actual_check_in_at&&stay.actual_check_in_at<at?stay.actual_check_in_at:at,actual_check_out_at:null,capacity_retained:false,capacity_retention_event_id:null,version:sql<number>`version+1`,updated_at:now}).where('id','=',stay.id).execute();
-  if(occupants.length)for(const o of occupants)await appendStayEvent(db,stay.id,'CHECKED_IN',actor,at,{occurrence:input.occurrence.kind},o.id);
+  if(occupants.length)for(const o of occupants)await appendStayEvent(db,stay.id,'CHECKED_IN',actor,at,{occurrence:occurrence.kind},o.id);
   else await appendStayEvent(db,stay.id,'CHECKED_IN',actor,at,{mode:'ROOM_BLOCK'});
  }
- return withCardRiskAudit(await finishStayOperation(db,id,'CHECKED_IN',actor,at,selections.map(s=>s.stay.id),selections.flatMap(s=>s.occupants.map(o=>o.id)),[],input.occurrence.kind==='BACKFILL'?input.occurrence.reason:null),risk);
+ return finishStayOperation(db,id,'CHECKED_IN',actor,at,selections.map(s=>s.stay.id),selections.flatMap(s=>s.occupants.map(o=>o.id)),[],occurrence.kind==='BACKFILL'?occurrence.reason:null);
 }
 async function markReturnRequired(db:ReservationTransaction,stay:StayRow,cardIds:string[]|null,at:Date){
  const cards=await db.selectFrom('key_card').selectAll().where('room_stay_id','=',stay.id).where('state','in',['ISSUED','LOST']).orderBy('id').forUpdate().execute();
@@ -45,9 +50,13 @@ async function markReturnRequired(db:ReservationTransaction,stay:StayRow,cardIds
  if(ids.length)await db.updateTable('key_card').set({return_required_at:at,return_reason:'CHECKOUT',version:sql<number>`version+1`,updated_at:new Date()}).where('id','in',ids).execute();
 }
 /** Used by manual commands and optional overdue processing; actual people and room capacity stay distinct. */
-export async function checkOutStays(db:ReservationTransaction,id:string,actor:string|null,input:z.infer<typeof CheckOutSchema>,now?:Date):Promise<ReservationChange>{
+export async function checkOutStays(db:ReservationTransaction,id:string,actor:string|null,input:z.infer<typeof CheckOutSchema>,now?:Date,
+ options?:{departingBatchId:string}):Promise<ReservationChange>{
  const context=await lockStayContext(db,id,input.expectedVersion);now=await stayClock(db,now);const at=occurrenceAt(input.occurrence,now);const day=businessDateAt(at);
  const selections=input.selections.map(s=>({...selectStay(context,s,'CHECK_OUT'),input:s}));
+ const cleared = await requireLedgerClearance(db, selections.map(s => s.stay.id),
+   selections.filter(s => actor && s.input.scope === 'ROOM' && s.input.confirmRoomCardsCleared).map(s => s.stay.id),
+   options?.departingBatchId);
  prepareStayReasons(db,actor,input);
  const departures:{roomId:string;eventId:string}[]=[];
  for(const {stay,occupants,input:selection} of selections){
@@ -83,7 +92,7 @@ export async function checkOutStays(db:ReservationTransaction,id:string,actor:st
   await syncStayHolds(db,stay.id);await markReturnRequired(db,stay,whole||last?null:selection.returnCardIds,at);
  }
  await afterActualDeparture(db,{departures,actorId:actor,occurrenceKind:input.occurrence.kind,...(input.deviceCheckouts?{deviceCheckouts:input.deviceCheckouts}:{})});
- return finishStayOperation(db,id,'CHECKED_OUT',actor,at,selections.map(s=>s.stay.id),selections.flatMap(s=>s.occupants.map(o=>o.id)),[],input.occurrence.kind==='BACKFILL'?input.occurrence.reason:null);
+ return withRoomClearance(await finishStayOperation(db,id,'CHECKED_OUT',actor,at,selections.map(s=>s.stay.id),selections.flatMap(s=>s.occupants.map(o=>o.id)),[],input.occurrence.kind==='BACKFILL'?input.occurrence.reason:null), cleared);
 }
 export async function markUnusedStay(db:ReservationTransaction,id:string,stayId:string,actor:string,input:z.input<typeof MarkStayUnusedSchema>,now?:Date):Promise<ReservationChange>{
  const context=await lockStayContext(db,id,input.expectedVersion);now=await stayClock(db,now);const at=occurrenceAt(input.occurrence,now);const stay=context.stays.find(s=>s.id===stayId);if(!stay)throw new ApiFailure(404,'NOT_FOUND');
@@ -93,12 +102,13 @@ export async function markUnusedStay(db:ReservationTransaction,id:string,stayId:
  const successors=await db.selectFrom('room_stay').select('id').where('previous_stay_id','=',stayId).where('actual_check_in_at','is not',null).execute();
  if(rows.some(o=>o.release_kind==='MOVED')||successors.length)throw new ApiFailure(409,'STAY_HISTORY_CONFLICT');
  if((stay.actual_check_in_at&&stay.actual_check_in_at>at)||(stay.actual_check_out_at&&stay.actual_check_out_at>at)||rows.some(o=>(o.actual_check_in_at&&o.actual_check_in_at>at)||(o.actual_check_out_at&&o.actual_check_out_at>at)))throw new ApiFailure(409,'STAY_OCCURRENCE_INVALID');
- await requireCardsReturned(db,[stayId]);if(!input.reason.trim())throw new ApiFailure(400,'VALIDATION_ERROR');prepareStayReasons(db,actor,input);const reason=protectedStayReasonText;
+ const cleared = await requireCardsReturned(db,[stayId],input.confirmRoomCardsCleared ? [stayId] : []);
+ if(!input.reason.trim())throw new ApiFailure(400,'VALIDATION_ERROR');prepareStayReasons(db,actor,input);const reason=protectedStayReasonText;
  for(const o of rows){
   await db.updateTable('room_stay_occupant').set({active:false,actual_check_out_at:o.actual_check_in_at?(o.actual_check_out_at??at):null,release_kind:'UNUSED',release_reason:reason,version:sql<number>`version+1`,updated_at:now}).where('id','=',o.id).execute();
   await appendStayEvent(db,stayId,'UNUSED',actor,at,{...stayReasonDetails(db,actor),previousState:stay.status},o.id);
  }
  await db.updateTable('room_stay').set({status:'UNUSED',release_kind:'UNUSED',release_reason:reason,actual_check_out_at:stay.actual_check_in_at?(stay.actual_check_out_at??at):null,capacity_retained:false,capacity_retention_event_id:null,version:sql<number>`version+1`,updated_at:now}).where('id','=',stayId).execute();
  await appendStayEvent(db,stayId,'UNUSED',actor,at,{...stayReasonDetails(db,actor),previousState:stay.status});await syncStayHolds(db,stayId);
- return finishStayOperation(db,id,'STAY_UNUSED',actor,at,[stayId],rows.map(o=>o.id),[],reason);
+ return withRoomClearance(await finishStayOperation(db,id,'STAY_UNUSED',actor,at,[stayId],rows.map(o=>o.id),[],reason), cleared);
 }

@@ -41,7 +41,7 @@ const uuidFields = fieldNames([
 ]);
 const uuidArrayFields = fieldNames([
   'cardIds', 'cancelledCommandIds',
-  'buildingIds', 'staffIds', 'recipientStaffIds', 'roomIds', 'stayIds', 'occupantIds', 'memberIds', 'personIds', 'rowIds',
+  'buildingIds', 'staffIds', 'recipientStaffIds', 'roomIds', 'confirmedRoomIds', 'stayIds', 'occupantIds', 'memberIds', 'personIds', 'rowIds',
   'affectedStayIds', 'affectedOccupantIds', 'createdStayIds', 'replacedStayIds', 'addedStayIds',
   'removedStayIds', 'removedMemberIds', 'cancelledMemberIds', 'retainedStayIds', 'retainedCapacityStayIds',
   'restoredStayIds', 'restoredOccupantIds', 'matchIds', 'invalidRecipientStaffIds',

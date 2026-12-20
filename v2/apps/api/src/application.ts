@@ -23,6 +23,7 @@ import helmet from '@fastify/helmet';
 import { RUNTIME, createRuntime, type RuntimeOptions } from './runtime.js';
 import { InventoryImportController } from './inventory-import-controller.js';
 import { StayController } from './stay-controller.js';
+import { LedgerController } from './ledger-controller.js';
 import { ReservationController } from './reservation-controller.js';
 import { InventoryController } from './inventory-controller.js';
 import { INVENTORY_FACTS, type InventoryFactsSource } from './inventory-facts.js';
@@ -31,7 +32,7 @@ import { FoundationController } from './controllers.js';
 import { AccessGuard } from './guard.js';
 import { ApiErrorFilter } from './error-filter.js';
 import { assertControllerPolicies } from './policy.js';
-export const productionControllers = [AccountController,UatPasswordController, PeopleController,BlacklistController,DeviceMoveController,RoomCheckoutController, DeviceCommandController, DeviceController, BridgeController, ReportController, ApprovalController, NotificationController, DingTalkController, HousekeepingController, MiniHousekeepingController, WechatController, MiniIdentityController, TeamController, FoundationController, InventoryController, InventoryImportController, ReservationController, StayController];
+export const productionControllers = [AccountController,UatPasswordController, PeopleController,BlacklistController,DeviceMoveController,RoomCheckoutController, DeviceCommandController, DeviceController, BridgeController, ReportController, ApprovalController, NotificationController, DingTalkController, HousekeepingController, MiniHousekeepingController, WechatController, MiniIdentityController, TeamController, FoundationController, InventoryController, InventoryImportController, LedgerController, ReservationController, StayController];
 export interface ApplicationOptions extends RuntimeOptions { inventoryFacts?: InventoryFactsSource; controllers?: Type<unknown>[]; providers?: Provider[] }
 export async function createApplication(options: ApplicationOptions) {
   const controllers = [...productionControllers, ...(options.controllers ?? [])];

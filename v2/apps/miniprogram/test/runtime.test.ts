@@ -59,9 +59,11 @@ describe('HK-03 STAY-09 native confirmation and operation recovery',()=>{
     };
     await op.run(completePath, original, okSchema, { title: '确认', message: '合成楼和房间' }, taskResponse.task.room);
     const key = op.pending;
+    expect(key).toBe(p.requests[0]?.headers['idempotency-key']);
     expect(JSON.parse(p.values.get('task')!)).toEqual({ key, action: 'complete', roomNumber: '101', buildingName: '合成楼', at: expect.any(String), expectedVersion: 4 });
     const accepted: unknown[] = [];
     const restored = openTask(api, value => { accepted.push(value); });
+    expect(restored.pending).toBe(key);
     expect(restored.roomLabel).toBe('合成楼 101');
     await restored.reconcile();
     expect(p.requests[1]).toMatchObject({ method: 'GET', url: 'https://synthetic.example.test' + taskPath + '/operations/' + key });
@@ -82,6 +84,7 @@ describe('HK-03 STAY-09 native confirmation and operation recovery',()=>{
       return { promise: Promise.resolve({ statusCode: 200, data }), cancel() {} };
     };
     const restored = openTask(api, () => { throw new Error('unexpected success'); });
+    expect(restored.pending).toBe(key);
     await restored.reconcile();
     expect(p.requests.map(request => request.method)).toEqual(['GET', 'POST']);
     expect(p.requests[1]).toMatchObject({ url: 'https://synthetic.example.test' + taskPath + '/operations/' + key + '/abandon', headers: { 'idempotency-key': key } });

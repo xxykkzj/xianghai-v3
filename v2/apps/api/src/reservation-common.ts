@@ -32,6 +32,10 @@ export function requirePersonalData(runtime: Runtime) {
 }
 export interface ReservationChange extends Outcome { entityType: string; entityId: string; audit: JsonValue; notify?: boolean; recordAudit?: boolean; auditEventId?:string; protectedReason?: { eventId:string; envelope:EncryptedDraftPayload } }
 const abandonedCardOperation = 'reservation.card.abandoned';
+function isCardRiskRefusal({ status, body }: Outcome) {
+  return status === 409 && body !== null && typeof body === 'object'
+    && !Array.isArray(body) && (body['code'] === 'CARD_RISK_CONFIRMATION_REQUIRED' || body['code'] === 'CARD_RISK_CONFIRMATION_STALE');
+}
 function concurrentReservationFailure(error: unknown): ApiFailure | undefined {
   return error instanceof pg.DatabaseError && (error.code === '40P01' || error.code === '40001')
     ? new ApiFailure(409, 'RESERVATION_CONCURRENT_WRITE') : undefined;
@@ -64,11 +68,16 @@ export async function reservationWrite(runtime: Runtime, request: FastifyRequest
     const actor = await authenticate(db, request);
     if (!capabilitiesForRoles(actor.roles).includes(capability)) throw new ApiFailure(403, 'FORBIDDEN');
     const previous = await db.selectFrom('idempotency').select(['operation','request_hash','response','status_code']).where('actor_id', '=', actorId).where('key', '=', key).where('operation', 'like', 'reservation.%').executeTakeFirst();
-    if (previous?.operation === abandonedCardOperation && operation.startsWith('reservation.card.')) return { status: previous.status_code, body: previous.response };
+    if (previous?.operation === abandonedCardOperation && (operation.startsWith('reservation.card.') || operation.startsWith('reservation.ledger.'))) {
+      return { status: previous.status_code, body: previous.response };
+    }
     if (previous && previous.operation !== operation) throw new ApiFailure(409, 'IDEMPOTENCY_CONFLICT');
     if (operation.startsWith('reservation.draft.saved:')) requirePersonalData(runtime);
+    const ledgerConfirmation = operation.startsWith('reservation.ledger.') && input && typeof input === 'object' && 'confirmCardRisk' in input;
+    // 只允许补交风险确认，业务字段仍由原幂等指纹约束。
+    const intent = ledgerConfirmation ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'confirmCardRisk')) : input;
     // Preserve a pre-key receipt only when its original fingerprint exactly matches this unchanged request.
-    const originalHash=requestHash(input),fingerprint=previous?.request_hash===originalHash?input:runtime.personalData?{digest:runtime.personalData.fingerprintRequest(originalHash)}:input;
+    const originalHash=requestHash(intent),fingerprint=previous?.request_hash===originalHash?intent:runtime.personalData?{digest:runtime.personalData.fingerprintRequest(originalHash)}:intent;
     const outcome=await idempotent(db, actorId, operation, key, fingerprint, async () => {
       await sql`savepoint reservation_write`.execute(db);
       try {
@@ -99,7 +108,7 @@ export async function reservationWrite(runtime: Runtime, request: FastifyRequest
         await sql`release savepoint reservation_write`.execute(db);
         return { status: failure.status, body: asJson(createApiError(failure.code, request.id, failure.details)) };
       }
-    });
+    }, ledgerConfirmation ? isCardRiskRefusal : undefined);
     return outcome.status<400?{...outcome,body:await safeSuccessfulResponse(db,runtime,actorId,outcome.body)}:outcome;
   }).catch((error: unknown) => {
     // For a begun transaction, Kysely awaits full rollback before rethrowing a
@@ -120,7 +129,15 @@ export async function operationReceipt(runtime: Runtime, request: FastifyRequest
     await (abandonCard ? staff.forUpdate() : staff.forShare()).execute();
     const actor = await authenticate(db, request);
     if (!capabilitiesForRoles(actor.roles).includes('reservations.manage')) throw new ApiFailure(403, 'FORBIDDEN');
-    const receipt = await db.selectFrom('idempotency').select(['response', 'status_code']).where('actor_id', '=', actorId).where('key', '=', key).where('operation', 'like', 'reservation.%').executeTakeFirst();
+    const receipt = await db.selectFrom('idempotency').select(['operation', 'response', 'status_code']).where('actor_id', '=', actorId).where('key', '=', key).where('operation', 'like', 'reservation.%').executeTakeFirst();
+    if (abandonCard && receipt?.operation.startsWith('reservation.ledger.')
+      && isCardRiskRefusal({ status: receipt.status_code, body: receipt.response })) {
+      // Seal the provisional receipt under the same actor lock as a late confirmation.
+      const body = asJson(createApiError('OPERATION_ABANDONED', request.id));
+      await db.updateTable('idempotency').set({ status_code: 409, response: body })
+        .where('actor_id', '=', actorId).where('operation', '=', receipt.operation).where('key', '=', key).execute();
+      return { state: 'COMPLETED' as const, status: 409, body };
+    }
     if (receipt) return { state: 'COMPLETED' as const, status: receipt.status_code, body: receipt.status_code<400?await safeSuccessfulResponse(db,runtime,actorId,receipt.response):receipt.response };
     if (!abandonCard) return { state: 'NOT_FOUND' as const };
     const outcome = await idempotent(db, actorId, abandonedCardOperation, key, {}, async () => ({

@@ -8,18 +8,25 @@ type PendingCard = {
   roomNumber: string;
   replay?: { cardId: string; expectedVersion: number };
 };
-type PendingRequest = { url: string; body: unknown; schema: Schema<unknown>; method: 'POST' | 'PUT' };
+export type WriteMethod = 'POST' | 'PUT' | 'PATCH';
+type PendingRecovery = PendingCard | { action: 'CONFIRM_RISK' };
+type PendingRequest = { url: string; body: unknown; schema: Schema<unknown>; method: WriteMethod };
+function cardSummary(value: string | null): Partial<PendingRecovery> | null {
+  try { return JSON.parse(value ?? 'null') as Partial<PendingRecovery> | null; }
+  catch { return null; }
+}
 function cardReplay(value: string | null): PendingRequest | null {
   try {
-    const { action, replay } = JSON.parse(value ?? '{}') as Partial<PendingCard>;
-    if (action !== 'RETURN' || !replay) return null;
+    const summary = cardSummary(value);
+    if (summary?.action !== 'RETURN' || !summary.replay) return null;
+    const { replay } = summary;
     const cardId = IdSchema.parse(replay.cardId);
     const body = RecordCardReturnSchema.parse({ expectedVersion: replay.expectedVersion, occurrence: { kind: 'NOW' }, confirmedReturned: true });
     return { url: `/api/key-cards/${cardId}/record-return`, method: 'POST', body, schema: StayOperationResponseSchema };
   } catch { return null; }
 }
 
-export function useProtectedOperation(scope: string, recovered: (body: unknown) => Promise<void>, receiptOptions?: { url?: (key: string) => string; schema?: Schema<{ state: 'NOT_FOUND' } | { state: 'COMPLETED'; status: number; body: unknown }>; allowReentry?: (url: string, method: 'POST' | 'PUT') => boolean; recoverCard?: boolean }) {
+export function useProtectedOperation(scope: string, recovered: (body: unknown) => Promise<void>, receiptOptions?: { url?: (key: string) => string; schema?: Schema<{ state: 'NOT_FOUND' } | { state: 'COMPLETED'; status: number; body: unknown }>; allowReentry?: (url: string, method: WriteMethod) => boolean; recoverCard?: boolean }) {
   const session = useSession();
   const storageKey = `hms:reservation-operation:${session.session?.staff.id}:${scope}`;
   const cardPrefix = storageKey + ':';
@@ -99,17 +106,18 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
     } catch (error: unknown) { if (active()) await rejected(error); }
     finally { busy.value = false; nextCard(); }
   }
-  async function run(url: string, body: unknown, schema: Schema<unknown>, method: 'POST' | 'PUT' = 'POST', card?: PendingCard) {
+  async function run(url: string, body: unknown, schema: Schema<unknown>, method: WriteMethod = 'POST', card?: PendingCard, resumeKey?: string) {
     nextCard();
     if (blocked.value) return;
     if (pendingKey.value) {
       if (!canReenterRequest.value || !receiptOptions?.allowReentry?.(url, method)) return;
     } else {
-      const key = crypto.randomUUID();
+      const key = resumeKey ?? crypto.randomUUID();
       try {
-        if (recoverCard && card) {
+        if (recoverCard && (card || resumeKey)) {
           const name = cardPrefix + key;
-          localStorage.setItem(name, JSON.stringify({ ...card, at: new Date().toISOString() }));
+          const summary = resumeKey ? { action: 'CONFIRM_RISK' } : card;
+          localStorage.setItem(name, JSON.stringify({ ...summary, at: new Date().toISOString() }));
           persistedCardKey = name;
         } else sessionStorage.setItem(storageKey, key);
       }
@@ -118,11 +126,13 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
     }
     receiptMissing.value = false;
     inMemory = { url, body: JSON.parse(JSON.stringify(body)) as unknown, schema, method };
+    const key = pendingKey.value;
     await send();
+    return key;
   }
   async function reconcile() {
     if (!active() || !pendingKey.value || busy.value) return;
-    if (inMemory && !recoverCard) { await send(); return; }
+    if (inMemory && !persistedCardKey) { await send(); return; }
     busy.value = true; failure.value = null; receiptMissing.value = false;
     try {
       const key = pendingKey.value;
@@ -130,8 +140,14 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
       const schema = receiptOptions?.schema ?? OperationReceiptSchema;
       let receipt = await request(url, schema);
       if (!active()) return;
-      if (receipt.state === 'NOT_FOUND' && recoverCard) {
-        inMemory ??= persistedCardKey ? cardReplay(localStorage.getItem(persistedCardKey)) : null;
+      const summary = persistedCardKey ? localStorage.getItem(persistedCardKey) : null;
+      const isRiskConfirmation = cardSummary(summary)?.action === 'CONFIRM_RISK';
+      const receiptError = receipt.state === 'COMPLETED' && receipt.status === 409 ? ApiErrorSchema.safeParse(receipt.body) : null;
+      // The initial risk refusal can still be promoted by the original confirmation.
+      const provisionalRisk = isRiskConfirmation && receiptError?.success
+        && ['CARD_RISK_CONFIRMATION_REQUIRED', 'CARD_RISK_CONFIRMATION_STALE'].includes(receiptError.data.code);
+      if (recoverCard && (receipt.state === 'NOT_FOUND' || provisionalRisk)) {
+        inMemory ??= cardReplay(summary);
         if (inMemory) { busy.value = false; await send(); return; }
         const csrfToken = session.session?.csrfToken;
         if (!csrfToken) throw new RequestFailure('rejected', 'AUTH_REQUIRED', '请重新登录后核对原操作。', undefined, 401);
@@ -152,11 +168,20 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
     } catch (error: unknown) { if (active()) await rejected(error, false); }
     finally { busy.value = false; nextCard(); }
   }
+  async function reconcileOnOpen() {
+    if (!persistedCardKey) return;
+    try {
+      const action = cardSummary(localStorage.getItem(persistedCardKey))?.action;
+      if (action !== 'RETURN' && action !== 'VOID' && action !== 'LOST' && action !== 'CONFIRM_RISK') return;
+    }
+    catch { return; }
+    await reconcile();
+  }
   async function retryDraft(url: string, body: unknown, schema: Schema<unknown>) {
     if (!active() || !canReenterDraft.value || !/^\/api\/(?:reservation-drafts|approval-correction-drafts)\/[a-f\d-]{36}$/.test(url)) return;
     inMemory = { url, body: JSON.parse(JSON.stringify(body)) as unknown, schema, method: 'PUT' };
     receiptMissing.value = false;
     await send();
   }
-  return { pendingKey, failure, busy, blocked, success, canReenterDraft, canReenterRequest, run, reconcile, retryDraft };
+  return { pendingKey, failure, busy, blocked, success, canReenterDraft, canReenterRequest, run, reconcile, reconcileOnOpen, retryDraft };
 }

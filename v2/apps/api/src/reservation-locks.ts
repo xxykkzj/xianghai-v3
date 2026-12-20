@@ -1,6 +1,7 @@
 import { ApiFailure } from './errors.js';
 import { requireVersion } from './inventory-common.js';
-import type { ReservationTransaction } from './reservation-common.js';
+import type { JsonValue } from '@hms/db';
+import type { ReservationChange, ReservationTransaction } from './reservation-common.js';
 /** Catalog ancestors are shared reads; only the selected rooms serialize competing inventory writes. */
 export async function lockReservationRooms(db: ReservationTransaction, roomIds: readonly string[]) {
   const ids = [...new Set(roomIds)].sort(); if (!ids.length) return;
@@ -25,8 +26,31 @@ export async function lockReservation(db: ReservationTransaction, id: string, ex
   if (currentRooms.some((s) => !roomIds.includes(s.room_id))) throw new ApiFailure(409, 'STALE_VERSION');
   return reservation;
 }
-export async function requireCardsReturned(db: ReservationTransaction, stayIds: readonly string[]) {
-  if (!stayIds.length) return;
+export function withRoomClearance(change: ReservationChange, roomIds: string[]): ReservationChange {
+  if (!roomIds.length) return change;
+  return { ...change, audit: { ...(change.audit as Record<string, JsonValue>), confirmRoomCardsCleared: true, confirmedRoomIds: roomIds } };
+}
+
+export async function requireLedgerClearance(db: ReservationTransaction, stayIds: readonly string[],
+  confirmed: readonly string[] = [], departingBatchId?: string) {
+  if (!stayIds.length) return [];
+  // 批次只记累计张数，不能推断哪间房的卡已收回。
+  const pending = await db.selectFrom('card_batch_room as l').innerJoin('card_batch as b', 'b.id', 'l.batch_id')
+    .innerJoin('room as r', 'r.id', 'l.room_id')
+    .select(['b.id as batchId', 'l.room_id as roomId', 'l.stay_id as stayId', 'r.number as roomNumber'])
+    .where('l.stay_id', 'in', stayIds).where('l.removed_at', 'is', null)
+    .whereRef('b.returned_count', '<', 'b.card_count')
+    .$if(departingBatchId !== undefined, query => query.where('b.id', '!=', departingBatchId!)).execute();
+  const blocked = pending.filter(row => !confirmed.includes(row.stayId!));
+  if (blocked.length) throw new ApiFailure(409, 'CARD_RETURN_REQUIRED', {
+    batches: blocked, reason: '请确认这间房的卡已收回或已在必达按房退房。',
+  });
+  return pending.map(row => row.roomId);
+}
+
+export async function requireCardsReturned(db: ReservationTransaction, stayIds: readonly string[], confirmed: readonly string[] = []) {
+  if (!stayIds.length) return [];
   const cards = await db.selectFrom('key_card').select(['id', 'room_stay_id', 'room_id']).where('room_stay_id', 'in', [...stayIds]).where('state', 'in', ['ISSUED', 'LOST']).orderBy('id').forUpdate().execute();
   if (cards.length) throw new ApiFailure(409, 'CARD_RETURN_REQUIRED', { cards: cards.map((c) => ({ cardId: c.id, stayId: c.room_stay_id, roomId: c.room_id })) });
+  return requireLedgerClearance(db, stayIds, confirmed);
 }

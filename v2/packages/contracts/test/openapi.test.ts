@@ -11,9 +11,10 @@ function jsonSchema(schema: z.ZodType) {
 describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
   it('IAM-05 documents exactly the implemented production routes and omits development login', () => {
     expect(Object.keys(openApiDocument.paths).sort()).toEqual([
+      '/api/card-batches', '/api/card-batches/{id}/returns', '/api/card-batches/{id}/rooms',
       '/api/auth/password/config', '/api/auth/password/login', '/api/account', '/api/account/name', '/api/account/password', '/api/account/sessions', '/api/account/logout-all', '/api/accounts', '/api/accounts/{id}/name', '/api/accounts/{id}/password',
       '/api/auth/uat-password/config', '/api/auth/uat-password/login',
-      '/api/people','/api/people/search','/api/people/{id}','/api/people/{id}/archive','/api/people/{id}/restore','/api/people/{id}/visits','/api/people/{id}/identity',
+      '/api/people','/api/people/search','/api/people/stay-history/search','/api/people/{id}','/api/people/{id}/archive','/api/people/{id}/restore','/api/people/{id}/visits','/api/people/{id}/identity',
       '/api/people/operations/{key}','/api/people/exports','/api/people/exports/{key}/file','/api/people/settings','/api/people/identity-rotation',
       '/api/blacklist-entries','/api/blacklist-entries/search','/api/blacklist-entries/{id}','/api/blacklist-operations/{key}','/api/blacklist-template.xlsx','/api/blacklist-imports/{id}','/api/blacklist-imports/{id}/commit',
       '/api/reservations/{id}/departure-device-preview',
@@ -97,7 +98,7 @@ describe('INV-01 INV-02 INV-03 INV-04 INV-05 production inventory OpenAPI', () =
     expect(openApiDocument.paths['/api/inventory/imports/{batchId}/commit'].post.requestBody.content['application/json'].schema.$ref).toBe('#/components/schemas/ImportCommit');
     expect(openApiDocument.paths['/api/rooms/{id}'].get.parameters).toContainEqual(expect.objectContaining({ name: 'date', in: 'query' }));
     for (const path of Object.values(openApiDocument.paths)) for (const [method, operation] of Object.entries(path)) {
-      if (method !== 'post' && method !== 'put') continue;
+      if (method !== 'post' && method !== 'put' && method !== 'patch') continue;
       const audience = 'x-audience' in operation ? operation['x-audience'] : 'WEB';
       const idempotency = 'x-audience' in operation ? 'UuidIdempotencyKey' : 'IdempotencyKey';
       expect(operation).toHaveProperty('parameters', expect.arrayContaining([{ $ref: `#/components/parameters/${idempotency}` }]));

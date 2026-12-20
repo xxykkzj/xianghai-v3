@@ -86,9 +86,18 @@ it('HK-01 HK-02 HK-03 HK-04 IAM-03: native controllers bind, filter, confirm and
   const principal = `${n.staffId}:${n.auth.session!.bindingId}`;
   const detail = new NativeTaskDetail(n.api, room.taskId, principal, () => {}); await detail.load(); await detail.act('claim'); await detail.act('start'); expect(detail.value?.task.status).toBe('IN_PROGRESS');
   n.behavior.confirmed = false; const before = n.paths.length; await detail.act('complete'); expect(n.paths).toHaveLength(before); expect(n.storage.size).toBe(0);
+  const original = detail.value!.task;
   n.behavior.confirmed = true; n.behavior.dropAction = 'complete'; await detail.act('complete'); expect(detail.operation.failure?.kind).toBe('unknown');
-  const key = detail.operation.pending; expect(key).not.toBeNull(); expect(JSON.parse([...n.storage.values()][0]!)).toMatchObject({ key, action: 'complete' }); detail.dispose();
-  const recovered = new NativeTaskDetail(n.api, room.taskId, principal, () => {}); await recovered.operation.reconcile();
+  const key = detail.operation.pending;
+  expect(key).toMatch(/^[a-f\d-]{36}$/i);
+  expect([...n.storage.values()].map(value => JSON.parse(value) as unknown)).toEqual([{
+    key, action: 'complete', roomNumber: original.room.number, buildingName: original.room.buildingName,
+    at: expect.any(String), expectedVersion: original.version,
+  }]);
+  detail.dispose();
+  const recovered = new NativeTaskDetail(n.api, room.taskId, principal, () => {});
+  expect(recovered.operation.pending).toBe(key);
+  await recovered.operation.reconcile();
   expect(recovered.value?.task).toMatchObject({ status: 'DONE', completedBy: { id: n.staffId } }); expect(recovered.value?.roomState.baseState).toBe('AVAILABLE'); expect(n.storage.size).toBe(0);
   expect(await application.runtime.db.selectFrom('audit_event').select('id').where('entity_id', '=', room.taskId).where('action', '=', 'task.complete').execute()).toHaveLength(1);
   await web(`/wechat/bindings/${n.auth.session!.bindingId}/revoke`, { expectedVersion: 1, confirmed: true });

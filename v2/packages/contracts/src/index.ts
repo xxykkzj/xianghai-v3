@@ -2,6 +2,7 @@ import { operationalStatusSchema } from './operations.js';
 export * from './operations.js';
 import { z } from 'zod';
 
+export * from './ledger.js';
 export * from './capabilities.js';
 export * from './session.js';
 import { sessionSchema, staffListSchema, staffAccessSchema } from './session.js';
@@ -64,6 +65,7 @@ export * from './device-move.js';
 export * from './departure-device.js';
 
 export * from './people.js';
+export * from './stay-history.js';
 
 export { containsSensitivePersonalText, replaceSensitivePersonalText } from './privacy-text.js';
 

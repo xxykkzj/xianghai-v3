@@ -2,31 +2,40 @@
 import PageHeader from '../components/ui/PageHeader.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { BuildingsResponseSchema, FloorsResponseSchema, RoomResponseSchema, type RoomSummarySchema } from '@hms/contracts';
+import { BuildingsResponseSchema, FloorsResponseSchema, type RoomSummarySchema } from '@hms/contracts';
 import { request, toFailure, type RequestFailure } from '../api';
 import { useSession } from '../stores/session';
-import { genderLabels, todayInShanghai } from '../inventory/presentation';
+import { genderLabels } from '../inventory/presentation';
 import { useFloorRefresh } from '../inventory/floor-refresh';
+import { useRoomDetail } from '../inventory/room-detail';
 import OutcomeNotice from '../components/OutcomeNotice.vue';
 import FloorPlan from '../components/FloorPlan.vue';
 import RoomState from '../components/RoomState.vue';
 import RoomClosures from '../components/RoomClosures.vue';
+import StayHistorySearch from '../components/people/StayHistorySearch.vue';
+import { canReadStayHistory } from '../history/query';
 
 type Summary = ReturnType<typeof RoomSummarySchema.parse>;
 const session = useSession();
 const buildings = ref<ReturnType<typeof BuildingsResponseSchema.parse>['buildings']>([]);
 const floors = ref<ReturnType<typeof FloorsResponseSchema.parse>['floors']>([]);
-const buildingId = ref(''); const floorId = ref(''); const businessDate = ref(todayInShanghai());
-const { floorData, floorProblem, loading, updatedTime, loadFloor, resetFloor, startAutoRefresh } = useFloorRefresh(floorId, businessDate, session.refresh);
-const selected = shallowRef<Summary | null>(null);
-const detail = shallowRef<ReturnType<typeof RoomResponseSchema.parse>['room'] | null>(null);
-const problem = shallowRef<RequestFailure | null>(null); const detailProblem = shallowRef<RequestFailure | null>(null);
+const buildingId = ref(''); const floorId = ref('');
+const { businessDate, selectBusinessDate, floorData, floorProblem, loading, updatedTime, loadFloor, resetFloor, startAutoRefresh } = useFloorRefresh(floorId, session.refresh);
+const canReadDetail = () => session.has('rooms.detail.read');
+const { selected, detail, detailProblem, detailLoading, openDetail: selectRoom, closeDetail } = useRoomDetail(floorData, businessDate, canReadDetail, session.refresh);
+const dateInput = computed({
+  get: () => businessDate.value,
+  set: (date: string) => {
+    if (date !== businessDate.value) closeDetail();
+    selectBusinessDate(date);
+  },
+});
+const problem = shallowRef<RequestFailure | null>(null);
 const drawer = ref<HTMLElement | null>(null);
+const showingHistory = ref(false);
+watch(() => selected.value?.id, () => { showingHistory.value = false; });
 let previousFocus: HTMLElement | null = null;
-const detailLoading = ref(false);
-let detailSequence = 0; let buildingSequence = 0;
-let detailController: AbortController | null = null;
-const currentRoom = computed(() => detail.value ?? selected.value);
+let buildingSequence = 0;
 
 async function loadBuildings() {
   try {
@@ -46,24 +55,14 @@ async function loadFloors() {
     floorId.value = floors.value[0]?.id ?? '';
   } catch (error: unknown) { if (sequence === buildingSequence) problem.value = toFailure(error); }
 }
-async function openDetail(room: Summary) {
-  const sequence = ++detailSequence;
-  detailController?.abort(); detailController = new AbortController();
+function openDetail(room: Summary) {
   if (!selected.value && document.activeElement instanceof HTMLElement) previousFocus = document.activeElement;
-  selected.value = room; detail.value = null; detailProblem.value = null;
-  if (!session.has('rooms.detail.read')) return;
-  detailLoading.value = true;
-  try {
-    const response = await request(`/api/rooms/${room.id}?date=${encodeURIComponent(businessDate.value)}`, RoomResponseSchema, { signal: detailController.signal });
-    if (sequence !== detailSequence || selected.value?.id !== room.id) return;
-    detail.value = response.room;
-  } catch (error: unknown) {
-    if (sequence !== detailSequence) return;
-    detailProblem.value = toFailure(error);
-    if (detailProblem.value.httpStatus === 401 || detailProblem.value.httpStatus === 403) await session.refresh();
-  } finally { if (sequence === detailSequence) detailLoading.value = false; }
+  void selectRoom(room);
 }
-function closeDetail() { ++detailSequence; detailController?.abort(); selected.value = null; detail.value = null; detailProblem.value = null; detailLoading.value = false; previousFocus?.focus(); }
+function restoreFocus() {
+  previousFocus?.focus();
+  previousFocus = null;
+}
 function trapFocus(event: KeyboardEvent) {
   if (event.key === 'Escape') { closeDetail(); return; }
   if (event.key !== 'Tab') return;
@@ -73,26 +72,20 @@ function trapFocus(event: KeyboardEvent) {
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
 }
 async function refreshAfterClosure() {
-  const id = selected.value?.id;
-  const sequence = detailSequence;
+  const room = detail.value;
   const response = await loadFloor();
-  if (sequence !== detailSequence) return;
-  if (!response) {
-    if (floorProblem.value) detailProblem.value = floorProblem.value;
-    return;
-  }
-  const room = response.rooms.find((item) => item.id === id);
-  if (room) await openDetail(room);
+  if (!response && detail.value === room && floorProblem.value) detailProblem.value = floorProblem.value;
 }
-watch(selected, async (value, previous) => {
-  document.body.style.overflow = value ? 'hidden' : '';
-  if (value && !previous) { await nextTick(); drawer.value?.focus(); }
+watch(() => !!selected.value, async (open) => {
+  document.body.style.overflow = open ? 'hidden' : '';
+  if (open) { await nextTick(); drawer.value?.focus(); }
+  else restoreFocus();
 });
 watch(buildingId, loadFloors);
-watch([floorId, businessDate], closeDetail);
+watch(floorId, closeDetail);
 onMounted(startAutoRefresh);
 onMounted(loadBuildings);
-onBeforeUnmount(() => { ++buildingSequence; closeDetail(); document.body.style.overflow = ''; });
+onBeforeUnmount(() => { ++buildingSequence; restoreFocus(); document.body.style.overflow = ''; });
 </script>
 <template>
   <section class="rooms-view">
@@ -101,7 +94,7 @@ onBeforeUnmount(() => { ++buildingSequence; closeDetail(); document.body.style.o
     <div class="inventory-filters">
       <label>楼栋<select v-model="buildingId" aria-label="楼栋"><option v-if="!buildings.length" value="">暂无楼栋</option><option v-for="building in buildings" :key="building.id" :value="building.id">{{ building.name }}</option></select></label>
       <label>楼层<select v-model="floorId" aria-label="楼层"><option v-if="!floors.length" value="">暂无楼层</option><option v-for="floor in floors" :key="floor.id" :value="floor.id">{{ floor.name }}</option></select></label>
-      <label>业务日期<input v-model="businessDate" type="date" aria-label="业务日期" /></label>
+      <label>业务日期<input v-model="dateInput" type="date" aria-label="业务日期" /></label>
     </div>
     <OutcomeNotice v-if="problem" :failure="problem" />
     <OutcomeNotice v-else-if="floorProblem && !floorData" :failure="floorProblem" />
@@ -117,15 +110,19 @@ onBeforeUnmount(() => { ++buildingSequence; closeDetail(); document.body.style.o
     <div v-if="selected" class="drawer-backdrop" @click.self="closeDetail">
       <section ref="drawer" tabindex="-1" class="room-drawer" role="dialog" aria-modal="true" :aria-label="`房间 ${selected.number}`" @keydown="trapFocus">
         <div class="page-heading"><h2>房间 {{ selected.number }}</h2><el-button @click="closeDetail">关闭详情</el-button></div>
-        <p class="room-detail-state"><RoomState v-if="currentRoom" :state="currentRoom.state" /></p>
+        <p class="room-detail-state"><RoomState :state="selected.state" /></p>
         <p>{{ selected.bedCount }} 张床 · {{ selected.kind === 'GUEST' ? '客房' : '非客房' }}</p>
-        <p v-if="currentRoom">在住人数：{{ currentRoom.state.people === null ? '未登记' : currentRoom.state.people }} · 在住床位：{{ currentRoom.state.occupiedBeds === null ? '未登记' : currentRoom.state.occupiedBeds }}</p>
-        <p v-if="currentRoom?.state.unknownReason" class="verification-note">{{ currentRoom.state.unknownReason }}</p>
-        <ul v-if="currentRoom?.state.needsVerification" class="verification-note"><li v-for="reason in currentRoom.state.verificationReasons" :key="reason.code">{{ reason.message }}</li></ul>
-        <p v-if="!session.has('rooms.detail.read')" class="muted">当前岗位仅可查看房态摘要。</p>
+        <p>在住人数：{{ selected.state.people === null ? '未登记' : selected.state.people }} · 在住床位：{{ selected.state.occupiedBeds === null ? '未登记' : selected.state.occupiedBeds }}</p>
+        <p v-if="selected.state.unknownReason" class="verification-note">{{ selected.state.unknownReason }}</p>
+        <ul v-if="selected.state.needsVerification" class="verification-note"><li v-for="reason in selected.state.verificationReasons" :key="reason.code">{{ reason.message }}</li></ul>
+        <p v-if="!canReadDetail()" class="muted">当前岗位仅可查看房态摘要。</p>
         <p v-if="detailLoading" role="status">正在读取房间详情…</p>
         <OutcomeNotice v-if="detailProblem" :failure="detailProblem" />
-        <template v-if="detail && session.has('rooms.detail.read')">
+        <template v-if="selected.kind === 'GUEST' && canReadStayHistory(session.has)">
+          <el-button :aria-expanded="showingHistory" @click="showingHistory = !showingHistory">{{ showingHistory ? '收起本房入住历史' : '查询本房入住历史' }}</el-button>
+          <StayHistorySearch v-if="showingHistory" :key="`${session.epoch}:${selected.id}`" :target="{ roomId: selected.id }" />
+        </template>
+        <template v-if="detail && canReadDetail()">
           <dl class="room-properties"><dt>住宿性别</dt><dd>{{ genderLabels[detail.effectiveGenderPolicy] }}</dd><dt>床位编号</dt><dd>{{ detail.beds.map((bed) => bed.label).join('、') || '无床位' }}</dd><dt>门锁编码</dt><dd>{{ detail.lockCode || '未设置' }}</dd><dt>房间标签</dt><dd>{{ detail.tags.join('、') || '无' }}</dd></dl>
           <RoomClosures v-if="session.has('rooms.closure.manage') && detail.kind === 'GUEST'" :key="detail.id" :room="detail" :business-date="businessDate" @changed="refreshAfterClosure" />
           <RouterLink v-if="session.has('reservations.read') && detail.kind === 'GUEST'" class="text-link" :to="`/room-lock-checkout/${detail.id}`">房间门锁核对与待办</RouterLink>
