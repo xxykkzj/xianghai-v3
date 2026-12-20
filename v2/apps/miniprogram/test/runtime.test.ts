@@ -57,13 +57,14 @@ describe('HK-03 STAY-09 native confirmation and operation recovery',()=>{
       const data = input.method === 'POST' ? taskResponse : route === 'replay' ? { state: 'NOT_FOUND' } : { state: 'COMPLETED', status: 200, body: taskResponse };
       return { promise: Promise.resolve({ statusCode: 200, data }), cancel() {} };
     };
-    await op.run(completePath, original, okSchema, { title: '确认', message: '合成楼和房间', roomNumber: '101' });
+    await op.run(completePath, original, okSchema, { title: '确认', message: '合成楼和房间' }, taskResponse.task.room);
     const key = op.pending;
     expect(key).toBe(p.requests[0]?.headers['idempotency-key']);
-    expect(JSON.parse(p.values.get('task')!)).toEqual({ key, action: 'complete', roomNumber: '101', at: expect.any(String), expectedVersion: 4 });
+    expect(JSON.parse(p.values.get('task')!)).toEqual({ key, action: 'complete', roomNumber: '101', buildingName: '合成楼', at: expect.any(String), expectedVersion: 4 });
     const accepted: unknown[] = [];
     const restored = openTask(api, value => { accepted.push(value); });
     expect(restored.pending).toBe(key);
+    expect(restored.roomLabel).toBe('合成楼 101');
     await restored.reconcile();
     expect(p.requests[1]).toMatchObject({ method: 'GET', url: 'https://synthetic.example.test' + taskPath + '/operations/' + key });
     if (route === 'replay') expect(p.requests[2]).toMatchObject({ method: 'POST', body: original, headers: { 'idempotency-key': key } });

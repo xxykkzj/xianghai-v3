@@ -2,7 +2,7 @@ import { fromBufferPromise } from 'yauzl';
 import { SaxesParser } from 'saxes';
 import { crc32 } from 'node:zlib';
 import type { ImportRowError } from '@hms/contracts';
-export interface WorkbookSafetyLimits { compressedBytes:number;totalBytes:number;entryBytes:number;entries:number;rows:number;xmlNodes:number;headers:readonly string[] }
+export interface WorkbookSafetyLimits { compressedBytes:number;totalBytes:number;entryBytes:number;entries:number;rows:number;xmlNodes:number;headers:readonly string[]; mergedTitle?: boolean }
 export class WorkbookError extends Error {
   constructor(readonly code: string, message: string, readonly rowNumber = 0, readonly column = '文件') { super(message); }
   detail(): ImportRowError { return { rowNumber: this.rowNumber, column: this.column, code: this.code, message: this.message }; }
@@ -62,7 +62,11 @@ function validateXml(bytes: Buffer, partName: string, limits: WorkbookSafetyLimi
         throw new WorkbookError('FORMULA_NOT_ALLOWED', '公式不能导入，请粘贴为纯文本或数字。', rowNumber, column || '文件');
       }
       if (name === 'hyperlink') throw new WorkbookError('EXTERNAL_LINK', '导入单元格不能包含链接。');
-      if (name === 'mergeCell') throw new WorkbookError('MERGED_CELL', '导入表不能合并单元格。');
+      if (name === 'mergeCell') {
+        const ref = node.attributes['ref'] ?? '';
+        if (!limits.mergedTitle || !/^[A-Z]+1:[A-Z]+1$/u.test(ref)) throw new WorkbookError('MERGED_CELL', '导入数据不能合并单元格。');
+        for (const cell of ref.split(':')) checkCellReference(cell, limits);
+      }
     }
     if (name === 'comment' && node.attributes['ref']) checkCellReference(node.attributes['ref'], limits);
     for (const value of Object.values(node.attributes)) if (value.length > 5000) limit();

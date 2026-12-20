@@ -41,13 +41,14 @@ const managementPages = [
     ['/operations', '运行与恢复'],
     ['/blacklists', '黑名单'],
     ['/blacklists/import', '导入黑名单'],
+    ['/card-ledger/import', '导入旧房卡汇总'],
 ] as const;
 const housekeepingPages = [
     ['/tasks', '清扫与维修任务'],
     ['/rooms', '楼层房态'],
 ] as const;
 const roles = [
-    { name: '合成管理员', file: 'admin', pages: [...frontPages, ...managementPages], screenshots: ['/inventory', '/staff', '/reports'] },
+    { name: '合成管理员', file: 'admin', pages: [...frontPages, ...managementPages], screenshots: ['/inventory', '/staff', '/reports', '/card-ledger/import'] },
     { name: '合成前台', file: 'front', pages: [...frontPages], screenshots: ['/reservations', '/rooms'] },
     { name: '合成保洁', file: 'housekeeping', pages: [...housekeepingPages], screenshots: ['/tasks', '/rooms'] },
 ] as const;
@@ -134,7 +135,7 @@ for (const role of roles) {
                     await ready();
                     await expectPageHeader(page, path, title);
                     if ((role.screenshots as readonly string[]).includes(path)) {
-                        await screenshot(page, `${role.file}-${size.name}-${path.slice(1)}.png`);
+                        await screenshot(page, `${role.file}-${size.name}-${path.slice(1).replaceAll('/', '-')}.png`);
                     }
                 });
             }

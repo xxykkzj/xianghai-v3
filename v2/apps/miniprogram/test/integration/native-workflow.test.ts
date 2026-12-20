@@ -37,7 +37,7 @@ async function native() {
   });
   const invitation = WechatInvitationResponseSchema.parse(await web('/wechat/invitations', { staffId }));
   const storage = new Map<string, string>(); const paths: string[] = [];
-  const behavior = { confirmed: true, dropCompletion: false, confirmations: 0 };
+  const behavior: { confirmed: boolean; dropAction: 'claim'|'start'|'complete'|null; confirmations: number } = { confirmed: true, dropAction: null, confirmations: 0 };
   const openid = `synthetic-native-client-${randomUUID()}`;
   const platform: NativePlatform = {
     login: async () => provider.issueCode(openid), randomBytes: async () => randomBytes(16),
@@ -48,7 +48,7 @@ async function native() {
       return { promise: fetch(address + url.pathname + url.search, { method: input.method, headers: input.headers, signal: controller.signal,
         ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }) }).then(async response => {
         const data: unknown = await response.json();
-        if (behavior.dropCompletion && url.pathname.endsWith('/complete')) { behavior.dropCompletion = false; throw new Error('Synthetic response loss after real commit'); }
+        if (behavior.dropAction && url.pathname.endsWith('/' + behavior.dropAction)) { behavior.dropAction = null; throw new Error('Synthetic response loss after real commit'); }
         return { statusCode: response.status, data };
       }), cancel: () => controller.abort() };
     },
@@ -87,11 +87,12 @@ it('HK-01 HK-02 HK-03 HK-04 IAM-03: native controllers bind, filter, confirm and
   const detail = new NativeTaskDetail(n.api, room.taskId, principal, () => {}); await detail.load(); await detail.act('claim'); await detail.act('start'); expect(detail.value?.task.status).toBe('IN_PROGRESS');
   n.behavior.confirmed = false; const before = n.paths.length; await detail.act('complete'); expect(n.paths).toHaveLength(before); expect(n.storage.size).toBe(0);
   const original = detail.value!.task;
-  n.behavior.confirmed = true; n.behavior.dropCompletion = true; await detail.act('complete'); expect(detail.operation.failure?.kind).toBe('unknown');
+  n.behavior.confirmed = true; n.behavior.dropAction = 'complete'; await detail.act('complete'); expect(detail.operation.failure?.kind).toBe('unknown');
   const key = detail.operation.pending;
   expect(key).toMatch(/^[a-f\d-]{36}$/i);
   expect([...n.storage.values()].map(value => JSON.parse(value) as unknown)).toEqual([{
-    key, action: 'complete', roomNumber: original.room.number, at: expect.any(String), expectedVersion: original.version,
+    key, action: 'complete', roomNumber: original.room.number, buildingName: original.room.buildingName,
+    at: expect.any(String), expectedVersion: original.version,
   }]);
   detail.dispose();
   const recovered = new NativeTaskDetail(n.api, room.taskId, principal, () => {});
@@ -102,6 +103,41 @@ it('HK-01 HK-02 HK-03 HK-04 IAM-03: native controllers bind, filter, confirm and
   await web(`/wechat/bindings/${n.auth.session!.bindingId}/revoke`, { expectedVersion: 1, confirmed: true });
   await recovered.load(); expect(recovered.failure?.status).toBe(401); expect(recovered.failure?.code).toBe('SESSION_EXPIRED'); expect(recovered.value).toBeNull(); expect(list.tasks).toEqual([]); expect(n.api.hasToken()).toBe(false); expect(n.auth.state).toBe('SIGNED_OUT'); expect(n.auth.session).toBeNull();
   recovered.dispose(); list.dispose();
+});
+it.each(['claim','start'] as const)('T16 the list rereads after a lost detail-page %s reply and still allows completion', async action => {
+  const n = await native(), room = await occupiedRoom();
+  const principal = `${n.staffId}:${n.auth.session!.bindingId}`;
+  const list = new NativeTasks(n.api, () => {});
+  await list.filterBy(room.building, room.floor);
+  const before = list.tasks[0]!;
+  const detail = new NativeTaskDetail(n.api, room.taskId, principal, () => {});
+  await detail.load();
+  n.behavior.dropAction = action;
+  await detail.act(action);
+  expect(detail.operation.failure?.kind).toBe('unknown');
+  const key = detail.operation.pending;
+  expect(key).not.toBeNull();
+  detail.dispose();
+
+  expect(list.restoreCompletions(principal, () => [...n.storage.keys()])).toBe(true);
+  expect(list.completionBlocked(room.taskId)).toBe(true);
+  await list.complete(room.taskId, principal);
+  expect(n.behavior.confirmations).toBe(0);
+  const start = n.paths.length;
+  await list.reconcile(room.taskId);
+  expect(n.paths.slice(start)).toEqual([`/api/mini/tasks/${room.taskId}/operations/${key}`, '/api/mini/tasks']);
+  expect(list.tasks).toMatchObject([{ id: room.taskId, version: before.version + 1, status: action === 'claim' ? 'PENDING' : 'IN_PROGRESS' }]);
+  expect(list.completionBlocked(room.taskId)).toBe(false);
+  expect(list.completionSuccess).toBe('');
+  expect(n.storage.size).toBe(0);
+
+  await list.complete(room.taskId, principal);
+  expect(n.behavior.confirmations).toBe(1);
+  expect(list.tasks).toEqual([]);
+  await list.load();
+  expect(list.tasks).toEqual([]);
+  expect(await application.runtime.db.selectFrom('task').select('status').where('id', '=', room.taskId).executeTakeFirstOrThrow()).toEqual({ status: 'DONE' });
+  list.dispose();
 });
 it('HK-05 HK-06 IAM-04: native repair is read-only and latest role removal blocks the next real request', async () => {
   const n = await native(), room = await occupiedRoom();

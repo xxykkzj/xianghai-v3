@@ -48,6 +48,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: '操作审计', path: '/audit' },
       { label: '运行与恢复', path: '/operations' },
     ] },
+    { label: '更多', items: [{ label: '导入旧房卡汇总', path: '/card-ledger/import' }] },
   ] },
 ];
 

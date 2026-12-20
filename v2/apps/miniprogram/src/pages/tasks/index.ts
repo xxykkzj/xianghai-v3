@@ -7,7 +7,7 @@ let redirecting=false;
 const allBuildings={id:'',name:'全部楼栋'};
 const allFloors={id:'',name:'全部楼层'};
 const emptyList={
- tasks:[] as ReturnType<typeof viewTask>[],
+ tasks:[] as (ReturnType<typeof viewTask>&{completionBlocked:boolean})[],
  buildings:[allBuildings],
  floors:[allFloors],
  buildingIndex:0,
@@ -17,9 +17,7 @@ const emptyList={
  more:false,
  completionError:'',
  completionSuccess:'',
- completionBusy:false,
- completionBlocked:false,
- completionPending:false,
+ recoveries:[] as NativeTasks['recoveries'],
 };
 
 Page({
@@ -27,12 +25,13 @@ Page({
  onLoad(){
   redirecting=false;
   controller=new NativeTasks(api,()=>{
-   if(!controller)return;
-   const {tasks,options,buildingId,floorId,loading,failure,nextCursor,completion}=controller;
+   const current=controller;
+   if(!current)return;
+   const {tasks,options,buildingId,floorId,loading,failure,nextCursor,completionError,completionSuccess,recoveries}=current;
    const buildings=[allBuildings,...options.buildings.map(({id,name})=>({id,name}))];
    const floors=[allFloors,...(options.buildings.find(item=>item.id===buildingId)?.floors??[])];
    this.setData({
-    tasks:tasks.map(viewTask),
+    tasks:tasks.map(task=>({...viewTask(task),completionBlocked:current.completionBlocked(task.id)})),
     buildings,
     floors,
     buildingIndex:Math.max(0,buildings.findIndex(item=>item.id===buildingId)),
@@ -40,11 +39,9 @@ Page({
     loading,
     error:failure?.message??'',
     more:nextCursor!==null,
-    completionError:completion?.failure?.message??'',
-    completionSuccess:completion?.success??'',
-    completionBusy:completion?.busy??false,
-    completionBlocked:completion?.blocked??false,
-    completionPending:!!completion?.pending,
+    completionError,
+    completionSuccess,
+    recoveries,
    });
   });
   unsubscribe=subscribeAuth(()=>{
@@ -65,9 +62,8 @@ Page({
   }
   this.setData({name:session.staff.name});
   const current=controller;
-  if(!current||!await current.restoreCompletion(`${session.staff.id}:${session.bindingId}`,()=>wx.getStorageInfoSync().keys)||controller!==current)return;
-  await current.loadOptions();
-  if(controller===current)await current.load();
+  if(!current?.restoreCompletions(`${session.staff.id}:${session.bindingId}`,()=>wx.getStorageInfoSync().keys))return;
+  await Promise.all([current.loadOptions(),current.load(),current.reconcilePending()]);
  },
  onUnload(){unsubscribe?.();unsubscribe=undefined;controller?.dispose();controller=null;},
  building(event:WechatMiniprogram.PickerChange){
@@ -85,10 +81,13 @@ Page({
   const session=auth.session;
   if(typeof id==='string'&&session)void controller?.complete(id,`${session.staff.id}:${session.bindingId}`);
  },
- reconcile(){void controller?.completion?.reconcile();},
+ reconcile(event:WechatMiniprogram.TouchEvent){
+  const id:unknown=event.currentTarget.dataset['id'];
+  if(typeof id==='string')void controller?.reconcile(id);
+ },
  detail(event:WechatMiniprogram.TouchEvent){
   const id:unknown=event.currentTarget.dataset['id'];
-  if(typeof id==='string'&&/^[\da-f-]{36}$/i.test(id))wx.navigateTo({url:`/pages/task-detail/index?id=${id}`});
+  if(typeof id==='string'&&/^[\da-f-]{36}$/i.test(id)&&!controller?.completionBlocked(id))wx.navigateTo({url:`/pages/task-detail/index?id=${id}`});
  },
  async logout(){await auth.logout();if(!redirecting){redirecting=true;routeHome();}},
 });

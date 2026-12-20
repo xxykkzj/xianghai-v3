@@ -35,6 +35,7 @@ export async function buildCardRiskSnapshot(db: ReservationDatabase, action: Car
     db.selectFrom('card_batch_room as l').innerJoin('card_batch as b', 'b.id', 'l.batch_id')
       .select(['l.room_id', 'l.stay_id', 'b.id', 'b.expires_on', 'b.card_count', 'b.returned_count'])
       .where('l.room_id', 'in', roomIds).where('l.removed_at', 'is', null)
+      .where('b.source', '=', 'MANUAL')
       .whereRef('b.returned_count', '<', 'b.card_count').where('b.marked_disabled_in_lock', '=', false)
       .where('b.expires_on', '>=', businessDateAt(now)).orderBy('b.id').execute(),
     db.selectFrom('key_card').select(['id', 'version', 'room_id', 'room_stay_id', 'state', 'printed_card_number', 'chip_serial', 'return_required_at',
