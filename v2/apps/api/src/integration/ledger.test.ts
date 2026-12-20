@@ -228,19 +228,16 @@ it('LED-04 可部分离店，收齐后仍可零张确认剩余房间', async () 
   expect((await write({ count: 0, confirmDeparture: true }, path)).statusCode).toBe(409);
 });
 
-it('LED-04 同房还有在住段时只结束本批次，沿用未完成清扫任务且不发门锁操作', async () => {
+it('LED-02 台账包房在住时拒绝同房另一段在住，即使计划日期不重叠', async () => {
   const target = await room();
-  const db = app.runtime.db;
-  const { building_id } = await db.updateTable('room').set({ lock_code: target.roomId }).where('id', '=', target.roomId)
-    .returning('building_id').executeTakeFirstOrThrow();
-  await db.updateTable('building').set({ key_mode: 'DEVICE' }).where('id', '=', building_id).execute();
-  const batch = await create({ ...input(target), manualFallback: true });
+  const batch = await create(input(target));
   const { roomId, stayId } = batch.rooms[0]!;
-  const otherStayId = randomUUID(), otherReservationId = randomUUID(), taskId = randomUUID();
-  const earlier = new Date(Date.now() - 4 * 86400000);
-  const during = '[' + businessDateAt(earlier) + ',' + businessDateAt(new Date(Date.now() - 2 * 86400000)) + ')';
-  await db.transaction().execute(async tx => {
-    // 模拟早前计划已到期、实际仍在住的住宿段，日期不与本批次占床重叠。
+  const db = app.runtime.db;
+  const otherStayId = randomUUID(), otherReservationId = randomUUID();
+  const issuedAt = Date.parse(batch.issuedAt);
+  const earlier = new Date(issuedAt - 4 * 86400000);
+  const during = '[' + businessDateAt(earlier) + ',' + businessDateAt(new Date(issuedAt - 2 * 86400000)) + ')';
+  await expect(db.transaction().execute(async tx => {
     await tx.insertInto('reservation').values({
       id: otherReservationId, reference: otherReservationId, source: 'FRONT_DESK', mode: 'ROOM_BLOCK', during,
     }).execute();
@@ -249,18 +246,9 @@ it('LED-04 同房还有在住段时只结束本批次，沿用未完成清扫任
       exclusive: true, gender_key: target.gender, status: 'IN_HOUSE', actual_check_in_at: earlier,
     }).execute();
     await syncStayHolds(tx, otherStayId);
-    await tx.insertInto('task').values({ id: taskId, room_id: roomId, type: 'CLEANING', status: 'PENDING', created_by: null }).execute();
-  });
-
-  const result = await write({ count: 1, confirmDeparture: true }, '/' + batch.id + '/returns');
-  expect(result.statusCode, result.body).toBe(200);
-  expect(CardBatchResponseSchema.parse(result.json()).departedRooms).toEqual([{ linkId: batch.rooms[0]!.linkId, roomId, stayId }]);
-  expect(await db.selectFrom('room_stay').select(['status', 'actual_check_out_at'])
-    .where('id', '=', otherStayId).executeTakeFirst()).toEqual({ status: 'IN_HOUSE', actual_check_out_at: null });
-  expect(await db.selectFrom('room_checkout_intent').select('id').where('room_id', '=', roomId).execute()).toEqual([]);
-  expect(await db.selectFrom('device_command').select('id').where('room_id', '=', roomId).execute()).toEqual([]);
-  expect(await db.selectFrom('task').select('id').where('room_id', '=', roomId).where('type', '=', 'CLEANING').execute()).toEqual([{ id: taskId }]);
-  expect(await db.selectFrom('task_source').select('room_stay_id').where('task_id', '=', taskId).execute()).toEqual([{ room_stay_id: stayId }]);
+  })).rejects.toMatchObject({ code: '23514', message: 'ACTUAL_ROOM_CONFLICT' });
+  expect(await db.selectFrom('room_stay').select(['id', 'status']).where('room_id', '=', roomId).execute())
+    .toEqual([{ id: stayId, status: 'IN_HOUSE' }]);
 });
 
 it('LED-03 无房团队按到期日、用途、逾期和团队分页，注销与数量独立', async () => {
