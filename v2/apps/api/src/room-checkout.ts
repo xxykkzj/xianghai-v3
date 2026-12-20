@@ -39,6 +39,7 @@ export async function roomCheckoutImpact(db:Db,roomId:string,departingStayIds:re
  const batches = await db.selectFrom('card_batch_room as l').innerJoin('card_batch as b', 'b.id', 'l.batch_id')
    .select(['l.id as linkId', 'b.id as batchId', 'b.card_count', 'b.returned_count', 'b.expires_on'])
    .where('l.room_id', '=', roomId).where('l.removed_at', 'is', null)
+   .where('b.source', '=', 'MANUAL')
    .where('b.marked_disabled_in_lock', '=', false)
    .whereRef('b.returned_count', '<', 'b.card_count').where('b.expires_on', '>=', businessDateAt(now))
    .orderBy('b.id').execute();

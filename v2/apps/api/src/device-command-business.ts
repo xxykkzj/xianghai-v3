@@ -57,7 +57,9 @@ async function issueFacts(db:Tx,stayId:string,claimId?:string) {
   .where(eb=>eb.or([
    eb('state','!=','PENDING'),
    eb.and([
-    eb.exists(eb.selectFrom('device').select('id').whereRef('device.id','=','device_command.target_device_id').where('revoked_at','is',null)),
+    eb.exists(eb.selectFrom('device').innerJoin('device_desk','device_desk.id','device.desk_id')
+     .select('device.id').whereRef('device.id','=','device_command.target_device_id')
+     .where('device.revoked_at','is',null).where('device_desk.active','=',true)),
     eb.not(eb.exists(decisions.where('r.created_at','>=',sql<Date>`device_command.created_at`))),
    ]),
   ]));

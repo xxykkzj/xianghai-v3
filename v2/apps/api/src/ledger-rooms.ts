@@ -8,7 +8,6 @@ import type { Runtime } from './runtime.js';
 import type { ReservationTransaction } from './reservation-common.js';
 import { insertReservationRecord } from './reservation-orders.js';
 import { lockReservationRooms } from './reservation-locks.js';
-import { cancelPendingRoomCheckouts } from './room-checkout.js';
 import { commitAllocation } from './reservation-allocation.js';
 import { requireActualSpace } from './stay-common.js';
 import { markUnusedStay, recordCheckIn } from './stay-operations.js';
@@ -80,12 +79,7 @@ export async function addBatchRooms(db: ReservationTransaction, runtime: Runtime
   if (duplicate) throw new ApiFailure(409, 'ALLOCATION_CONFLICT', {
     issues: [{ roomId: duplicate.roomId, roomNumber: duplicate.roomNumber, message: '本批次已登记这个房间。' }],
   });
-  if (registerOnly) {
-    // 前台已在必达制卡，即使不占房也不能再执行上批客人的整房注销。
-    const ids = rooms.map(room => room.roomId);
-    await lockReservationRooms(db, ids);
-    await cancelPendingRoomCheckouts(db, ids);
-  }
+  if (registerOnly) await lockReservationRooms(db, rooms.map(room => room.roomId));
   const allocation = registerOnly ? null : await occupy(db, runtime, actor, batch.id, input, batch.expiresOn, now, at);
   await db.insertInto('card_batch_room').values(rooms.map(room => ({
     id: randomUUID(), batch_id: batch.id, room_id: room.roomId, added_at: at,
