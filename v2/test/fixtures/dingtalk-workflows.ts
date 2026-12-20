@@ -8,10 +8,10 @@ import { acceptApprovalEvent, processApprovalInbox } from '../../apps/api/src/ap
 import { deliverOutbox } from '../../apps/api/src/outbox.js';
 import type { createDevelopmentApplication } from '../../apps/api/src/dev-application.js';
 
-export const m6ApprovalScope='synthetic-e2e-approvals';
+export const e2eApprovalScope='synthetic-e2e-approvals';
 const origin='http://127.0.0.1:5173', admin='00000000-0000-4000-8000-000000000001',front='00000000-0000-4000-8000-000000000002';
 type App=Awaited<ReturnType<typeof createDevelopmentApplication>>;
-export async function prepareM6Fixtures(app:App, approvals:ReturnType<typeof createApprovalSimulator>, notifications:ReturnType<typeof createWorkNotificationSimulator>) {
+export async function prepareDingTalkFixtures(app:App, approvals:ReturnType<typeof createApprovalSimulator>, notifications:ReturnType<typeof createWorkNotificationSimulator>) {
  const marker=await app.runtime.db.selectFrom('environment_marker').select('purpose').executeTakeFirstOrThrow();
  if(marker.purpose!=='TEST')throw new Error('M6_E2E_TEST_DATABASE_REQUIRED');
  const logged=await app.app.inject({method:'POST',url:'/api/dev/login',headers:{origin,'idempotency-key':randomUUID()},payload:{staffId:admin}});
@@ -35,8 +35,8 @@ export async function prepareM6Fixtures(app:App, approvals:ReturnType<typeof cre
     if(field.key==='end')field.value=kind==='shortage'?'2099-11-02':'2099-12-02';
    }
    if(kind==='blacklist')await app.runtime.db.insertInto('blacklist_entry').values({id:randomUUID(),name:rows[2]!.name,number_hmac:null,reason:'合成浏览器第三行核对'}).execute();
-   approvals.register(m6ApprovalScope,form);
-   const event:ProviderApprovalEvent={scopeId:m6ApprovalScope,eventId:randomUUID(),messageId:randomUUID(),instanceId,templateId:form.templateId,approvalLink:form.approvalLink,corpId:form.corpId,action:'AGREE',occurredAt:new Date().toISOString(),raw:{synthetic:true}};
+   approvals.register(e2eApprovalScope,form);
+   const event:ProviderApprovalEvent={scopeId:e2eApprovalScope,eventId:randomUUID(),messageId:randomUUID(),instanceId,templateId:form.templateId,approvalLink:form.approvalLink,corpId:form.corpId,action:'AGREE',occurredAt:new Date().toISOString(),raw:{synthetic:true}};
    const accepted=await acceptApprovalEvent(app.runtime,event);
    if(kind==='duplicate')await Promise.all(Array.from({length:9},()=>acceptApprovalEvent(app.runtime,event)));
    await processApprovalInbox(app.runtime,accepted.inboxId);
@@ -65,8 +65,8 @@ export async function prepareM6Fixtures(app:App, approvals:ReturnType<typeof cre
    form.submittedAt='2020-01-01T00:00:00Z';
    form.corpId='hms-synthetic-corp';
    form.fields=[{key:'synthetic-stay-range',label:'合成入住日期区间',componentType:'DDDateRangeField',value:kind==='range-no-duration'?['2099-12-01','2099-12-02']:['2099-12-01','2099-12-02','2']},...form.fields.filter(field=>field.key==='people')];
-   approvals.register(m6ApprovalScope,form);
-   const accepted=await acceptApprovalEvent(app.runtime,{scopeId:m6ApprovalScope,eventId:randomUUID(),messageId:randomUUID(),instanceId,templateId,corpId:form.corpId,action:'AGREE',occurredAt:new Date().toISOString(),raw:{synthetic:true}});
+   approvals.register(e2eApprovalScope,form);
+   const accepted=await acceptApprovalEvent(app.runtime,{scopeId:e2eApprovalScope,eventId:randomUUID(),messageId:randomUUID(),instanceId,templateId,corpId:form.corpId,action:'AGREE',occurredAt:new Date().toISOString(),raw:{synthetic:true}});
    await processApprovalInbox(app.runtime,accepted.inboxId);
    const inbox=await app.runtime.db.selectFrom('approval_inbox').select(['processing_state','reservation_id','issues']).where('id','=',accepted.inboxId).executeTakeFirstOrThrow();
    if(inbox.processing_state!=='NEEDS_ACTION'||inbox.reservation_id!==null)throw new Error('M6_E2E_DATE_RANGE_STATE_FAILED:'+kind);
@@ -87,8 +87,8 @@ export async function prepareM6Fixtures(app:App, approvals:ReturnType<typeof cre
    form.submitter={userId:'synthetic-r2-'+browser+'-'+kind,name:'合成未启用模板申请人'+browser+kind};
    form.fields=[{key:'synthetic-r2-stay-range',label:'合成入住日期区间',componentType:'DDDateRangeField',value:['2099-12-10','2099-12-11','2']},...form.fields.filter(field=>field.key==='people')];
    form.raw={synthetic:true,privateText:'synthetic-r2-private-form-'+browser+'-'+kind};
-   approvals.register(m6ApprovalScope,form);
-   const accepted=await acceptApprovalEvent(app.runtime,{scopeId:m6ApprovalScope,eventId:randomUUID(),messageId:randomUUID(),instanceId,templateId,corpId:form.corpId,action:'AGREE',occurredAt:form.submittedAt,raw:{synthetic:true,title:'synthetic-r2-private-title-'+browser+'-'+kind,submitterName:form.submitter.name}});
+   approvals.register(e2eApprovalScope,form);
+   const accepted=await acceptApprovalEvent(app.runtime,{scopeId:e2eApprovalScope,eventId:randomUUID(),messageId:randomUUID(),instanceId,templateId,corpId:form.corpId,action:'AGREE',occurredAt:form.submittedAt,raw:{synthetic:true,title:'synthetic-r2-private-title-'+browser+'-'+kind,submitterName:form.submitter.name}});
    await processApprovalInbox(app.runtime,accepted.inboxId);
    const inbox=await app.runtime.db.selectFrom('approval_inbox').select('reservation_id').where('id','=',accepted.inboxId).executeTakeFirstOrThrow();
    if(inbox.reservation_id!==null)throw new Error('M6_E2E_TEMPLATE_FILTER_CREATED_WITHOUT_ENABLED_MAPPING');

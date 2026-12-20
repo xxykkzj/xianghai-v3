@@ -4,7 +4,7 @@ import { NotificationSchema, RetryNotificationSchema } from '../src/notification
 import { DingTalkExchangeInputSchema, DingTalkExchangeResponseSchema } from '../src/dingtalk-auth.js';
 import { capabilitiesForRoles, miniCapabilitiesForRoles } from '../src/capabilities.js';
 const id = '00000000-0000-4000-8000-000000000001';
-describe('M6 strict external boundaries', () => {
+describe('strict DingTalk approval, notification and authentication boundaries', () => {
   it('[APR-04][APR-05] correction retains row identities and rejects client source pointers and raw issue messages', () => {
     const payload = {startDate:null,lastNight:null,declaredDuration:null,referrer:null,rows:[{rowId:id,name:'合成客人',gender:null,phone:null,document:{action:'KEEP'}}]};
     expect(ApprovalCorrectionInputSchema.safeParse(payload).success).toBe(true);

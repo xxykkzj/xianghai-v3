@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { shanghaiInputToInstant, instantToShanghaiInput, describeActualUse } from './time';
 
-describe('M3 北京业务时间输入', () => {
+describe('北京业务时间输入', () => {
   it('不借用浏览器本地时区，跨UTC日期也保持北京时间', () => {
     expect(shanghaiInputToInstant('2026-10-03T00:15')).toBe('2026-10-02T16:15:00.000Z');
     expect(instantToShanghaiInput('2026-10-02T16:15:00.000Z')).toBe('2026-10-03T00:15');

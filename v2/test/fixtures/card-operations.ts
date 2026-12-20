@@ -6,7 +6,7 @@ import { syntheticCardIdentityFixture } from '../../apps/web/e2e/card-fixtures.j
 type App = Awaited<ReturnType<typeof createDevelopmentApplication>>;
 const origin = 'http://127.0.0.1:5173', admin = '00000000-0000-4000-8000-000000000001';
 
-export async function prepareM8CardFixtures(app: App) {
+export async function prepareCardOperationsFixtures(app: App) {
   const marker = await app.runtime.db.selectFrom('environment_marker').select('purpose').executeTakeFirstOrThrow();
   if (marker.purpose !== 'TEST') throw new Error('M8_E2E_TEST_DATABASE_REQUIRED');
   const logged = await app.app.inject({ method: 'POST', url: '/api/dev/login', headers: { origin, 'idempotency-key': randomUUID() }, payload: { staffId: admin } });

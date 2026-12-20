@@ -18,7 +18,7 @@ function write(operationId:string,capability:string,input:string,output:string,e
 const pagination=[{name:'cursor',in:'query',required:false,schema:{type:'string',format:'uuid'}},{name:'limit',in:'query',required:false,schema:{type:'integer',minimum:1,maximum:100}}];
 const approvalRead='approvals.read';const approvalManage='approvals.manage';const notificationManage='notifications.manage';
 function authWrite(operationId:string,input:string,output:string,replay=false){return {operationId,tags:['IAM-01','IAM-04'],'x-audience':'WEB_AUTH',security:[],parameters:[origin,key],requestBody:{required:true,content:{'application/json':{schema:ref(input)}}},responses:{'201':response(output,'仅首次返回一次性状态或会话；Set-Cookie 由服务器发放。'),...(replay?{'200':response(output,'交换重放要求重新登录，不重发会话凭据。')}:{}),...failures('ApiError')},description:'同源校验、浏览器绑定挑战与 UUID 防重放；code/state/token/CSRF 不保存进业务回执。H5 静默 code 与 PC OAuth code 不能混用。'};}
-export const m6Paths={
+export const dingTalkPaths={
  '/api/auth/dingtalk/config':{get:{operationId:'readDingTalkConfig',tags:['IAM-01'],security:[],responses:{'200':response('DingTalkConfig','公开非敏感配置；不含 AppSecret 或访问令牌。')}}},
  '/api/auth/dingtalk/challenges':{post:authWrite('createDingTalkChallenge','DingTalkChallengeInput','DingTalkChallengeResponse')},
  '/api/auth/dingtalk/exchange':{post:authWrite('exchangeDingTalkCode','DingTalkExchangeInput','DingTalkExchangeResponse',true)},
@@ -42,4 +42,4 @@ export const m6Paths={
  '/api/notification-templates/{topic}':{put:write('saveNotificationTemplate',notificationManage,'SaveNotificationTemplate','NotificationTemplateResponse','NotificationError',[{name:'topic',in:'path',required:true,schema:jsonSchema(notifications.NotificationTopicSchema)}])},
  '/api/notification-templates/{topic}/preview':{post:write('previewNotificationTemplate',notificationManage,'PreviewNotificationTemplate','NotificationPreviewResponse','NotificationError',[{name:'topic',in:'path',required:true,schema:jsonSchema(notifications.NotificationTopicSchema)}])},
 };
-export const m6Schemas=Object.fromEntries(Object.entries({...approvals,...notifications,...auth}).flatMap(([name,value])=>name.endsWith('Schema')&&value instanceof z.ZodType?[[name.slice(0,-6),jsonSchema(value)]]:[]));
+export const dingTalkSchemas=Object.fromEntries(Object.entries({...approvals,...notifications,...auth}).flatMap(([name,value])=>name.endsWith('Schema')&&value instanceof z.ZodType?[[name.slice(0,-6),jsonSchema(value)]]:[]));

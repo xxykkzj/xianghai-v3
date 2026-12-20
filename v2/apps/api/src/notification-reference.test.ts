@@ -5,7 +5,7 @@ import { DEFAULT_NOTIFICATION_TEMPLATES, renderWorkNotification } from './notifi
 const id = '20fdf2fd-1067-48fc-bf72-b19663169562';
 const reference = `XH-${id}`;
 const values = { reservationReference: reference, roomNumber: '合成101', status: '待核对', internalLink: `/reservations/${id}`, maskedPhone: '[未登记]' };
-describe('NTF-01 NTF-03 M7-R1 structured identifiers never become phone data', () => {
+describe('NTF-01 NTF-03 structured identifiers never become phone data', () => {
   it.each(Object.entries(DEFAULT_NOTIFICATION_TEMPLATES))('%s preserves the exact reservation UUID and internal link', (_topic, template) => {
     const rendered = renderWorkNotification(template, values);
     expect(rendered).toContain(values.internalLink);

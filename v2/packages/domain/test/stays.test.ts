@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as domain from '../src/index.js';
 const during = { from: '2026-10-03', to: '2026-10-05' };
-describe('M3 pure stay decisions', () => {
+describe('pure stay decisions', () => {
   it('STAY-06 INV-D truncates a same-day departure to anchored zero nights without inventing a bed night', () => {
     expect(domain.closeStayPeriod).toBeDefined();
     expect(domain.closeStayPeriod(during, '2026-10-03')).toEqual({ during: { from: '2026-10-03', to: '2026-10-03' }, emptyOn: '2026-10-03' });

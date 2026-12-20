@@ -6,7 +6,7 @@ const male=['999999','20000101','001','1'].join('');
 const female=['999999','20000101','002','X'].join('');
 const parse=(rows?:Record<string,string|number|boolean|null>[])=>{const fixture=syntheticApprovalForm(rows);return parseApprovalPayload(fixture.form,syntheticApprovalMapping,fixture.identities);};
 const correction=(parsed:ReturnType<typeof parse>)=>({startDate:parsed.startDate,lastNight:parsed.lastNight,declaredDuration:parsed.declaredDuration,referrer:parsed.referrer,rows:parsed.rows.map(row=>({rowId:row.rowId,name:row.name,gender:row.gender,phone:row.phone,document:{action:'KEEP' as const}}))});
-describe('M6 independent approval parser and correction',()=>{
+describe('independent approval parser and correction',()=>{
  it('[APR-03][APR-04][APR-05] produces a valid protected inbox with date conversion and configurable referrer, reads department',()=>{
   const fixture=syntheticApprovalForm([{name:'合成男性',document:male,gender:'男',phone:''}]);fixture.form.fields.push({key:'department',label:'部门',componentType:'TextField',value:'合成部门'});
   const result=parseApprovalPayload(fixture.form,{...syntheticApprovalMapping,referrerSource:'ON_BEHALF_SUBJECT'},fixture.identities);
@@ -66,7 +66,7 @@ it('[APR-01][APR-03][IDC-04] running and refused instances validate protected do
  expect(agreed.issues.map(issue=>issue.code)).toContain('APPROVAL_DOCUMENT_GENDER_MISMATCH');
 });
 
-describe('M9 approval known document text boundaries',()=>{
+describe('approval known document text boundaries',()=>{
  const oldNumber='SYNTHPASSPORTA001',otherNumber='SYNTHPASSPORTB002',newNumber='SYNTHNEWPASSPORTC003';
  const fixture=()=>syntheticApprovalForm([{name:'合成甲',document:oldNumber,gender:'男',phone:''},{name:'合成乙',document:otherNumber,gender:'女',phone:''}]);
  const parsed=()=>{const value=fixture();return parseApprovalPayload(value.form,{...syntheticApprovalMapping,documentType:'PASSPORT'},value.identities);};

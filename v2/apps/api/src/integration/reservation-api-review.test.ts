@@ -80,7 +80,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await app?.close(); });
 
-describe('M2 independent internal API review reproductions', () => {
+describe('independent internal API review reproductions', () => {
   it('RES-03 metadata-only edit preserves existing allocation rather than silently clearing rooms', async () => {
     const f = await catalog([2]), initial = await create(2);
     const order = await allocate(initial, [placement(f.rooms[0]!, initial.members.map((member) => member.id))]);

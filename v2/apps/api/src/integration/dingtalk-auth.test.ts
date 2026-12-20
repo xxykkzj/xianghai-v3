@@ -18,7 +18,7 @@ function exchange(c:Awaited<ReturnType<typeof challenge>>,code:string,key=random
  return handle.app.inject({method:'POST',url:'/api/auth/dingtalk/exchange',headers:{origin,cookie,'idempotency-key':key},payload:{challengeId:c.value.id,state,code}});
 }
 const issue=(flow:DingTalkFlow='H5_SILENT',userId=randomUUID(),organization=corpId)=>simulator.issue(scopeId,flow,{corpId:organization,userId,displayName:'合成钉钉员工'});
-describe('IAM-01 IAM-04 M0-N1 DingTalk real HTTP/PG authentication',()=>{
+describe('IAM-01 IAM-04 DingTalk real HTTP/PG authentication',()=>{
  it('fails closed without configuration and rejects client-directed redirects',async()=>{
   expect((await unconfigured.app.inject('/api/auth/dingtalk/config')).json()).toMatchObject({configured:false,environment:'UNCONFIGURED'});
   expect((await unconfigured.app.inject({method:'POST',url:'/api/auth/dingtalk/challenges',headers:{origin,'idempotency-key':randomUUID()},payload:{flow:'PC_OAUTH'}})).statusCode).toBe(503);
@@ -78,7 +78,7 @@ it('IAM-01 INV-G: one operation UUID cannot concurrently authorize two different
  expect(results.map(r=>r.statusCode).sort()).toEqual([201,409]);
  expect(simulator.calls()-before).toBe(1);
 });
-it('IAM-01 M0-N1: reused provider code under another challenge is never exchanged twice',async()=>{
+it('IAM-01: reused provider code under another challenge is never exchanged twice',async()=>{
  const first=await challenge(),second=await challenge(),code=issue().code,before=simulator.calls();
  const results=await Promise.all([exchange(first,code),exchange(second,code)]);
  expect(results.filter(r=>r.statusCode===201)).toHaveLength(1);

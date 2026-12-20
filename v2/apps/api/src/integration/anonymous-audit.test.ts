@@ -6,7 +6,7 @@ const origin='http://127.0.0.1:5173';
 let app:Awaited<ReturnType<typeof createDevelopmentApplication>>,now=0;
 beforeAll(async()=>{app=await createDevelopmentApplication({connectionString:inject('databaseUrl'),origin,secureCookies:false,developmentKey:'synthetic-audit-key-with-32-characters'});app.runtime.anonymousAudit=new AnonymousAuditGate({now:()=>now});});
 afterAll(async()=>{await app?.close();});
-it('M0-N2 IAM-04: real HTTP anonymous flood has bounded writes and aggregate counts with no spoofed identity',async()=>{
+it('IAM-04: real HTTP anonymous flood has bounded writes and aggregate counts with no spoofed identity',async()=>{
  const replies=await Promise.all(Array.from({length:200},(_,i)=>app.app.inject({url:'/api/staff',headers:{'x-role':'ADMIN','x-user-id':randomUUID(),cookie:'hms_session=invalid'+i+'; hms_csrf=invalid'}})));
  expect(replies.every(r=>r.statusCode===401)).toBe(true);
  const requestIds=replies.map(r=>r.headers['x-request-id'] as string);
@@ -16,7 +16,7 @@ it('M0-N2 IAM-04: real HTTP anonymous flood has bounded writes and aggregate cou
  const summary=await app.runtime.db.selectFrom('audit_event').selectAll().where('request_id','=',last.headers['x-request-id'] as string).where('action','=','access.denied.suppressed').executeTakeFirstOrThrow();
  expect(summary.before_after).toEqual({unauthorized:180,forbidden:0,windowMs:60000});
 });
-it('M0-N2 IAM-04: known staff denials remain individually attributable after the anonymous budget is exhausted',async()=>{
+it('IAM-04: known staff denials remain individually attributable after the anonymous budget is exhausted',async()=>{
  const signed=await app.app.inject({method:'POST',url:'/api/dev/login',headers:{origin,'idempotency-key':randomUUID()},payload:{staffId:'00000000-0000-4000-8000-000000000003'}});
  expect(signed.statusCode,signed.body).toBe(201);const cookie=signed.cookies.map(c=>c.name+'='+c.value).join('; ');
  const replies=await Promise.all(Array.from({length:40},()=>app.app.inject({url:'/api/staff',headers:{cookie}})));

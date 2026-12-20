@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ConfirmRoomCheckoutSchema, DispatchRoomCheckoutSchema, RoomCheckoutDeskSelectionSchema, RoomCheckoutImpactSchema } from '../src/room-checkout.js';
 const id='ab000000-0000-4000-8000-000000000001',snapshot='a'.repeat(64);
-describe('KEY-09 M8-R1 explicit whole-room impact confirmation',()=>{
+describe('KEY-09 explicit whole-room impact confirmation',()=>{
  it('requires strict affirmative snapshot confirmation and refuses client-supplied exclusions',()=>{
   const base={roomId:id,deskId:id},impactConfirmation={snapshot,confirmed:true};
   expect(RoomCheckoutDeskSelectionSchema.safeParse({...base,impactConfirmation}).success).toBe(true);

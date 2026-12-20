@@ -5,7 +5,7 @@ import { UatPasswordConfigSchema, UatPasswordLoginSchema } from './uat-password.
 import { peoplePaths, peopleSchemas } from './openapi-people.js';
 import { devicePaths, deviceSchemas } from './openapi-devices.js';
 import { reportPaths, reportSchemas } from './openapi-reports.js';
-import { m6Paths, m6Schemas } from './openapi-m6.js';
+import { dingTalkPaths, dingTalkSchemas } from './openapi-dingtalk.js';
 import * as housekeeping from './housekeeping.js';
 import * as mini from './mini.js';
 import * as teams from './teams.js';
@@ -327,7 +327,7 @@ const wechatSchemas = {
 export const openApiDocument = {
   openapi: '3.1.0',
   info: {
-    title: '香海禅寺客房系统 v2 · M6 契约', version: '0.6.0',
+    title: '香海禅寺客房系统 v2 API 契约', version: '0.6.0',
     description: '仅记录已实现的正式接口。服务器每次请求重新核验有效岗位；网页可见性不能代替授权。钉钉登录、审批和工作通知通过独立 provider 端口；本地测试仅使用合成服务。',
   },
   tags: [{ name: 'RES-01', description: '预订名单与逐人处理' }, { name: 'RES-06', description: '幂等和安全回执' }, { name: 'RES-07', description: '受保护服务器草稿' }, { name: 'ALLOC-01', description: '前台确认分房' }, { name: 'IDC-04', description: '证件保护与打码' }, { name: 'INV-01', description: '房源资料与导入' }, { name: 'INV-02', description: '床位管理' }, { name: 'INV-03', description: '按区间停用' }, { name: 'INV-04', description: '由事实计算房态' }, { name: 'INV-05', description: '楼层平面图与请求竞态' }, { name: 'IAM-02', description: '能力点授权与严格契约' }, { name: 'IAM-04', description: '服务器会话与即时撤权' },
@@ -369,7 +369,7 @@ export const openApiDocument = {
     ...teamPaths,
     ...housekeepingPaths,
     ...wechatPaths,
-    ...m6Paths,
+    ...dingTalkPaths,
     ...peoplePaths,
     ...reportPaths,
     ...devicePaths,
@@ -424,7 +424,7 @@ export const openApiDocument = {
       LedgerImportCommit: jsonSchema(ledgerImport.LedgerImportCommitSchema, 'input'),
       LedgerImportResult: jsonSchema(ledgerImport.LedgerImportResultSchema),
       ...accountSchemas,
-      ...m6Schemas,
+      ...dingTalkSchemas,
       ...peopleSchemas,
       ...reportSchemas,
       ...deviceSchemas,

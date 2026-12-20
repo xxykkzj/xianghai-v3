@@ -71,7 +71,7 @@ test('PPL-01 IDC-02：请求发送前断线，刷新确认无回执后重填沿�
  const write=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/people'&&request.method()==='POST');await page.getByLabel('姓名',{exact:true}).fill(name);await page.getByLabel('客档备注').fill('合成重新填写内容');await page.getByRole('button',{name:'建立客档',exact:true}).click();expect((await write).headers()['idempotency-key']).toBe(originalKey);await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();await expect(page.getByLabel('客档备注')).toHaveValue('合成重新填写内容');expect((await safePeopleSearch(page,name)).items).toHaveLength(1);await assertStorage(page,[name,'合成重新填写内容']);
 });
 
-test('IDC-03 PPL-03 M9-R1：等价电话格式仍须管理员逐人核对',async({page})=>{
+test('IDC-03 PPL-03：等价电话格式仍须管理员逐人核对',async({page})=>{
  await reportLogin(page);const name='合成电话格式客'+unique();
  await reportWrite(page,'/blacklist-entries',{name,dharmaName:null,phone:'+86 13800000000',reason:'合成确认电话核对',document:{action:'CLEAR'}});
  await role(page,'合成前台');const reservation=await order(page,[{name,phone:'13800000000'}]);await page.goto('/reservations/'+reservation.id);

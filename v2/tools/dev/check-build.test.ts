@@ -47,7 +47,7 @@ it.each(['fetch("/api/mini-uat/code")', 'const header = "x-hms-mini-uat-key";', 
 );
 
 it.each(['fetch("/api/dev/dingtalk/code")', 'const createDingTalkIdentitySimulator = () => 1;', 'const createApprovalStreamSimulator = () => 1;'])(
- 'IAM-05: rejects M6 synthetic identities or transports in production: %s', async(source)=>{
+ 'IAM-05: rejects synthetic identities or transports in production: %s', async(source)=>{
   const root=await fixture();await writeFile(join(root,'apps/api/dist/production.js'),source);
   await expect(inspectBuildArtifacts(root)).rejects.toThrow();
  });

@@ -30,7 +30,7 @@ it('INV-01: common palette and interlaced PNG floor plans are accepted with the 
   expect(inspectPlanPng(interlaced)).toMatchObject({ width: 1, height: 1 });
 });
 
-it('M1-R2: drops private ancillary payloads but retains exact image, alpha and colour bytes with a clean digest', () => {
+it('drops private ancillary payloads but retains exact image, alpha and colour bytes with a clean digest', () => {
   const header = Buffer.alloc(13); header.writeUInt32BE(1, 0); header.writeUInt32BE(1, 4); header[8] = 8; header[9] = 3;
   const gamma = Buffer.alloc(4); gamma.writeUInt32BE(45455);
   const visual = [chunk('IHDR', header), chunk('gAMA', gamma), chunk('sRGB', Buffer.from([0])), chunk('PLTE', Buffer.from([100, 200, 250])), chunk('tRNS', Buffer.from([127])), chunk('IDAT', deflateSync(Buffer.from([0, 0])))];
@@ -45,7 +45,7 @@ it('M1-R2: drops private ancillary payloads but retains exact image, alpha and c
   expect(uploaded.includes(Buffer.from('SYNTHETIC_PRIVATE_AUTHOR_LOCATION'))).toBe(true);
 });
 
-it('M1-R2: a discarded chunk with corrupt CRC and an ancillary-split IDAT still reject before stripping', () => {
+it('a discarded chunk with corrupt CRC and an ancillary-split IDAT still reject before stripping', () => {
   const original = png(), metadata = chunk('tEXt', Buffer.from('Synthetic\0private')); metadata[metadata.length - 1] = metadata[metadata.length - 1]! ^ 1;
   expect(() => inspectPlanPng(Buffer.concat([original.subarray(0, 33), metadata, original.subarray(33)]))).toThrow('ASSET_INVALID');
   const compressed = deflateSync(Buffer.from([0, 1, 2, 3]));
@@ -61,7 +61,7 @@ function chunks(data: Buffer) {
   }
   return result;
 }
-it('M1-R2: RGBA pixels, partial alpha, numeric colour interpretation and Adam7 bytes survive unchanged', () => {
+it('RGBA pixels, partial alpha, numeric colour interpretation and Adam7 bytes survive unchanged', () => {
   const header = Buffer.alloc(13); header.writeUInt32BE(1, 0); header.writeUInt32BE(1, 4); header[8] = 8; header[9] = 6; header[12] = 1;
   const gamma = Buffer.alloc(4); gamma.writeUInt32BE(45455);
   const chromaticity = Buffer.alloc(32); [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000].forEach((value, index) => chromaticity.writeUInt32BE(value, index * 4));
@@ -72,20 +72,20 @@ it('M1-R2: RGBA pixels, partial alpha, numeric colour interpretation and Adam7 b
   expect(inflateSync(Buffer.concat(after.filter(part => part.type === 'IDAT').map(part => part.bytes)))).toEqual(pixels);
   expect(inspectPlanPng(cleaned.data)).toEqual(cleaned);
 });
-it('M1-R2: refuses unsupported ICC colour without silently removing the profile; corrupt originals stay invalid', () => {
+it('refuses unsupported ICC colour without silently removing the profile; corrupt originals stay invalid', () => {
   const source = png(), profile = chunk('iCCP', Buffer.concat([Buffer.from('Synthetic\0\0'), deflateSync(Buffer.from('SYNTHETIC_PROFILE'))]));
   const input = Buffer.concat([source.subarray(0, 33), profile, source.subarray(33)]);
   expect(() => inspectPlanPng(input)).toThrow('ASSET_COLOR_PROFILE_UNSUPPORTED');
   const corrupt = Buffer.from(input); corrupt[corrupt.length - 1] = corrupt[corrupt.length - 1]! ^ 1;
   expect(() => inspectPlanPng(corrupt)).toThrow('ASSET_INVALID');
 });
-it('M1-R2: retained colour metadata must have legal lengths, values, ordering and unique chunks', () => {
+it('retained colour metadata must have legal lengths, values, ordering and unique chunks', () => {
   const source = png(), prefix = source.subarray(0, 33), suffix = source.subarray(33), gamma = Buffer.alloc(4); gamma.writeUInt32BE(45455);
   for (const parts of [[chunk('gAMA', Buffer.alloc(0))], [chunk('gAMA', Buffer.alloc(4))], [chunk('sRGB', Buffer.from([4]))], [chunk('sBIT', Buffer.from([9, 8, 8]))], [chunk('cICP', Buffer.from([1, 13, 1, 1]))], [chunk('cHRM', Buffer.alloc(31))], [chunk('mDCV', Buffer.alloc(24))], [chunk('gAMA', gamma), chunk('gAMA', gamma)]]) expect(() => inspectPlanPng(Buffer.concat([prefix, ...parts, suffix]))).toThrow('ASSET_INVALID');
   expect(() => inspectPlanPng(Buffer.concat([source.subarray(0, -12), chunk('gAMA', gamma), source.subarray(-12)]))).toThrow('ASSET_INVALID');
   expect(() => inspectPlanPng(Buffer.concat([prefix, chunk('PLTE', Buffer.from([1, 2, 3])), chunk('sRGB', Buffer.from([0])), suffix]))).toThrow('ASSET_INVALID');
 });
-it('M1-R2: metadata stripping cannot bypass upload or inflated-pixel limits and APNG/unknown critical chunks remain refused', () => {
+it('metadata stripping cannot bypass upload or inflated-pixel limits and APNG/unknown critical chunks remain refused', () => {
   const source = png();
   for (const type of ['acTL', 'fcTL', 'fdAT', 'ABCD']) expect(() => inspectPlanPng(Buffer.concat([source.subarray(0, 33), chunk(type, Buffer.alloc(4)), source.subarray(33)]))).toThrow('ASSET_INVALID');
   expect(() => inspectPlanPng(Buffer.concat([source.subarray(0, 33), chunk('tEXt', Buffer.alloc(2 * 1024 * 1024)), source.subarray(33)]))).toThrow('ASSET_INVALID');
@@ -93,7 +93,7 @@ it('M1-R2: metadata stripping cannot bypass upload or inflated-pixel limits and 
   expect(() => inspectPlanPng(Buffer.concat([source.subarray(0, 8), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.alloc(0))), source.subarray(-12)]))).toThrow('ASSET_INVALID');
 });
 
-it.each([[0, 1, 1], [0, 2, 1], [0, 4, 1], [0, 8, 1], [0, 16, 1], [2, 8, 3], [2, 16, 3], [3, 1, 1], [3, 2, 1], [3, 4, 1], [3, 8, 1], [4, 8, 2], [4, 16, 2], [6, 8, 4], [6, 16, 4]])('M1-R2: preserves legal colour %i depth %i with %i channels including transparency', (colour, depth, channels) => {
+it.each([[0, 1, 1], [0, 2, 1], [0, 4, 1], [0, 8, 1], [0, 16, 1], [2, 8, 3], [2, 16, 3], [3, 1, 1], [3, 2, 1], [3, 4, 1], [3, 8, 1], [4, 8, 2], [4, 16, 2], [6, 8, 4], [6, 16, 4]])('preserves legal colour %i depth %i with %i channels including transparency', (colour, depth, channels) => {
   const header = Buffer.alloc(13); header.writeUInt32BE(1, 0); header.writeUInt32BE(1, 4); header[8] = depth; header[9] = colour;
   const before = [png().subarray(0, 8), chunk('IHDR', header)];
   if (colour === 3) before.push(chunk('PLTE', Buffer.from([11, 22, 33])), chunk('tRNS', Buffer.from([127])));

@@ -3,7 +3,7 @@ import { AllocationPlanSchema, CreateReservationSchema, DraftResponseSchema, Sav
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const member = (n: number) => ({ id: id(n), personId: null, name: `合成访客${n}`, gender: 'MALE', phone: null, document: { action: 'CLEAR' } });
 const payload = { source: 'FRONT_DESK', mode: 'PERSON', during: { from: '2026-10-03', to: '2026-10-05' }, contact: null, referrer: null, remarks: '', members: [member(1)] };
-describe('M2 reservation contracts', () => {
+describe('reservation contracts', () => {
   it('[RES-07][IDC-04] accepts 500 protected draft members and version zero, but rejects photos and excess rows', () => {
     expect(SaveReservationDraftSchema.safeParse({ expectedVersion: 0, payload: { ...payload, members: Array.from({ length: 500 }, (_, i) => member(i + 1)) } }).success).toBe(true);
     expect(SaveReservationDraftSchema.safeParse({ expectedVersion: 0, payload: { ...payload, members: Array.from({ length: 501 }, (_, i) => member(i + 1)) } }).success).toBe(false);

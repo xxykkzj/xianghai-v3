@@ -22,7 +22,7 @@ async function draft(count = 3, document = false) { const id = randomUUID(); con
 async function create(count = 3, document = false) { const d = await draft(count, document); const result = await write('/reservations', { draftId: d.id, draftVersion: d.version }); expect(result.statusCode, result.body).toBe(201); return { draft: d, reservation: ReservationResponseSchema.parse(result.json()).reservation }; }
 beforeAll(async () => { app = await createDevelopmentApplication({ connectionString: inject('databaseUrl'), origin, secureCookies: false, developmentKey: 'synthetic-reservation-session-key-32-bytes', personalData }); admin = await login(staff.admin); front = await login(staff.front); });
 afterAll(async () => { await app?.close(); });
-describe('M2 authenticated reservation workflows on real PostgreSQL', () => {
+describe('authenticated reservation workflows on real PostgreSQL', () => {
   it('RES-07 IDC-04 INV-K: 500-person server draft refresh restores masked data; other staff and housekeeping cannot read it', async () => {
     const d = await draft(500, true); expect(d.payload.members).toHaveLength(500); expect(d.payload.members[0]?.document).toMatchObject({ protected: true });
     const refresh = await read(`/reservation-drafts/${d.id}`); expect(refresh.statusCode, refresh.body).toBe(200); expect(DraftResponseSchema.parse(refresh.json()).draft).toEqual(d);
@@ -120,7 +120,7 @@ async function reservationWriteFault(stage: 'outbox' | 'idempotency', key: strin
     return { disable, close, count: async () => Number((await sql<{ amount: string }>`select case when is_called then last_value else 0 end amount from ${calls}`.execute(app.runtime.db)).rows[0]!.amount) };
   } catch (error) { await close(); throw error; }
 }
-describe('M2 reservation rollback and editable protected drafts', () => {
+describe('reservation rollback and editable protected drafts', () => {
   for (const code of ['40P01', '40001'] as const) {
     it(`RES-01 RES-06 INV-G/H: native ${code} inside the savepoint rolls back writes and preserves the same UUID refusal`, async () => {
       const d = await draft(2), key = randomUUID(), body = { draftId: d.id, draftVersion: d.version };

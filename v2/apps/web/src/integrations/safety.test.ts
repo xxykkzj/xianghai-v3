@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { authorizationTarget, callbackInput, notificationAction, notificationReason, unregisteredPayload } from './safety';
 
-describe('M6 IAM-01 IAM-02 NTF-02 Q12 页面安全边界', () => {
+describe('IAM-01 IAM-02 NTF-02 Q12 页面安全边界', () => {
     it('只允许 HTTPS 钉钉官方 OAuth 地址，拒绝相似域名、凭据、非授权路径与合成环境外跳', () => {
         const valid = 'https://login.dingtalk.com/oauth2/auth?client_id=synthetic';
         expect(authorizationTarget(valid, 'CONFIGURED')).toBe(valid);

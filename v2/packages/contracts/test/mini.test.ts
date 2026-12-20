@@ -57,7 +57,7 @@ describe('HK-02 IAM-03 scoped mini authentication', () => {
     expect(WechatBindingsResponseSchema.safeParse({ bindings: [{ ...binding, openidHash: 'private' }] }).success).toBe(false);
     expect(WechatInvitationsResponseSchema.safeParse({ invitations: Array.from({ length: 101 }, () => invitation) }).success).toBe(false);
   });
-  it('HK-02 M0-N1 invitation receipts never replay a first-response-only invitation code', () => {
+  it('HK-02 invitation receipts never replay a first-response-only invitation code', () => {
     const initial = { invitation, code: 'a'.repeat(43), codeAvailable: true };
     const safe = { invitation, code: null, codeAvailable: false };
     expect(WechatInvitationResponseSchema.parse(initial)).toEqual(initial);
