@@ -1,56 +1,41 @@
-x-o1-runtime: &o1-runtime
-  NODE_ENV: production
-  PORT: '4300'
-  DATABASE_URL: postgresql://hms_dev:${V2_DEV_DATABASE_PASSWORD}@postgres:5432/hms_uat_o1
-  V2_DATABASE_PURPOSE: uat
-  V2_ENVIRONMENT_MARKER: ${V2_UAT_MARKER}
-  V2_ORIGIN: ${O1_ORIGIN:-https://unused.invalid}
-  V2_LISTEN_HOST: 0.0.0.0
-  V2_ACCOUNTS_ENABLED: 'true'
-  V2_PERSONAL_KEY_VERSION: o1-v1
-  V2_IDENTITY_ENCRYPTION_KEY: ${V2_IDENTITY_ENCRYPTION_KEY}
-  V2_IDENTITY_HMAC_KEY: ${V2_IDENTITY_HMAC_KEY}
-  V2_DRAFT_ENCRYPTION_KEY: ${V2_DRAFT_ENCRYPTION_KEY}
 services:
   postgres:
+    image: postgres:17.5-bookworm
+    restart: unless-stopped
     environment:
       POSTGRES_DB: hms_uat_o1
+      POSTGRES_USER: hms_o1
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hms_dev", "-d", "hms_uat_o1"]
-  app:
-    image: hms-o1-app:local
-    build:
-      dockerfile: tools/ops/deploy/Dockerfile
-      target: build
-    command: [node, apps/api/dist/production.js]
-    environment: !override
-      <<: *o1-runtime
-    ports: !reset []
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4300/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-  worker:
-    image: hms-o1-app:local
-    pull_policy: never
-    init: true
-    command: [node, apps/api/dist/worker.js]
-    environment: *o1-runtime
-    depends_on:
-      app:
-        condition: service_healthy
-    networks: [synthetic]
-  edge:
-    build:
-      context: .
-      dockerfile: tools/ops/deploy/Dockerfile
-      target: edge
-    ports: ['127.0.0.1:5180:80']
-    volumes: ['./tools/o1/Caddyfile:/etc/caddy/Caddyfile:ro']
-    depends_on:
-      app:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health/ready"]
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, hms_o1, -d, hms_uat_o1]
       interval: 3s
       timeout: 3s
-      retries: 20
-    networks: [web]
+      retries: 30
+  bootstrap:
+    profiles: [init]
+    image: local/xianghai-o1-bootstrap:current
+    user: ${O1_USER:?}
+    env_file: ${V2_RUNTIME_ENV_FILE:?}
+    read_only: true
+    tmpfs: [/tmp]
+    command: [node, --import, tsx, tools/o1/bootstrap.ts]
+  api:
+    user: ${O1_USER:?}
+    environment:
+      V2_ORIGIN: https://${V2_PUBLIC_ADDRESS:?}
+    depends_on:
+      postgres: {condition: service_healthy}
+  worker:
+    user: ${O1_USER:?}
+    environment:
+      V2_ORIGIN: https://${V2_PUBLIC_ADDRESS:?}
+  edge:
+    environment:
+      V2_TLS_ISSUER: ${V2_TLS_ISSUER:?}
+    ports: !override ['80:80', '443:443']
+    healthcheck:
+      # Public ACME validation can take longer than local service startup.
+      retries: 48
+volumes:
+  pgdata:

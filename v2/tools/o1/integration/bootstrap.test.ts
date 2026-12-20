@@ -39,7 +39,7 @@ it('migrates an empty O1 database and retains the administrator and edited room 
     expect(await database.db.selectFrom('room').select(['id', 'lock_code']).execute()).toEqual([{ id: room.id, lock_code: 'SYNTHETIC-O1-LOCK' }]);
     expect(await database.db.selectFrom('employee_account').select('username').execute()).toEqual([{ username: 'o1-admin' }]);
 
-    const origin = 'https://o1.example.ts.net';
+    const origin = 'https://127.0.0.1.sslip.io';
     const { app, close } = await createApplication({
       connectionString: url.href, databasePurpose: 'uat', markerToken: marker, origin, secureCookies: true, accountsEnabled: true,
     });
