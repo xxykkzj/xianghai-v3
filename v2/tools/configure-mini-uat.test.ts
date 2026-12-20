@@ -20,6 +20,12 @@ describe('OPS-05 IAM-05 local native UAT configuration', () => {
     const content = await readFile(file, 'utf8'), value = JSON.parse(content), credentials = await miniUatCredentials(root, false);
     expect(value).toMatchObject({ appid: 'synthetic-test-app', miniprogramRoot: 'dist-uat/', setting: { es6: true, urlCheck: false }, custom: { keep: true }, hmsUat: { baseUrl: 'http://127.0.0.1:4325', uatKey: credentials.uatKey } });
     for (const [key, secret] of Object.entries(credentials)) if (typeof secret === 'string' && key !== 'uatKey') expect(content).not.toContain(secret);
+  });
+  // Windows ACLs do not expose owner-only permissions as mode 0600.
+  it.skipIf(process.platform === 'win32')('replaces an existing config with mode 0600', async () => {
+    const { root, file } = await fixture();
+    await writeFile(file, '{}');
+    await configureMiniUat(root, '127.0.0.1');
     expect((await stat(file)).mode & 0o777).toBe(0o600);
   });
   it('creates a tourist placeholder and can be repeated without changing existing credentials', async () => {
@@ -49,20 +55,23 @@ describe('OPS-05 IAM-05 local native UAT configuration', () => {
       expect(await readFile(file, 'utf8')).toBe(content);
     }
   });
-  it('rejects a symlink to another private config and leaves the target unchanged', async () => {
+  // Windows file symlinks require privileges that test runners may lack.
+  it.skipIf(process.platform === 'win32')('rejects a symlink to another private config and leaves the target unchanged', async () => {
     const { root, file } = await fixture(); const target = join(root, 'untouched.json');
     await writeFile(target, '{"appid":"synthetic-keep"}'); await symlink(target, file);
     await expect(configureMiniUat(root, '127.0.0.1')).rejects.toThrow('MINI_UAT_PRIVATE_CONFIG_REJECTED');
     expect(await readFile(target, 'utf8')).toBe('{"appid":"synthetic-keep"}');
   });
-  it('rejects a group/world writable private config before copying a key', async () => {
+  // Windows chmod cannot grant group/world write access via POSIX mode bits.
+  it.skipIf(process.platform === 'win32')('rejects a group/world writable private config before copying a key', async () => {
     const { root, file } = await fixture(); await writeFile(file, '{}'); await chmod(file, 0o666);
     await expect(configureMiniUat(root, '127.0.0.1')).rejects.toThrow('MINI_UAT_PRIVATE_CONFIG_REJECTED');
     expect(await readFile(file, 'utf8')).toBe('{}');
   });
   it('rejects a redirected project directory before copying the key', async () => {
     const { root, directory } = await fixture(); const elsewhere = await mkdtemp(join(tmpdir(), 'hms-mini-target-test-')); roots.push(elsewhere);
-    await rm(directory, { recursive: true }); await symlink(elsewhere, directory);
+    await rm(directory, { recursive: true });
+    await symlink(elsewhere, directory, process.platform === 'win32' ? 'junction' : 'dir');
     await expect(configureMiniUat(root, '127.0.0.1')).rejects.toThrow('MINI_UAT_PROJECT_DIRECTORY_REJECTED');
     await expect(stat(join(elsewhere, 'project.private.config.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });

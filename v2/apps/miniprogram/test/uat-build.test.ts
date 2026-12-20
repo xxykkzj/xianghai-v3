@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -39,13 +39,13 @@ it('IAM-05 native builder refuses arbitrary clean output directories', async () 
 });
 
 it.each([false, true])('IAM-05 native builder rejects a non-placeholder public AppID before bundling (uat=%s)', async uat => {
-  const folder = await mkdtemp(path.join(tmpdir(), 'hms-mini-build-test-'));
+  // A workspace fixture resolves build dependencies without privileged Windows symlinks.
+  const folder = await mkdtemp(path.resolve(root, '../../test/hms-mini-build-test-'));
   const syntheticAppId = 'synthetic-private-id-must-not-be-public';
   try {
     await mkdir(path.join(folder, 'src/uat'), { recursive: true });
     await copyFile(path.join(root, 'build.mjs'), path.join(folder, 'build.mjs'));
     await copyFile(path.join(root, 'src/uat/config.ts'), path.join(folder, 'src/uat/config.ts'));
-    await symlink(path.resolve(root, '../../node_modules'), path.join(folder, 'node_modules'), 'dir');
     await writeFile(path.join(folder, 'project.config.json'), JSON.stringify({ appid: syntheticAppId }));
     let error: unknown;
     try { await exec(process.execPath, ['build.mjs', ...(uat ? ['--uat'] : [])], { cwd: folder }); } catch (caught) { error = caught; }
