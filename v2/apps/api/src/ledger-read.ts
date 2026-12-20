@@ -19,7 +19,8 @@ async function hydrate(db: ReservationTransaction, rows: BatchRow[], today: stri
     .innerJoin('room as r', 'r.id', 'l.room_id').innerJoin('building as b', 'b.id', 'r.building_id')
     .leftJoin('room_stay as s', 's.id', 'l.stay_id')
     .select(['l.batch_id', 'l.id as linkId', 'l.room_id as roomId', 'r.number as roomNumber', 'b.name as buildingName',
-      'l.stay_id as stayId', 's.reservation_id as reservationId', 's.gender_key as gender'])
+      'l.stay_id as stayId', 's.reservation_id as reservationId', 's.gender_key as gender',
+      's.status as stayStatus', 's.actual_check_in_at as checkedInAt', 's.actual_check_out_at as checkedOutAt'])
     .where('l.batch_id', 'in', ids).where('l.removed_at', 'is', null)
     .orderBy('b.name').orderBy('r.number').execute();
   const numbers = await db.selectFrom('card_batch_number').selectAll()
@@ -30,7 +31,9 @@ async function hydrate(db: ReservationTransaction, rows: BatchRow[], today: stri
     roomsByBatch.set(row.id, []);
     cardsByBatch.set(row.id, []);
   }
-  for (const { batch_id, ...room } of links) roomsByBatch.get(batch_id)!.push(room);
+  for (const { batch_id, stayStatus, checkedInAt, checkedOutAt, ...room } of links) {
+    roomsByBatch.get(batch_id)!.push({ ...room, canDepart: stayStatus === 'IN_HOUSE' && checkedInAt !== null && checkedOutAt === null });
+  }
   for (const card of numbers) cardsByBatch.get(card.batch_id)!.push(card.printed_number);
   return rows.map(row => ({
     id: row.id, recipientName: row.recipient_name, headcount: row.headcount, cardCount: row.card_count,

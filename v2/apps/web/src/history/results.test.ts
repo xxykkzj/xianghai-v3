@@ -18,6 +18,13 @@ it('仅领卡使用领卡人姓名，实际到离时间留空', () => {
   expect(historyStatus(cardOnly.status)[1]).toBe('逾期未收齐');
 });
 
+it('关联批次的实际住宿显示领卡人，其他实际住宿显示住客', () => {
+  const person = { id: '00000000-0000-4000-8000-000000000002', name: '合成住客', maskedPhone: null, maskedDocument: null };
+  const stay = { ...cardOnly, kind: 'stay' as const, person };
+  expect(historyName(stay)).toBe('合成领卡人');
+  expect(historyName({ ...stay, batch: null })).toBe('合成住客');
+});
+
 it('显示北京日期、楼栋及原样房号并保持电话打码', () => {
   expect(historyTime(cardOnly.batch!.issuedAt)).toMatch(/2026.01.02.*00:05/u);
   expect(historyRoom({ id: 'synthetic', building: '东楼', number: '0201' })).toBe('东楼 0201');

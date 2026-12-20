@@ -5,13 +5,14 @@ import CopyReference from '../components/ui/CopyReference.vue';
 import { reservationStatusTokens } from '../status/tokens';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { AllocationPlanSchema, TeamRoomAddResponseSchema, type TeamRoomAdd, DraftResponseSchema, ReservationResponseSchema, StayOperationResponseSchema, type StayOperationResponse, type Reservation } from '@hms/contracts';
+import { AllocationPlanSchema, TeamRoomAddResponseSchema, type TeamRoomAdd, DraftResponseSchema, ReservationResponseSchema, StayOperationResponseSchema, roomCardClearanceIntent, type StayOperationResponse, type Reservation } from '@hms/contracts';
 import { takeWalkIn } from '../reservations/walk-in-notice';
 import { canClearMember, clearanceBody } from '../blacklists/clearance';
 import { request, RequestFailure, toFailure } from '../api';
 import { useSession } from '../stores/session';
 import { useProtectedOperation } from '../reservations/operation';
 import { useCardRiskConfirmation } from '../stays/card-risk';
+import { roomCardsToClear } from '../stays/room-card-clearance';
 import CardRiskConfirmationPanel from '../components/stays/CardRiskConfirmationPanel.vue';
 import { documentLabel, reservationStatus, sourceLabels, stayLabels } from '../reservations/presentation';
 import OutcomeNotice from '../components/OutcomeNotice.vue';
@@ -62,10 +63,20 @@ async function allocation(plan: ReturnType<typeof AllocationPlanSchema.parse>) {
 async function addTeamRooms(body:TeamRoomAdd) { await cardRisk.run('TEAM_ADD', `/api/reservations/${id}/team-rooms/add`, body, TeamRoomAddResponseSchema); }
 async function cancel() { if (reservation.value && reason.value.trim()) await operation.run(`/api/reservations/${id}/cancel`, { expectedVersion: reservation.value.version, reason: reason.value }, ReservationResponseSchema); }
 async function restore() { if (reservation.value?.lastCancellationEventId) await operation.run(`/api/reservations/${id}/restore`, { expectedVersion: reservation.value.version, cancellationEventId: reservation.value.lastCancellationEventId }, ReservationResponseSchema); }
+let lastStayWrite: { url: string; intent: string; key: string } | undefined;
 async function stayOperation(command: { url: string; body: unknown }) {
+  if (writesBlocked.value) return;
+  const { intent, confirmed } = roomCardClearanceIntent(command.body);
+  const serialized = JSON.stringify(intent);
+  const resumeKey = confirmed && lastStayWrite?.url === command.url && lastStayWrite.intent === serialized
+    && roomCardsToClear(operation.failure.value).length ? lastStayWrite.key : undefined;
   if (command.url.endsWith('/check-in')) await cardRisk.run('CHECK_IN', command.url, command.body, StayOperationResponseSchema);
-  else if (command.url.endsWith('/move')) await cardRisk.run('MOVE', command.url, command.body, StayOperationResponseSchema);
-  else await operation.run(command.url, command.body, StayOperationResponseSchema);
+  else {
+    const key = command.url.endsWith('/move')
+      ? await cardRisk.run('MOVE', command.url, command.body, StayOperationResponseSchema, 'POST', resumeKey)
+      : await operation.run(command.url, command.body, StayOperationResponseSchema, 'POST', undefined, resumeKey);
+    lastStayWrite = key ? { url: command.url, intent: serialized, key } : undefined;
+  }
 }
 async function acknowledge() { if (reservation.value) await operation.run(`/api/reservations/${id}/acknowledge-warnings`, { expectedVersion: reservation.value.version, warningIds: outstandingWarnings.value.map((warning) => warning.id) }, ReservationResponseSchema); }
 async function clearance(memberId: string) { const member=reservation.value?.members.find(value=>value.id===memberId);if (!reservation.value||!member||member.status!=='ACTIVE'||!canClearMember(member,session.has)||!clearanceReasons.value[memberId]?.trim())return;try{await operation.run(`/api/reservations/${id}/members/${memberId}/blacklist-clearance`,clearanceBody(member,reservation.value.version,clearanceReasons.value[memberId]!),ReservationResponseSchema);}catch(error:unknown){failure.value=toFailure(error);} }

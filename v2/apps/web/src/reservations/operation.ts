@@ -1,5 +1,5 @@
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef } from 'vue';
-import { ApiErrorSchema, IdSchema, OperationReceiptSchema, RecordCardReturnSchema, StayOperationResponseSchema } from '@hms/contracts';
+import { ApiErrorSchema, CardBatchResponseSchema, IdSchema, OperationReceiptSchema, RecordCardReturnSchema, ReturnCardsSchema, StayOperationResponseSchema, type ReturnCards } from '@hms/contracts';
 import { request, RequestFailure, toFailure, type Schema } from '../api';
 import { useSession } from '../stores/session';
 
@@ -9,15 +9,20 @@ type PendingCard = {
   replay?: { cardId: string; expectedVersion: number };
 };
 export type WriteMethod = 'POST' | 'PUT' | 'PATCH';
-type PendingRecovery = PendingCard | { action: 'CONFIRM_RISK' };
+type PendingRecovery = PendingCard | { action: 'CONFIRM_RISK' } | { action: 'LEDGER'; replay?: { batchId: string; body: ReturnCards } };
 type PendingRequest = { url: string; body: unknown; schema: Schema<unknown>; method: WriteMethod };
 function cardSummary(value: string | null): Partial<PendingRecovery> | null {
   try { return JSON.parse(value ?? 'null') as Partial<PendingRecovery> | null; }
   catch { return null; }
 }
-function cardReplay(value: string | null): PendingRequest | null {
+function cardReplay(value: string | null, recoverLedger?: boolean): PendingRequest | null {
   try {
     const summary = cardSummary(value);
+    if (recoverLedger && summary?.action === 'LEDGER' && summary.replay) {
+      const batchId = IdSchema.parse(summary.replay.batchId);
+      return { url: `/api/card-batches/${batchId}/returns`, method: 'POST',
+        body: ReturnCardsSchema.parse(summary.replay.body), schema: CardBatchResponseSchema };
+    }
     if (summary?.action !== 'RETURN' || !summary.replay) return null;
     const { replay } = summary;
     const cardId = IdSchema.parse(replay.cardId);
@@ -26,11 +31,12 @@ function cardReplay(value: string | null): PendingRequest | null {
   } catch { return null; }
 }
 
-export function useProtectedOperation(scope: string, recovered: (body: unknown) => Promise<void>, receiptOptions?: { url?: (key: string) => string; schema?: Schema<{ state: 'NOT_FOUND' } | { state: 'COMPLETED'; status: number; body: unknown }>; allowReentry?: (url: string, method: WriteMethod) => boolean; recoverCard?: boolean }) {
+export function useProtectedOperation(scope: string, recovered: (body: unknown) => Promise<void>, receiptOptions?: { url?: (key: string) => string; schema?: Schema<{ state: 'NOT_FOUND' } | { state: 'COMPLETED'; status: number; body: unknown }>; allowReentry?: (url: string, method: WriteMethod) => boolean; recoverCard?: boolean; recoverLedger?: boolean }) {
   const session = useSession();
   const storageKey = `hms:reservation-operation:${session.session?.staff.id}:${scope}`;
   const cardPrefix = storageKey + ':';
-  const recoverCard = receiptOptions?.recoverCard;
+  const recoverLedger = receiptOptions?.recoverLedger;
+  const recoverCard = receiptOptions?.recoverCard || recoverLedger;
   const pendingKey = ref<string | null>(null);
   const failure = shallowRef<RequestFailure | null>(null);
   const busy = ref(false);
@@ -114,9 +120,15 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
     } else {
       const key = resumeKey ?? crypto.randomUUID();
       try {
-        if (recoverCard && (card || resumeKey)) {
+        if (recoverCard && (card || resumeKey || recoverLedger)) {
           const name = cardPrefix + key;
-          const summary = resumeKey ? { action: 'CONFIRM_RISK' } : card;
+          let summary: PendingRecovery | undefined = resumeKey ? { action: 'CONFIRM_RISK' } : card;
+          if (recoverLedger && !resumeKey) {
+            // 登记可能含个人资料，只保留可安全重发的收卡字段。
+            const batchId = IdSchema.safeParse(/^\/api\/card-batches\/([^/]+)\/returns$/.exec(url)?.[1]);
+            const returned = method === 'POST' && batchId.success && ReturnCardsSchema.safeParse(body);
+            summary = { action: 'LEDGER', ...(returned && returned.success ? { replay: { batchId: batchId.data, body: returned.data } } : {}) };
+          }
           localStorage.setItem(name, JSON.stringify({ ...summary, at: new Date().toISOString() }));
           persistedCardKey = name;
         } else sessionStorage.setItem(storageKey, key);
@@ -141,13 +153,13 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
       let receipt = await request(url, schema);
       if (!active()) return;
       const summary = persistedCardKey ? localStorage.getItem(persistedCardKey) : null;
-      const isRiskConfirmation = cardSummary(summary)?.action === 'CONFIRM_RISK';
+      const action = cardSummary(summary)?.action;
       const receiptError = receipt.state === 'COMPLETED' && receipt.status === 409 ? ApiErrorSchema.safeParse(receipt.body) : null;
       // The initial risk refusal can still be promoted by the original confirmation.
-      const provisionalRisk = isRiskConfirmation && receiptError?.success
+      const provisionalRisk = (action === 'CONFIRM_RISK' || (recoverLedger && !inMemory)) && receiptError?.success
         && ['CARD_RISK_CONFIRMATION_REQUIRED', 'CARD_RISK_CONFIRMATION_STALE'].includes(receiptError.data.code);
       if (recoverCard && (receipt.state === 'NOT_FOUND' || provisionalRisk)) {
-        inMemory ??= cardReplay(summary);
+        inMemory ??= cardReplay(summary, recoverLedger);
         if (inMemory) { busy.value = false; await send(); return; }
         const csrfToken = session.session?.csrfToken;
         if (!csrfToken) throw new RequestFailure('rejected', 'AUTH_REQUIRED', '请重新登录后核对原操作。', undefined, 401);
@@ -169,6 +181,14 @@ export function useProtectedOperation(scope: string, recovered: (body: unknown) 
     finally { busy.value = false; nextCard(); }
   }
   async function reconcileOnOpen() {
+    if (recoverLedger) {
+      while (pendingKey.value && !busy.value) {
+        const key = pendingKey.value;
+        await reconcile();
+        if (pendingKey.value === key) break;
+      }
+      return;
+    }
     if (!persistedCardKey) return;
     try {
       const action = cardSummary(localStorage.getItem(persistedCardKey))?.action;
