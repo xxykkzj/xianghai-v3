@@ -6,6 +6,7 @@ const rowNumber = z.int().min(3).max(LedgerImportMaxRows + 2);
 const candidate = z.object({ roomId: IdSchema, roomNumber: z.string(), buildingName: z.string() });
 const roomToken = z.object({
   text: z.string(), roomNumber: z.string(), gender: z.enum(['MALE', 'FEMALE']).nullable(),
+  strike: z.enum(['none', 'partial', 'full']).optional(),
   state: z.enum(['candidate', 'unrecognized', 'withdrawn']), candidates: z.array(candidate),
 });
 export const LedgerImportErrorSchema = z.object({

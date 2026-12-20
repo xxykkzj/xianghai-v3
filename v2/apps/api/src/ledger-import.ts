@@ -11,13 +11,23 @@ import type { Runtime } from './runtime.js';
 
 type ImportRow = LedgerImportPreview['rows'][number];
 type ImportData = NonNullable<ImportRow['data']>;
-type Candidate = ImportRow['rooms'][number]['candidates'][number];
+type RoomToken = ImportRow['rooms'][number];
+type SourceRoom = Pick<RoomToken, 'roomNumber' | 'strike' | 'text'>;
+type Candidate = RoomToken['candidates'][number];
 
 const issueInstant = (date: string) => new Date(`${date}T00:00:00+08:00`);
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
-function rowKey(data: Pick<ImportData, 'issuedOn' | 'cardCount' | 'purpose' | 'teamName' | 'recipientName' | 'remarks' | 'needsReview'>) {
+function rowKey(data: Omit<ImportData, 'headcount' | 'cardNumbers' | 'returnedCount'>, roomSignature: string) {
+  // 房号和删除线来自备注，改动备注仍按更正一项处理。
   return [data.issuedOn, data.cardCount, data.purpose, data.teamName, data.recipientName,
-    data.remarks.trim().replace(/\s+/gu, ' '), data.needsReview] as const;
+    [data.remarks.trim().replace(/\s+/gu, ' '), roomSignature], data.needsReview, data.expiresOn, data.issuerName] as const;
+}
+
+function rowKeys(data: ImportData, rooms: readonly SourceRoom[]) {
+  const roomSignature = hash(JSON.stringify(rooms.map(room => [room.roomNumber, room.strike])));
+  const withdrawn = rooms.filter(room => room.strike === 'full').map(room => room.text);
+  return { key: rowKey(data, roomSignature), legacyKey: rowKey(data, JSON.stringify(withdrawn)), roomSignature };
 }
 
 function similarKeys(key: ReturnType<typeof rowKey>) {
@@ -30,25 +40,32 @@ async function importedRowKeys(db: ReservationDatabase, rows: ImportData[], incl
   const recipients = [...new Set(rows.map(row => row.recipientName))];
   // 只改一项时，制卡日期和领卡人至少有一项相同。
   const imported = await db.selectFrom('card_batch')
-    .select(['issued_at', 'card_count', 'purpose', 'team_name', 'recipient_name', 'remarks', 'needs_review'])
+    .select(['issued_at', 'card_count', 'purpose', 'team_name', 'recipient_name', 'remarks', 'needs_review',
+      'expires_on', 'imported_issuer_name', 'import_fingerprint', 'imported_withdrawn_rooms'])
     .where('source', '=', 'IMPORT')
     .where(eb => includeSimilar
       ? eb.or([eb('issued_at', 'in', dates), eb('recipient_name', 'in', recipients)])
       : eb('issued_at', 'in', dates))
     .execute();
-  return imported.map(batch => rowKey({
-    issuedOn: businessDateAt(batch.issued_at), cardCount: batch.card_count, purpose: batch.purpose,
-    teamName: batch.team_name, recipientName: batch.recipient_name, remarks: batch.remarks,
-    // 收卡会改变已收张数，待核对仍保留导入时的空状态。
-    needsReview: batch.needs_review,
-  }));
+  return imported.map(batch => {
+    // 旧批次只保留完全划掉的房号。新版指纹保留房号摘要，以便识别只改一项的行。
+    const roomSignature = batch.import_fingerprint?.startsWith('v2:')
+      ? batch.import_fingerprint.split(':')[2]!
+      : JSON.stringify(batch.imported_withdrawn_rooms);
+    return rowKey({
+      issuedOn: businessDateAt(batch.issued_at), cardCount: batch.card_count, purpose: batch.purpose,
+      teamName: batch.team_name, recipientName: batch.recipient_name, remarks: batch.remarks,
+      // 收卡会改变已收张数，待核对仍保留导入时的空状态。
+      needsReview: batch.needs_review, expiresOn: batch.expires_on, issuerName: batch.imported_issuer_name ?? '',
+    }, roomSignature);
+  });
 }
 
-function matchRow(data: ImportRow['data'], exact: Set<string>, similar: Set<string>): ImportRow['match'] {
+function matchRow(data: ImportRow['data'], rooms: readonly SourceRoom[], exact: Set<string>, similar: Set<string>): ImportRow['match'] {
   if (!data) return 'none';
-  const key = rowKey(data);
-  if (exact.has(JSON.stringify(key))) return 'duplicate';
-  return similarKeys(key).some(signature => similar.has(signature)) ? 'similar' : 'none';
+  const { key, legacyKey } = rowKeys(data, rooms);
+  if ([key, legacyKey].some(candidate => exact.has(JSON.stringify(candidate)))) return 'duplicate';
+  return [key, legacyKey].some(candidate => similarKeys(candidate).some(signature => similar.has(signature))) ? 'similar' : 'none';
 }
 
 function catalogRooms(db: ReservationDatabase) {
@@ -85,9 +102,9 @@ export async function createLedgerPreview(db: ReservationTransaction, runtime: R
   const previewId = randomUUID();
   const preview = LedgerImportPreviewSchema.parse({
     previewId, errors, rows: rows.map(row => ({
-      ...row, match: matchRow(row.data, exact, similar), rooms: row.rooms.map(({ strike, ...room }) => {
-        const matches = strike === 'none' ? byNumber.get(room.roomNumber) ?? [] : [];
-        return { ...room, candidates: matches, state: strike === 'full' ? 'withdrawn' : matches.length ? 'candidate' : 'unrecognized' };
+      ...row, match: matchRow(row.data, row.rooms, exact, similar), rooms: row.rooms.map(room => {
+        const matches = room.strike === 'none' ? byNumber.get(room.roomNumber) ?? [] : [];
+        return { ...room, candidates: matches, state: room.strike === 'full' ? 'withdrawn' : matches.length ? 'candidate' : 'unrecognized' };
       }),
     })),
   });
@@ -125,22 +142,28 @@ export async function commitLedgerImport(db: ReservationTransaction, runtime: Ru
   const selected = input.rows.map(({ rowNumber, roomIds }) => {
     const row = rowsByNumber.get(rowNumber);
     if (!row?.data) throw rowFailure(rowNumber, '行', '这一行无法导入，请跳过或修正后重新预览。');
-    return { row, data: row.data, roomIds, key: JSON.stringify(rowKey(row.data)) };
-  });
-  // 已有批次可能仍存着旧文件指纹，提交时按原行内容一并核对。
-  const existing = new Set((await importedRowKeys(db, selected.map(entry => entry.data))).map(key => JSON.stringify(key)));
-  const pending = selected.filter(entry => !existing.has(entry.key)).map(({ row, data, roomIds, key }) => {
-    const offered = new Map(row.rooms.flatMap(room => room.candidates).map(room => [room.roomId, room]));
-    const rooms = roomIds.map(roomId => {
-      const room = offered.get(roomId);
-      if (!room) throw rowFailure(row.rowNumber, '备注', '请选择本行预览中的房间。');
-      return room;
+    if (row.rooms.some(room => room.strike === undefined)) throw new ApiFailure(409, 'IMPORT_STALE', {
+      errors: [{ rowNumber, column: '备注', code: 'IMPORT_STALE', message: '预览缺少房号删除线信息，请重新预览。' }],
     });
-    if (new Set(rooms.map(room => room.roomNumber)).size !== rooms.length) {
-      throw rowFailure(row.rowNumber, '备注', '同一房号只可选择一栋楼的房间。');
-    }
-    return { row, data, rooms, fingerprint: createHash('sha256').update(key).digest('hex') };
+    const { key, legacyKey, roomSignature } = rowKeys(row.data, row.rooms);
+    const exactKey = JSON.stringify(key);
+    return { row, data: row.data, roomIds, exactKey, legacyKey: JSON.stringify(legacyKey),
+      fingerprint: `v2:${hash(exactKey)}:${roomSignature}` };
   });
+  const existing = new Set((await importedRowKeys(db, selected.map(entry => entry.data))).map(key => JSON.stringify(key)));
+  const pending = selected.filter(entry => !existing.has(entry.exactKey) && !existing.has(entry.legacyKey))
+    .map(({ row, data, roomIds, fingerprint }) => {
+      const offered = new Map(row.rooms.flatMap(room => room.candidates).map(room => [room.roomId, room]));
+      const rooms = roomIds.map(roomId => {
+        const room = offered.get(roomId);
+        if (!room) throw rowFailure(row.rowNumber, '备注', '请选择本行预览中的房间。');
+        return room;
+      });
+      if (new Set(rooms.map(room => room.roomNumber)).size !== rooms.length) {
+        throw rowFailure(row.rowNumber, '备注', '同一房号只可选择一栋楼的房间。');
+      }
+      return { row, data, rooms, fingerprint };
+    });
   // 重叠工作簿按同样顺序占用唯一索引，避免交叉等待。
   pending.sort((a, b) => a.fingerprint.localeCompare(b.fingerprint) || a.row.rowNumber - b.row.rowNumber);
   const roomIds = [...new Set(pending.flatMap(entry => entry.rooms.map(room => room.roomId)))];
