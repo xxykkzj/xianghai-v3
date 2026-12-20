@@ -111,8 +111,8 @@ export async function importSyntheticData(options: { connectionString: string; m
           // Migration seeds one baseline configuration; edited settings are business data.
           const defaults = await trx.selectFrom('stay_settings').selectAll().execute();
           const row = defaults[0];
-          if (defaults.length !== 1 || !row?.singleton || row.version !== 1 || !row.no_show_enabled || row.no_show_local_time !== '22:00:00' || row.overdue_auto_checkout_enabled || row.card_expiry_local_time !== null || row.updated_by !== null) {
-            throw new Error('UAT_BUSINESS_NOT_EMPTY: 住宿规则已被修改，不会覆盖');
+          if (defaults.length !== 1 || !row?.singleton || row.version !== 1 || row.card_expiry_local_time !== null || row.updated_by !== null) {
+            throw new Error('UAT_BUSINESS_NOT_EMPTY: 房卡失效时间已被修改，不会覆盖');
           }
           continue;
         }

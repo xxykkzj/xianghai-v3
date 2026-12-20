@@ -13,13 +13,13 @@ beforeAll(async()=>{
   if(isAdmin){adminCookie=cookie;csrf=SessionResponseSchema.parse(logged.json()).csrfToken;}else frontCookie=cookie;
  }
 });
-afterAll(async()=>{if(app){await app.runtime.db.deleteFrom('notification_settings').execute();await app.runtime.db.deleteFrom('notification_template').where('topic','=','RULE_FAILURE').execute();await app.close();}});
+afterAll(async()=>{if(app){await app.runtime.db.deleteFrom('notification_settings').execute();await app.runtime.db.deleteFrom('notification_template').where('topic','=','CHECK_IN').execute();await app.close();}});
 it('OPS-01 NTF-01: changed configuration audit is queryable by its real singleton or template identity',async()=>{
  const settings=(await app.app.inject({url:'/api/notification-settings',headers:{cookie:adminCookie}})).json<{settings:{version:number}}>();
  const templateList=(await app.app.inject({url:'/api/notification-templates',headers:{cookie:adminCookie}})).json<{templates:{topic:string;version:number}[]}>();
  for(const [url,payload,entity] of [
   ['/api/notification-settings',{expectedVersion:settings.settings.version,recipientStaffIds:[]},'notification_settings/singleton'],
-  ['/api/notification-templates/RULE_FAILURE',{expectedVersion:templateList.templates.find(t=>t.topic==='RULE_FAILURE')!.version,enabled:true,text:'合成规则：{{ruleName}}'},'notification_template/RULE_FAILURE'],
+  ['/api/notification-templates/CHECK_IN',{expectedVersion:templateList.templates.find(t=>t.topic==='CHECK_IN')!.version,enabled:true,text:'合成入住：{{reservationReference}}'},'notification_template/CHECK_IN'],
  ] as const) {
   const wrote=await app.app.inject({method:'PUT',url,headers:{origin,cookie:adminCookie,'x-csrf-token':csrf,'idempotency-key':randomUUID()},payload});
   expect(wrote.statusCode,wrote.body).toBe(200);

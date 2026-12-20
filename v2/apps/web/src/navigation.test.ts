@@ -64,7 +64,7 @@ it('详情页按最长完整路径段高亮，客档设置属于管理，跨前�
     ['/people/settings', '/people/settings'], ['/people/123', '/people'], ['/people/new', '/people'],
     ['/blacklists/import/123', '/blacklists'], ['/inventory/import', '/inventory'], ['/audit/person/123', '/audit'],
     ['/device-commands/new', '/devices'], ['/device-commands/123', '/devices'],
-    ['/device-move-preparations/123', '/devices'], ['/room-lock-checkout/123', '/key-cards'],
+    ['/room-lock-checkout/123', '/key-cards'],
     ['/reports?from=2099-01-01', '/reports'],
   ] as const) expect(activeItem(path)?.path, path).toBe(entrance);
   for (const path of ['/unknown', '/peoples', '/tasks-other', '/device-commands-other', '/my']) expect(activeItem(path), path).toBeUndefined();

@@ -18,6 +18,11 @@ describe('M3 stay contracts', () => {
     expect(contracts.CheckOutSchema.safeParse({ expectedVersion: 1, occurrence, selections: [{ ...row, capacityDisposition: 'KEEP' }] }).success).toBe(false);
     expect(contracts.CheckOutSchema.safeParse({ expectedVersion: 1, occurrence, selections: [{ ...row, scope: 'PEOPLE', occupantIds: [other], capacityDisposition: 'KEEP' }] }).success).toBe(true);
   });
+  it('STAY-04 keeps ordinary moves and rejects a retired device preparation ID', () => {
+    const move = { scope: 'ROOM', expectedVersion: 1, expectedStayVersion: 1, targetRoomId: id, targetStayId: other, targetRoomVersion: 1, allocationMode: 'EXCLUSIVE', reason: '合成换房', occurrence, targetManualCards: [] };
+    expect(contracts.MoveStaySchema.safeParse(move).success).toBe(true);
+    expect(contracts.MoveStaySchema.safeParse({ ...move, devicePreparationId: id }).success).toBe(false);
+  });
   it('STAY-04 KEY-03 manual cards require confirmed physical facts and finite validity', () => {
     expect(contracts.ManualCardRegistrationSchema).toBeDefined();
     const card = { printedCardNumber: '31', validFrom: '2026-10-03T00:00:00+08:00', validUntil: '2026-10-05T11:00:00+08:00', issueKind: 'NEW', confirmedPrepared: true, replacesCardId: null };
@@ -35,11 +40,12 @@ describe('M3 stay contracts', () => {
     expect(contracts.DateRangeSchema.safeParse({ from: '2026-10-03', to: '2026-10-03' }).success).toBe(false);
     expect(contracts.StayHistoryRangeSchema.safeParse({ from: '2026-10-04', to: '2026-10-03' }).success).toBe(false);
   });
-  it('STAY-07 STAY-08 OPS-06 settings require valid local times and administrator capability', () => {
+  it('KEY-06 card expiry settings require valid local times and administrator capability', () => {
     expect(contracts.UpdateStaySettingsSchema).toBeDefined();
-    const input = { expectedVersion: 1, noShowEnabled: true, noShowLocalTime: '22:00', overdueAutoCheckoutEnabled: false, cardExpiryLocalTime: null, reason: '合成规则变更' };
+    const input = { expectedVersion: 1, cardExpiryLocalTime: null, reason: '合成失效时间变更' };
     expect(contracts.UpdateStaySettingsSchema.safeParse(input).success).toBe(true);
-    expect(contracts.UpdateStaySettingsSchema.safeParse({ ...input, noShowLocalTime: '24:00' }).success).toBe(false);
+    expect(contracts.UpdateStaySettingsSchema.safeParse({ ...input, cardExpiryLocalTime: '24:00' }).success).toBe(false);
+    expect(contracts.UpdateStaySettingsSchema.safeParse({ ...input, noShowEnabled: true }).success).toBe(false);
     expect(contracts.capabilitiesForRoles(['ADMIN'])).toContain('stay.settings.manage');
     expect(contracts.capabilitiesForRoles(['FRONT_DESK'])).not.toContain('stay.settings.manage');
   });
@@ -58,7 +64,7 @@ describe('STAY-06 strict historical projections', () => {
 
 it('STAY-09 INV-G a completed safe settings receipt differs from absence or an unvalidated success body', () => {
   expect(contracts.OperationReceiptSchema.safeParse({ state: 'NOT_FOUND' }).success).toBe(true);
-  expect(contracts.OperationReceiptSchema.safeParse({ state: 'COMPLETED', status: 200, body: { settings: { version: 1, noShowEnabled: true, noShowLocalTime: '22:00', overdueAutoCheckoutEnabled: false, cardExpiryLocalTime: null } } }).success).toBe(true);
+  expect(contracts.OperationReceiptSchema.safeParse({ state: 'COMPLETED', status: 200, body: { settings: { version: 1, cardExpiryLocalTime: null } } }).success).toBe(true);
   expect(contracts.OperationReceiptSchema.safeParse({ state: 'COMPLETED', status: 200, body: { success: true } }).success).toBe(false);
   expect(contracts.OperationReceiptSchema.safeParse({ state: 'COMPLETED', status: 409, body: { code: 'STAY_STATE_CONFLICT', message: '请刷新后核对。', requestId: 'synthetic-request' } }).success).toBe(true);
 });

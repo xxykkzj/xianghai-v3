@@ -22,7 +22,7 @@ function endOfWindow(to: string, cutoff: string | null): Date {
   return cutoff ? new Date(`${to}T${cutoff.slice(0, 5)}:00+08:00`) : new Date(Date.parse(`${to}T00:00:00+08:00`) + 86400000);
 }
 /** Reads require caller-owned room locks for a commit; previews are advisory and are always revalidated. */
-export async function buildCardRiskSnapshot(db: ReservationDatabase, action: CardRiskAction, intent: object, targets: readonly CardRiskTarget[], verifiedPhysical: readonly {commandId:string;ordinal:number}[] = []): Promise<CardRiskSnapshot | null> {
+export async function buildCardRiskSnapshot(db: ReservationDatabase, action: CardRiskAction, intent: object, targets: readonly CardRiskTarget[]): Promise<CardRiskSnapshot | null> {
   const roomIds = [...new Set(targets.map(t => t.roomId))].sort(); if (!roomIds.length) return null;
   await requireRoomDeviceFence(db, roomIds);
   const now = (await sql<{ at: Date }>`select clock_timestamp() as at`.execute(db)).rows[0]!.at;
@@ -55,7 +55,7 @@ export async function buildCardRiskSnapshot(db: ReservationDatabase, action: Car
       .map(b => ({ batchId: b.id, stayId: b.stay_id, outstanding: b.card_count - b.returned_count, expiresOn: b.expires_on }));
     const cardFacts = cards.filter(c => relevant(room.id, c.valid_from, c.valid_until, { stayId: c.room_stay_id, state: c.state, returnRequiredAt: c.return_required_at }) && c.room_id === room.id)
       .map(c => ({ id: c.id, version: c.version, stayId: c.room_stay_id, state: c.state as 'ISSUED' | 'LOST', printedCardNumber: c.printed_card_number, chipSerial: c.chip_serial, validFrom: c.valid_from.toISOString(), validUntil: c.valid_until.toISOString(), returnRequiredAt: c.return_required_at?.toISOString() ?? null }));
-    const unboundCards = physical.filter(p => p.room_id === room.id && relevant(room.id, p.valid_from, p.valid_until) && !verifiedPhysical.some(v => v.commandId === p.command_id && v.ordinal === p.ordinal)).map(p => ({ commandId: p.command_id, ordinal: p.ordinal, chipSerial: p.chip_serial, validFrom: p.valid_from.toISOString(), validUntil: p.valid_until.toISOString(), bindingError: p.binding_error }));
+    const unboundCards = physical.filter(p => p.room_id === room.id && relevant(room.id, p.valid_from, p.valid_until)).map(p => ({ commandId: p.command_id, ordinal: p.ordinal, chipSerial: p.chip_serial, validFrom: p.valid_from.toISOString(), validUntil: p.valid_until.toISOString(), bindingError: p.binding_error }));
     const commandFacts: CardRiskSnapshot['rooms'][number]['commands'] = [];
     for (const command of commands.filter(c => c.room_id === room.id)) {
       const payload = command.payload && typeof command.payload === 'object' && !Array.isArray(command.payload) ? command.payload : {};
@@ -71,7 +71,7 @@ export async function buildCardRiskSnapshot(db: ReservationDatabase, action: Car
   if (!riskRooms.length) return null;
   // NOW uses the business day, not a changing millisecond timestamp. The actual instant still filters risk above.
   const targetFacts = targets.map(t => ({ roomId: t.roomId, during: t.during, normalStayId: t.normalStayId ?? null }));
-  const snapshot = requestHash({ version: 1, action, intent: cardRiskIntent(intent), businessDate: businessDateAt(now), cutoff: settings.card_expiry_local_time, targets: targetFacts, verifiedPhysical, rooms: riskRooms });
+  const snapshot = requestHash({ version: 1, action, intent: cardRiskIntent(intent), businessDate: businessDateAt(now), cutoff: settings.card_expiry_local_time, targets: targetFacts, rooms: riskRooms });
   return CardRiskSnapshotSchema.parse({ snapshot, action, rooms: riskRooms });
 }
 export async function requireCardRiskConfirmation(db: ReservationDatabase, action: CardRiskAction, intent: object, targets: readonly CardRiskTarget[], confirmation?: CardRiskConfirmation): Promise<JsonValue> {

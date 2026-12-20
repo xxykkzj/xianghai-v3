@@ -48,13 +48,13 @@ try {
     assert.equal(again.status, 1);
     assert.equal(again.stderr, 'SYNTHETIC_CLI_FAILED: 请核对合成模式、专用 UAT 空库、迁移和环境标记。\n');
     assert.equal((await handle.pool.query('SELECT id FROM staff')).rowCount, 0);
-    await handle.pool.query('UPDATE stay_settings SET version=2,no_show_enabled=false');
+    await handle.pool.query("UPDATE stay_settings SET version=2,card_expiry_local_time='12:00'");
     const changedSettings = invoke('--import');
     assert.equal(changedSettings.status, 1);
     assert.equal((await handle.pool.query('SELECT id FROM staff')).rowCount, 0);
-    assert.equal((await handle.pool.query<{ no_show_enabled: boolean }>('SELECT no_show_enabled FROM stay_settings')).rows[0]?.no_show_enabled, false);
+    assert.equal((await handle.pool.query<{ card_expiry_local_time: string }>('SELECT card_expiry_local_time::text FROM stay_settings')).rows[0]?.card_expiry_local_time, '12:00:00');
     // Undo only this isolated acceptance fixture after proving refusal preserves it.
-    await handle.pool.query('UPDATE stay_settings SET version=1,no_show_enabled=true');
+    await handle.pool.query('UPDATE stay_settings SET version=1,card_expiry_local_time=null');
     await handle.pool.query("UPDATE team_category SET name='合成已修改类别',version=2 WHERE id='70000000-0000-4000-8000-000000000001'");
     const changedCategory = invoke('--import');
     assert.equal(changedCategory.status, 1);

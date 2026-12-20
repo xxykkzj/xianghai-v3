@@ -13,8 +13,6 @@ const DevicesView=()=>import('./views/DevicesView.vue');
 const DeviceCommandCreateView=()=>import('./views/DeviceCommandCreateView.vue');
 const DeviceCommandView=()=>import('./views/DeviceCommandView.vue');
 const RoomLockCheckoutView=()=>import('./views/RoomLockCheckoutView.vue');
-const DeviceMoveCreateView=()=>import('./views/DeviceMoveCreateView.vue');
-const DeviceMovePreparationView=()=>import('./views/DeviceMovePreparationView.vue');
 const ReportsView=()=>import('./views/ReportsView.vue');
 const DingTalkCallbackView=()=>import('./views/DingTalkCallbackView.vue');
 const UnregisteredDraftView=()=>import('./views/UnregisteredDraftView.vue');
@@ -65,8 +63,6 @@ export const router = createRouter({
     { path: '/device-commands/new', component: DeviceCommandCreateView },
     { path: '/device-commands/:id', component: DeviceCommandView },
     { path: '/room-lock-checkout/:roomId', component: RoomLockCheckoutView },
-    { path: '/device-move-preparations/new', component: DeviceMoveCreateView },
-    { path: '/device-move-preparations/:id', component: DeviceMovePreparationView },
     { path: '/login', component: LoginView },
     { path: '/auth/dingtalk/callback', component: DingTalkCallbackView },
     { path: '/approvals', component: ApprovalsView },

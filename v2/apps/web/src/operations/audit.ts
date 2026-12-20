@@ -3,14 +3,14 @@ import { auditPageSchema, IdSchema, NotificationTopicSchema, StaffListResponseSc
 import { request, RequestFailure, toFailure } from '../api';
 import { useSession } from '../stores/session';
 export const auditEntities = {
-"retention_run":"资料清理记录","backup":"备份及恢复","legacy_import":"旧库迁移",
+"retention_run":"资料清理记录","backup":"备份及恢复",
  staff: '员工', session: '登录会话', outbox: '通知投递', building: '楼栋', floor: '楼层', room_type: '房型', room: '房间',
  room_closure: '房间关闭', inventory_import_batch: '房源导入', reservation: '预订', reservation_draft: '预订草稿',
  approval_inbox: '审批收件', approval_mapping: '审批映射', approval_correction_draft: '审批修正草稿',
  approval_backfill: '审批补拉', approval_operation: '审批操作', report_export: '统计导出', person: '客档', personal_export: '资料导出',
  blacklist_entry: '黑名单条目', blacklist_import: '黑名单导入', task: '清扫或维修任务', room_stay: '住宿段',
  device_pairing: '设备配对', room_checkout_intent: '整房退卡', team_roster_import_batch: '团队名单导入', team_category: '团队类别',
- stay_settings: '住宿规则设置', device: '设备', device_desk: '桌位', device_command: '设备命令', device_move_preparation: '设备换房准备',
+ stay_settings: '房卡失效时间设置', device: '设备', device_desk: '桌位', device_command: '设备命令',
  notification_settings: '通知设置', notification_template: '通知模板',
 } as const;
 export type AuditTarget = { entityType: string; id: string };

@@ -55,6 +55,23 @@ test('KEY-07 KEY-09：同房另单首次新制保留原卡，仍有人实际在�
  }finally{await f.close();}
 });
 
+test('STAY-04：选到设备模式目标房时提示改选，保留原住宿',async({page,browser})=>{
+ await reportLogin(page);
+ const f=await occupied(page,browser),front=f.staff;
+ try{
+  const target=RoomResponseSchema.parse(await reportWrite(page,'/rooms',{
+   buildingId:f.room.buildingId,floorId:f.room.floorId,roomTypeId:f.room.roomTypeId,kind:'GUEST',number:'合成设备目标',
+   bedCount:3,genderPolicyOverride:null,lockCode:'SYNTH-'+crypto.randomUUID(),tags:[],position:null,
+  })).room;
+  await front.goto('/reservations/'+f.order.id);
+  await front.getByTestId('stay-'+f.order.stays[0]!.id).getByRole('button',{name:'换房',exact:true}).click();
+  await front.getByLabel('目标房间',{exact:true}).selectOption(target.id);
+  await expect(front.getByText('暂不支持换到设备模式的房间',{exact:false})).toBeVisible();
+  await expect(front.getByRole('button',{name:/核查换房|确认换房/})).toHaveCount(0);
+  expect((await riskLatest(front,f.order.id)).stays).toMatchObject([{roomId:f.room.id,status:'IN_HOUSE'}]);
+ }finally{await f.close();}
+});
+
 for(const mode of ['NONE','MANUAL'] as const)test('KEY-08 KEY-09：设备源房换到'+mode+'目标时可选整房退房且桌位变化重新核查',async({page,browser},info)=>{
  await reportLogin(page);const f=await occupied(page,browser),front=f.staff;
  try{const building=BuildingResponseSchema.parse(await reportWrite(page,'/buildings',{name:'合成换房去向'+crypto.randomUUID().slice(0,8),keyMode:mode})).building;const floor=FloorResponseSchema.parse(await reportWrite(page,'/floors',{buildingId:building.id,name:'合成目标层',sortOrder:1})).floor;const target=RoomResponseSchema.parse(await reportWrite(page,'/rooms',{buildingId:building.id,floorId:floor.id,roomTypeId:f.room.roomTypeId,kind:'GUEST',number:'合成离店目标',bedCount:3,genderPolicyOverride:null,lockCode:null,tags:[],position:null})).room;

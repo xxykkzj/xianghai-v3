@@ -16,7 +16,7 @@ const people = [['客档', '/people'], ['黑名单', '/blacklists']] as const;
 const reports = [['住宿统计', '/reports']] as const;
 const ledgerImport = ['导入旧房卡汇总', '/card-ledger/import'] as const;
 const management = [
-    ['房源维护', '/inventory'], ['团队类别', '/team-categories'], ['住宿规则', '/stay-settings'],
+    ['房源维护', '/inventory'], ['团队类别', '/team-categories'], ['房卡失效时间', '/stay-settings'],
     ['员工与岗位', '/staff'], ['微信绑定', '/wechat-bindings'],
     ['通知中心', '/notifications'], ['通知设置', '/notification-settings'],
     ['审批设置', '/approval-settings'], ['客档设置', '/people/settings'],
@@ -209,7 +209,7 @@ test('768–1199px菜单抽屉可导航，断点恢复桌面或手机入口', as
     await expect(workNav(page)).toBeHidden();
     await open.click();
     await expect(workNav(page)).toBeVisible();
-    await workNav(page).getByRole('link', { name: '住宿规则', exact: true }).click();
+    await workNav(page).getByRole('link', { name: '房卡失效时间', exact: true }).click();
     await expect(page).toHaveURL(/\/stay-settings$/);
     await expect(workNav(page)).toBeHidden();
     await page.setViewportSize({ width: 1199, height: 900 });

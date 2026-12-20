@@ -17,11 +17,11 @@ describe('STAY-09 IAM operation boundaries over real HTTP',()=>{
   const receipt=await app.app.inject({url:`/api/reservation-operations/${key}`,headers:{cookie:front.cookie}});expect(OperationReceiptSchema.parse(receipt.json())).toMatchObject({state:'COMPLETED',status:400});
   expect(await handle.db.selectFrom('stay_event').select('id').where('room_stay_id','=',f.stay).where('type','=','CHECKED_IN').execute()).toEqual([]);
  });
- it('IAM-02 housekeeping cannot see card or rule worklist and front desk cannot change rules',async()=>{
+ it('IAM-02 housekeeping cannot see cards or stay tasks and front desk cannot change card expiry',async()=>{
   for(const url of ['/api/key-cards','/api/stay-settings','/api/stay-worklist'])expect((await app.app.inject({url,headers:{cookie:housekeeping.cookie}})).statusCode).toBe(403);
   const settings=StaySettingsResponseSchema.parse((await app.app.inject({url:'/api/stay-settings',headers:{cookie:admin.cookie}})).json()).settings;
   const {version,...fields}=settings;expect((await write('/stay-settings',{...fields,expectedVersion:version,reason:'合成越权拒绝'},front,randomUUID(),'PUT')).statusCode).toBe(403);
-  const saved=await write('/stay-settings',{...fields,expectedVersion:version,reason:'合成管理员规则审计'},admin,randomUUID(),'PUT');expect(saved.statusCode,saved.body).toBe(200);expect(StaySettingsResponseSchema.parse(saved.json()).settings.version).toBe(version+1);
+  const saved=await write('/stay-settings',{...fields,expectedVersion:version,reason:'合成管理员房卡设置审计'},admin,randomUUID(),'PUT');expect(saved.statusCode,saved.body).toBe(200);expect(StaySettingsResponseSchema.parse(saved.json()).settings.version).toBe(version+1);
  });
  it('STAY-05 completed unused response is typed and one operation receipt retains the whole result',async()=>{
   const f=await fixture();const key=randomUUID();const result=await write(`/reservations/${f.id}/stays/${f.stay}/unused`,{expectedVersion:1,reason:'合成HTTP未使用'},front,key);expect(result.statusCode,result.body).toBe(200);const body=StayOperationResponseSchema.parse(result.json());expect(body.reservation.stays[0]!.status).toBe('UNUSED');

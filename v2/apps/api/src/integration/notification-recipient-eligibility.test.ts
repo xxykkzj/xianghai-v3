@@ -23,7 +23,7 @@ async function employee(bindingCorp=corpId){
  await app.runtime.db.insertInto('dingtalk_identity').values({id:identity,staff_id:id,corp_id:bindingCorp,user_id:user}).execute();return{id,identity,user};
 }
 async function settings(ids:string[]){await app.runtime.db.insertInto('notification_settings').values({recipient_staff_ids:ids}).onConflict(oc=>oc.column('singleton').doUpdateSet({recipient_staff_ids:ids})).execute();}
-async function event(){const id=randomUUID();await app.runtime.db.insertInto('outbox').values({id,topic:'stay.rule.failed',payload:{reservationReference:'SYNTH-RECIPIENT-ISOLATION',ruleName:'未到处理'},last_error:null,completed_at:null}).execute();return id;}
+async function event(){const id=randomUUID();await app.runtime.db.insertInto('outbox').values({id,topic:'reservation.stays.checked_in',payload:{reservationReference:'SYNTH-RECIPIENT-ISOLATION'},last_error:null,completed_at:null}).execute();return id;}
 
 it.each(['DISABLED','ROLE_REMOVED','OTHER_CORP'] as const)('[NTF-01][NTF-02][IAM-04] %s recipient is recorded while its healthy peer receives exactly once',async kind=>{
  const healthy=await employee(),invalid=await employee(kind==='OTHER_CORP'?'synthetic-previous-corp':corpId);

@@ -3,7 +3,7 @@ import { redactSensitive } from '../src/privacy.js';
 const id = '20fdf2fd-1067-48fc-bf72-b19663169562';
 describe('DEV-06 OPS-01 operational device identifiers stay traceable', () => {
   it('preserves only the exact structured fields used by device and card audits', () => {
-    const input = { preparationId: id, sourceStayId: id, sourceRoomId: id, targetStayId: id, targetRoomId: id, preparation_id: id, source_stay_id: id, source_room_id: id, target_stay_id: id, target_room_id: id, deskId: id, deviceId: id, pairingId: id, commandId: id, targetDeviceId: id, keyCardId: id, replacesCardId: id, intentId: id, sourceEventId: id, roomStayId: id, readCommandId: id, cardId: id,
+    const input = { sourceStayId: id, sourceRoomId: id, targetStayId: id, targetRoomId: id, source_stay_id: id, source_room_id: id, target_stay_id: id, target_room_id: id, deskId: id, deviceId: id, pairingId: id, commandId: id, targetDeviceId: id, keyCardId: id, replacesCardId: id, intentId: id, sourceEventId: id, roomStayId: id, readCommandId: id, cardId: id,
       desk_id: id, device_id: id, pairing_id: id, command_id: id, target_device_id: id, key_card_id: id, replaces_card_id: id, intent_id: id, source_event_id: id, room_stay_id: id, read_command_id: id, card_id: id,
       buildingIds: [id], building_ids: [id], cardIds: [id], card_ids: [id], cancelledCommandIds: [id], cancelled_command_ids: [id] };
     expect(redactSensitive(input)).toEqual(input);

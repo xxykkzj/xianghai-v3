@@ -19,7 +19,7 @@ const approvalAttention = computed(() => !!approvals.value.value?.approvals.leng
 const notificationAttention = computed(() => !!notifications.value.value?.notifications.length);
 const healthAttention = computed(() => {
     const value = health.value.value;
-    return !!value && (value.operations.alerts.length > 0 || value.operations.recoveryRequired || value.stayRules.unresolvedFailures > 0
+    return !!value && (value.operations.alerts.length > 0 || value.operations.recoveryRequired
         || value.outbox.some(row => (row.state === 'FAILED' || row.state === 'UNKNOWN') && row.count > 0));
 });
 const loading = computed(() => approvals.loading.value || notifications.loading.value || health.loading.value);

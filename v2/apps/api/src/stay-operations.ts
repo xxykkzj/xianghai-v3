@@ -49,7 +49,6 @@ async function markReturnRequired(db:ReservationTransaction,stay:StayRow,cardIds
  const ids=cards.filter(c=>cardIds===null||cardIds.includes(c.id)).map(c=>c.id);
  if(ids.length)await db.updateTable('key_card').set({return_required_at:at,return_reason:'CHECKOUT',version:sql<number>`version+1`,updated_at:new Date()}).where('id','in',ids).execute();
 }
-/** Used by manual commands and optional overdue processing; actual people and room capacity stay distinct. */
 export async function checkOutStays(db:ReservationTransaction,id:string,actor:string|null,input:z.infer<typeof CheckOutSchema>,now?:Date,
  options?:{departingBatchId:string}):Promise<ReservationChange>{
  const context=await lockStayContext(db,id,input.expectedVersion);now=await stayClock(db,now);const at=occurrenceAt(input.occurrence,now);const day=businessDateAt(at);

@@ -95,7 +95,7 @@ export async function prepareM6Fixtures(app:App, approvals:ReturnType<typeof cre
  for(const browser of ['chromium','msedge']) {
   for(const state of ['PENDING','SENT','FAILED','UNKNOWN','SKIPPED'] as const) {
    const id=randomUUID(),reference='synthetic-e2e-'+browser+'-'+state.toLowerCase();
-   await app.runtime.db.insertInto('outbox').values({id,topic:state==='SKIPPED'?'synthetic.e2e.unhandled':'stay.rule.failed',payload:{reservationReference:reference,ruleName:'合成住宿规则'}}).execute();
+   await app.runtime.db.insertInto('outbox').values({id,topic:state==='SKIPPED'?'synthetic.e2e.unhandled':'reservation.stays.checked_in',payload:{reservationReference:reference}}).execute();
    if(state==='UNKNOWN')notifications.queueSend('THROW');
    if(state==='FAILED')notifications.queueSend({state:'REJECTED',safeCode:'SYNTHETIC_TEMPORARY_FAILURE',retryable:true});
    await deliverOutbox(app.runtime,id);

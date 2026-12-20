@@ -5,7 +5,6 @@ import { createDatabase } from '@hms/db';
 import { assertActualDatabase, inspectDatabaseUrl } from '@hms/db/safety';
 import { createDevelopmentApplication } from '../../apps/api/src/dev-application.js';
 import { startOutboxWorker } from '../../apps/api/src/outbox.js';
-import { startStayRuleWorker } from '../../apps/api/src/stay-rules.js';
 import type { PersonalDataConfig } from '../../apps/api/src/personal-data.js';
 import { allowRequest, assertMiniUatConfiguration, canonicalPath, localAddresses } from './config.js';
 import { createUatIssuer, requireUatKey, UatRequestFailure, windowBudget } from './issuer.js';
@@ -60,7 +59,7 @@ export async function createMiniUatServer(options:MiniUatOptions) {
  try{
   let boundPort=options.port;
   for(const host of [...new Set(['127.0.0.1',options.host])]){const server=createServer({maxHeaderSize:8192,requestTimeout:10000,headersTimeout:10000},(request,reply)=>{void handler(request,reply);});servers.push(server);server.listen({host,port:boundPort});await once(server,'listening');const actual=server.address();if(actual&&typeof actual!=='string')boundPort=actual.port;}
-  if(options.databasePurpose==='UAT'){await startOutboxWorker(application.runtime);await startStayRuleWorker(application.runtime);}
+  if(options.databasePurpose==='UAT'){await startOutboxWorker(application.runtime);}
   const address=servers[0]!.address();if(!address||typeof address==='string')throw new Error('MINI_UAT_LISTENER_FAILED');
   let closed=false;return{application,baseUrl:`http://${options.host==='::1'?'[::1]':options.host}:${address.port}`,localBaseUrl:`http://127.0.0.1:${address.port}`,close:async()=>{if(closed)return;closed=true;try{await Promise.all(servers.map(closeServer));}finally{await application.close();}}};
  }catch(error){await Promise.all(servers.map(closeServer));await application.close();throw error;}

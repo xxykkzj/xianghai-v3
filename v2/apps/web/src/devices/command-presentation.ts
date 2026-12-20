@@ -21,11 +21,10 @@ export function commandErrorText(result:NonNullable<StaffDeviceCommand['result']
  }
  return deviceErrorLabels[result.errorCode??'']??'设备返回错误，请核对实际卡片。';
 }
-export function issueSummary(command:StaffDeviceCommand,preparationBatch?:{confirmedCardCount:number;unverifiedCardCount:number}) {
+export function issueSummary(command:StaffDeviceCommand) {
  if(command.payload.kind!=='ISSUE')return null;
- const counts=preparationBatch??command;
- return {requested:command.payload.amount,confirmed:counts.confirmedCardCount,unverified:counts.unverifiedCardCount,
-  failedRemainder:command.state==='FAILED'&&command.result?.kind==='ISSUE'&&command.result.outcome==='FAILED'?Math.max(0,command.payload.amount-counts.confirmedCardCount):null};
+ return {requested:command.payload.amount,confirmed:command.confirmedCardCount,unverified:command.unverifiedCardCount,
+  failedRemainder:command.state==='FAILED'&&command.result?.kind==='ISSUE'&&command.result.outcome==='FAILED'?Math.max(0,command.payload.amount-command.confirmedCardCount):null};
 }
 export function physicalCardState(card:StaffDeviceCommand['cards'][number]) {
  return card.voidedAt?'已通过整房退房处理':card.keyCardId?'已登记到住宿':'已写入实体卡，尚未关联住宿';

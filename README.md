@@ -21,7 +21,7 @@ node tools/dev/start.ts stop     # 保留数据库卷
 cd v2
 pnpm install --frozen-lockfile
 pnpm lint && pnpm typecheck && pnpm test   # CI 跑这三项
-pnpm test:integration                      # 真实 PostgreSQL/MySQL，需要 Docker
+pnpm test:integration                      # 真实 PostgreSQL，需要 Docker
 pnpm test:e2e                              # Playwright
 pnpm verify                                # 全部检查
 ```
@@ -30,7 +30,7 @@ pnpm verify                                # 全部检查
 
 - `v2/apps/`：`api` 后端，`web` 前台网页，`miniprogram` 保洁小程序，`desk-agent` 前台发卡器桥接程序
 - `v2/packages/`：`contracts` 接口契约，`domain` 业务规则，`db` 迁移与类型，`providers` 钉钉/微信，`simulators` 模拟器
-- `v2/tools/`：合成数据、旧库迁移、运维备份、性能演练
+- `v2/tools/`：合成数据、运维备份、性能演练
 
 ## 需求与进度
 

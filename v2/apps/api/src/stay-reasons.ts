@@ -18,12 +18,11 @@ export async function withStayReasonContext<T>(db:ReservationTransaction,actorId
  contexts.set(db,{actorId,services,input});try{return await perform();}finally{contexts.delete(db);}
 }
 function contextFor(db:ReservationTransaction,actorId:string){const context=contexts.get(db);if(!context||context.actorId!==actorId)throw new ApiFailure(503,'PERSONAL_DATA_UNAVAILABLE');return context;}
-export function getStayPersonalData(db:ReservationTransaction,actorId:string):PersonalDataServices|undefined{return contextFor(db,actorId).services;}
 /** Call before any user-reason sink. The outer team request supplies both its reason and nested backfill reason. */
-export function prepareStayReasons(db:ReservationTransaction,actorId:string|null,input:unknown,options:{resolvedInput?:boolean}={}):ProtectedStayReason|undefined{
+export function prepareStayReasons(db:ReservationTransaction,actorId:string|null,input:unknown):ProtectedStayReason|undefined{
  const local=reasons(input),context=contexts.get(db);
  if(context&&context.actorId!==actorId)throw new ApiFailure(503,'PERSONAL_DATA_UNAVAILABLE');
- const outer=options.resolvedInput?local:reasons(context?.input);
+ const outer=reasons(context?.input);
  const payload:ReasonPayload={reason:outer.reason||local.reason,...(outer.occurrenceReason!==undefined?{occurrenceReason:outer.occurrenceReason}:local.occurrenceReason!==undefined?{occurrenceReason:local.occurrenceReason}:{})};
  if(!payload.reason&&payload.occurrenceReason===undefined)return undefined;
  if(!actorId)throw new ApiFailure(503,'PERSONAL_DATA_UNAVAILABLE');

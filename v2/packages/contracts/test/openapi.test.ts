@@ -19,7 +19,6 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
       '/api/people/operations/{key}','/api/people/exports','/api/people/exports/{key}/file','/api/people/settings','/api/people/identity-rotation',
       '/api/blacklist-entries','/api/blacklist-entries/search','/api/blacklist-entries/{id}','/api/blacklist-operations/{key}','/api/blacklist-template.xlsx','/api/blacklist-imports/{id}','/api/blacklist-imports/{id}/commit',
       '/api/reservations/{id}/departure-device-preview',
-      '/api/reservations/{id}/stays/{stayId}/device-move-preparations', '/api/device-move-preparations/{id}', '/api/device-move-preparations/{id}/commands', '/api/device-move-preparations/{id}/reconciliations', '/api/device-move-preparations/{id}/recoveries', '/api/device-move-operations/{key}',
       '/api/rooms/checkout-operations/{key}', '/api/rooms/{roomId}/checkout-intents', '/api/rooms/{roomId}/lock-checkout-preview', '/api/rooms/{roomId}/checkout-intents/{id}/dispatch', '/api/rooms/{roomId}/confirm-lock-checkout', '/api/device-commands/{id}/reconciliations',
       '/api/desks', '/api/desks/{id}', '/api/devices', '/api/devices/{id}/revoke', '/api/devices/operations/{key}',
       '/api/device-pairings', '/api/device-pairings/{id}/revoke', '/api/bridge/pair', '/api/bridge/heartbeat', '/api/bridge/commands/claim', '/api/bridge/commands/{id}/result',
@@ -153,18 +152,15 @@ it('TEAM-02 TEAM-04 TEAM-07 schemas protect upload receipts and separate add-onl
  expect(JSON.stringify(openApiDocument.components.schemas.TeamRosterImportPreviewResponse)).not.toContain('contentBase64');
 });
 
-it('OPS-06 IAM-02 requires bounded safe stay-rule failure health in the shared OpenAPI response', () => {
+it('OPS-04 IAM-02 requires operational status and outbox counts in the shared OpenAPI response', () => {
   const healthy = { operations: {
     backup: { lastSucceededAt: null, lastAttemptAt: null, lastState: null, due: true },
     restore: { lastSucceededAt: null, lastAttemptAt: null, lastState: null, due: true },
     alerts: ['BACKUP_MISSING', 'RESTORE_MISSING'], automaticDeletionEnabled: false, recoveryRequired: false,
-  }, outbox: [], stayRules: { unresolvedFailures: 0, latestFailureAt: null } };
+  }, outbox: [] };
   expect(operationsHealthSchema.parse(healthy)).toEqual(healthy);
   expect(operationsHealthSchema.safeParse({ outbox: [] }).success).toBe(false);
-  expect(operationsHealthSchema.safeParse({ outbox: healthy.outbox, stayRules: healthy.stayRules }).success).toBe(false);
-  expect(operationsHealthSchema.safeParse({ operations: healthy.operations, outbox: healthy.outbox }).success).toBe(false);
-  expect(operationsHealthSchema.safeParse({ ...healthy, stayRules: { unresolvedFailures: -1, latestFailureAt: null } }).success).toBe(false);
-  expect(operationsHealthSchema.safeParse({ ...healthy, stayRules: { unresolvedFailures: 1, latestFailureAt: '2026-10-03T10:00:00Z', message: 'private exception' } }).success).toBe(false);
+  expect(operationsHealthSchema.safeParse({ ...healthy, outbox: [{ state: 'PENDING', count: -1 }] }).success).toBe(false);
   expect(openApiDocument.components.schemas.OperationsHealth).toEqual(jsonSchema(operationsHealthSchema));
   expect(openApiDocument.paths['/api/operations/health'].get['x-capability']).toBe('audit.read');
 });
