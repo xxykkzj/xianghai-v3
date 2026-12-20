@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import * as people from './people.js';
 import * as blacklists from './blacklists.js';
+import * as stayHistory from './stay-history.js';
 const ref=(name:string)=>({$ref:`#/components/schemas/${name}`});
 const response=(name:string,description:string)=>({description,content:{'application/json':{schema:ref(name)}}});
 const errors=Object.fromEntries(['400','401','403','404','409','410','413','500','503'].map(status=>[status,response('ApiError','结构化中文错误和请求编号；不包含原始证件、密钥或请求正文。')]));
@@ -13,6 +14,12 @@ const binary={description:'授权下载真实 Excel，文本不能执行公式�
 export const peoplePaths={
  '/api/people':{get:read('listPeople','PeopleResponse','people.read',[query('after','string','uuid'),query('archived','boolean')]),post:{...write('createPerson','CreatePerson','PersonWriteResponse','people.manage','201'),description:'仅可靠证件HMAC相同才复用既有客档；不会覆盖已有资料。同名同电话仅提示，停用客档请恢复原记录。'}},
  '/api/people/search':{post:{...write('searchPeople','PeopleSearch','PeopleResponse','people.read'),description:'姓名/电话/可靠证件查询仅放请求正文，不能进入URL；鉴权与CSRF后只记有无查询及数量，不持久化查询正文或结果回执。'}},
+ '/api/people/stay-history/search':{post:{
+  ...write('searchStayHistory','StayHistorySearch','StayHistoryResponse','people.read'),
+  tags:['LED-05'],
+  description:'同时要求 people.read 和 reservations.read，台账读取沿用 reservations.read。关键词和游标仅放请求正文。',
+  responses:{'200':response('StayHistoryResponse','实际入住和领卡历史，含打码身份、匹配候选、分组计数和游标。'),...errors},
+ }},
  '/api/people/{id}':{get:read('readPerson','PersonResponse','people.read',[path('id')]),put:{...write('updatePerson','UpdatePerson','PersonWriteResponse','people.manage','200',[path('id')]),description:'乐观版本校验；KEEP/SET/CLEAR明确证件动作。更新当前客档，不改历史订单快照；客档版本改变会要求重新核对黑名单放行。'}},
  '/api/people/{id}/archive':{post:write('archivePerson','ArchivePerson','PersonWriteResponse','people.manage','200',[path('id')])},
  '/api/people/{id}/restore':{post:write('restorePerson','ArchivePerson','PersonWriteResponse','people.manage','200',[path('id')])},
@@ -31,4 +38,4 @@ export const peoplePaths={
  '/api/blacklist-imports/{id}':{get:read('readBlacklistImport','BlacklistImportResponse','blacklist.manage',[path('id')]),put:{...write('previewBlacklistImport','UploadBlacklistImport','BlacklistImportMutationResponse','blacklist.manage','200',[path('id')]),description:'仅Excel最多500行，拒绝公式、非法证件和超限ZIP。原文件不保存，解析内容独立加密，预览打码；失败逐行定位，稳定UUID找回安全结果。'}},
  '/api/blacklist-imports/{id}/commit':{post:write('commitBlacklistImport','CommitBlacklistImport','BlacklistImportMutationResponse','blacklist.manage','200',[path('id')])},
 };
-export const peopleSchemas=Object.fromEntries(Object.entries({...people,...blacklists}).flatMap(([name,value])=>{if(!name.endsWith('Schema')||!(value instanceof z.ZodType))return [];const schema=z.toJSONSchema(value,{target:'draft-2020-12'});delete schema.$schema;return [[name.slice(0,-6),schema]];}));
+export const peopleSchemas=Object.fromEntries(Object.entries({...people,...blacklists,...stayHistory}).flatMap(([name,value])=>{if(!name.endsWith('Schema')||!(value instanceof z.ZodType))return [];const schema=z.toJSONSchema(value,{target:'draft-2020-12'});delete schema.$schema;return [[name.slice(0,-6),schema]];}));

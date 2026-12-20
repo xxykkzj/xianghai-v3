@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$BundlePath,
       [Parameter(Mandatory)][string]$NodeExe,
-      [Parameter(Mandatory)][string]$OutDir)
+      [Parameter(Mandatory)][string]$OutDir,
+      [switch]$SkipSign)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version Latest
@@ -33,7 +34,7 @@ try {
     $config | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath 'sea-config.json' -Encoding utf8NoBOM
     Invoke-Build $node @('--experimental-sea-config', (Join-Path $work 'sea-config.json'))
     Copy-Item -LiteralPath $node -Destination 'desk-agent.exe'
-    # Node's signature is invalid after injection. Release signing, if configured, happens afterwards.
+    # SEA injection requires the PE certificate table to be empty, even for unsigned builds.
     Invoke-Build 'signtool.exe' @('remove', '/s', 'desk-agent.exe')
     Invoke-Build 'cl.exe' @('/nologo', '/std:c++20', '/EHsc', '/W4', '/MT', '/O2', '/utf-8',
         '/D_WIN32_WINNT=0x0A00', "/I$source", (Join-Path $source 'sea-inject.cpp'),
@@ -49,6 +50,9 @@ try {
         '/D_WIN32_WINNT=0x0A00', "/I$source", "/I$work", (Join-Path $source 'service-host.cpp'),
         'payload.res', "/Fe:$distribution", '/link', 'bcrypt.lib', 'advapi32.lib', 'shell32.lib', 'ole32.lib', 'uuid.lib',
         '/MANIFEST:EMBED', ('/MANIFESTINPUT:' + (Join-Path $source 'service-host.manifest')))
+    if (-not $SkipSign) {
+        Invoke-Build 'signtool.exe' @('sign', '/a', '/fd', 'SHA256', $distribution)
+    }
     $imports = & dumpbin.exe /DEPENDENTS $distribution (Join-Path $work 'desk-agent.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect PE dependencies.' }
     $imports | Set-Content -LiteralPath (Join-Path $out 'dependencies.txt') -Encoding utf8NoBOM

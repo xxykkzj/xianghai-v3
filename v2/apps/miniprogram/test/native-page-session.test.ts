@@ -36,27 +36,30 @@ const roomState = { baseState: 'AVAILABLE', needsVerification: false, verificati
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 async function environment() {
   let app: NativeApp | undefined; const navigations: string[] = [], stored = new Map<string, string>();
-  const control: { status: number; holdList: boolean; releaseList?: () => void; listResult: Result; holdComplete: boolean; releaseComplete?: (result?: Result) => void; holdConfirmation: boolean; releaseConfirmation?: (confirm?: boolean) => void; holdRandom: boolean; releaseRandom?: () => void; completions: number } = { status: 200, holdList: false, listResult: taskPage([task]), holdComplete: false, holdConfirmation: false, holdRandom: false, completions: 0 };
-  const requests: { url: string; data: unknown; header: Record<string, string>|undefined }[] = [];
+  const control: { status: number; holdList: boolean; releaseList?: () => void; listResult: Result; holdComplete: boolean; releaseComplete?: (result?: Result) => void; holdConfirmation: boolean; releaseConfirmation?: (confirm?: boolean) => void; holdRandom: boolean; releaseRandom?: () => void; completions: number; receipt: Result } = { status: 200, holdList: false, listResult: taskPage([task]), holdComplete: false, holdConfirmation: false, holdRandom: false, completions: 0, receipt: { statusCode: 200, data: { state: 'NOT_FOUND' } } };
+  const requests: { url: string; method: string; data: unknown; header: Record<string, string>|undefined }[] = [];
   const confirmations: { title: string; content: string }[] = [];
   const wx = {
     login: (options: { success(value: { code: string }): void }) => options.success({ code: 'synthetic-page-code' }),
     getRandomValues: (options: { success(value: { randomValues: ArrayBuffer }): void }) => { const deliver=()=>options.success({ randomValues: new Uint8Array(16).fill(4).buffer }); if(control.holdRandom)control.releaseRandom=deliver;else deliver(); },
     getStorageSync: (key: string) => stored.get(key) ?? '', setStorageSync: (key: string, value: string) => stored.set(key, value), removeStorageSync: (key: string) => stored.delete(key),
+    getStorageInfoSync: () => ({ keys: [...stored.keys()] }),
     reLaunch: (options: { url: string }) => { navigations.push(options.url); },
     showModal: (options: { title: string; content: string; success(value: { confirm: boolean }): void }) => {
       confirmations.push({ title: options.title, content: options.content });
       if (control.holdConfirmation) control.releaseConfirmation = (confirm = true) => options.success({ confirm }); else options.success({ confirm: true });
     },
-    request: (options: { url: string; data?: unknown; header?: Record<string, string>; success(value: Result): void }) => {
-      const { url, data, header } = options;
-      requests.push({ url, data, header });
+    request: (options: { url: string; method: string; data?: unknown; header?: Record<string, string>; success(value: Result): void }) => {
+      const { url, method, data, header } = options;
+      requests.push({ url, method, data, header });
       const endpoint = new URL(options.url).pathname; if (endpoint.endsWith('/complete')) control.completions++;
       const result: Result = endpoint.endsWith('/auth/login') ? { statusCode: 201, data: { state: 'BOUND', token: 'a'.repeat(64), expiresAt: session.expiresAt, session } }
         : endpoint.endsWith('/session') ? { statusCode: 200, data: { session } }
         : control.status !== 200 ? { statusCode: control.status, data: { code: control.status === 401 ? 'SESSION_EXPIRED' : 'FORBIDDEN', message: control.status === 401 ? '登录会话已失效，请重新登录。' : '当前岗位无权操作。', requestId: 'synthetic-page' } }
         : endpoint.endsWith('/options') ? { statusCode: 200, data: { buildings: [{ id: task.room.buildingId, name: task.room.buildingName, floors: [{ id: task.room.floorId, name: task.room.floorName }] }], assignees: [] } }
         : endpoint.endsWith('/tasks') ? control.listResult
+        : endpoint.endsWith('/abandon') ? { statusCode: 200, data: { state: 'COMPLETED', status: 409, body: { code: 'OPERATION_ABANDONED', message: '已放弃', requestId: 'synthetic-page' } } }
+        : endpoint.includes('/operations/') ? control.receipt
         : { statusCode: 200, data: { task: control.holdComplete ? pendingTask : task, roomState } };
       if (control.holdList && endpoint.endsWith('/tasks')) control.releaseList = () => options.success(result);
       else if (control.holdComplete && endpoint.endsWith('/complete')) control.releaseComplete = (response = { statusCode: 200, data: { task, roomState } }) => options.success(response);
@@ -250,10 +253,39 @@ it('HK-03 an unknown list completion is reconciled using the same idempotency ke
 
   list.reconcile?.();
   await settle();
+  expect(env.requests.at(-2)).toMatchObject({ method: 'GET', url: `https://synthetic.example.test/api/mini/tasks/${taskId}/operations/${firstWrite?.header?.['idempotency-key']}` });
   expect(env.requests.at(-1)).toEqual(firstWrite);
   env.control.releaseComplete?.();
   await settle();
   expect(list.data).toMatchObject({ tasks: [], completionBlocked: false, completionPending: false });
   expect(env.stored.size).toBe(0);
+  list.onUnload();
+});
+
+it.each(['receipt','replay','seal'] as const)('T11 reopening the task list recovers an absent row through %s', async route => {
+  const env = await environment();
+  const key = '00000000-0000-4000-8000-000000000001';
+  const storedKey = `hms:mini:task:${staff.id}:${session.bindingId}:${taskId}`;
+  const otherBinding = `hms:mini:task:${staff.id}:${nextTaskId}:${taskId}`;
+  env.stored.set(otherBinding, key);
+  env.stored.set(storedKey, route === 'seal' ? key : JSON.stringify({key,action:'complete',roomNumber:task.room.number,at:task.createdAt,expectedVersion:4}));
+  env.control.listResult = taskPage([]);
+  if (route === 'receipt') env.control.receipt = { statusCode: 200, data: { state: 'COMPLETED', status: 200, body: { task, roomState } } };
+
+  const list = await env.page('pages/tasks/index');
+  const taskUrl = `https://synthetic.example.test/api/mini/tasks/${taskId}`;
+  const receiptUrl = taskUrl + '/operations/' + key;
+  const operations = env.requests.filter(request => request.url.startsWith(taskUrl+'/'));
+  expect(operations[0]).toMatchObject({ method: 'GET', url: receiptUrl });
+  if (route === 'replay') {
+    expect(operations[1]).toMatchObject({ method: 'POST', url: taskUrl+'/complete', header: { 'idempotency-key': key } });
+    expect(JSON.parse(String(operations[1]?.data))).toEqual({ expectedVersion: 4, confirmed: true });
+  } else if (route === 'seal') {
+    expect(operations[1]).toMatchObject({ method: 'POST', url: receiptUrl+'/abandon', header: { 'idempotency-key': key } });
+    expect(list.data['completionError']).toBe('上次操作没有送达，请重新办理');
+  } else expect(operations).toHaveLength(1);
+  expect(list.data).toMatchObject({ tasks: [], completionBlocked: false, completionPending: false });
+  expect([...env.stored]).toEqual([[otherBinding,key]]);
+  expect(env.confirmations).toHaveLength(0);
   list.onUnload();
 });

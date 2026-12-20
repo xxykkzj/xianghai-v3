@@ -31,7 +31,7 @@ export class LedgerController {
     const id = parseInput(IdSchema, raw).toLowerCase();
     const input = parseInput(ReturnCardsSchema, body);
     const result = await reservationWrite(this.runtime, request, 'reservation.ledger.returned:' + id, input,
-      db => returnCards(db, id, input));
+      (db, actor) => returnCards(db, actor, id, input));
     return reply.status(result.status).send(result.body);
   }
 

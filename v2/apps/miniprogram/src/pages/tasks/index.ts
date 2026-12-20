@@ -58,13 +58,16 @@ Page({
  },
  async onShow(){
   await auth.refresh();
-  if(!auth.session?.capabilities.includes('tasks.read')){
+  const session=auth.session;
+  if(!session?.capabilities.includes('tasks.read')){
    if(!redirecting){redirecting=true;routeHome();}
    return;
   }
-  this.setData({name:auth.session.staff.name});
-  await controller?.loadOptions();
-  await controller?.load();
+  this.setData({name:session.staff.name});
+  const current=controller;
+  if(!current||!await current.restoreCompletion(`${session.staff.id}:${session.bindingId}`,()=>wx.getStorageInfoSync().keys)||controller!==current)return;
+  await current.loadOptions();
+  if(controller===current)await current.load();
  },
  onUnload(){unsubscribe?.();unsubscribe=undefined;controller?.dispose();controller=null;},
  building(event:WechatMiniprogram.PickerChange){
