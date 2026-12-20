@@ -12,9 +12,13 @@ import { stayClock } from './stay-common.js';
 import { loadBatch } from './ledger-read.js';
 import { addBatchRooms, removeBatchRoom } from './ledger-rooms.js';
 import { departBatchRooms } from './ledger-departures.js';
+import { lockApprovalAndTemplate } from './approval-common.js';
+import { canRegisterApproval } from './approval-read.js';
 
 function snapshot(batch: CardBatch) {
   return {
+    approvalInboxId: batch.approvalInboxId ?? null, approvalRevoked: batch.approvalRevoked ?? false,
+    arrivalOn: batch.arrivalOn ?? null, departureOn: batch.departureOn ?? null,
     issuedAt: batch.issuedAt, manualFallback: batch.manualFallback, cardCount: batch.cardCount, headcount: batch.headcount, purpose: batch.purpose, expiresOn: batch.expiresOn,
     returnedCount: batch.returnedCount, markedDisabledInLock: batch.markedDisabledInLock, needsReview: batch.needsReview,
     roomIds: batch.rooms.map(r => r.roomId), stayIds: batch.rooms.flatMap(r => r.stayId ? [r.stayId] : []),
@@ -50,7 +54,14 @@ export async function createBatch(db: ReservationTransaction, runtime: Runtime, 
   const today = businessDateAt(now);
   const registerOnly = input.registerOnly || input.expiresOn < today;
   const id = randomUUID();
+  if (input.approvalInboxId) {
+    const { inbox, mapping } = await lockApprovalAndTemplate(db, runtime, input.approvalInboxId);
+    if (inbox.revoked_at) throw new ApiFailure(409, 'APPROVAL_REVOKED');
+    if (!canRegisterApproval(inbox, mapping)) throw new ApiFailure(409, 'APPROVAL_DETAILS_UNAVAILABLE');
+  }
   await db.insertInto('card_batch').values({
+    approval_inbox_id: input.approvalInboxId ?? null,
+    arrival_on: input.arrivalOn ?? null, departure_on: input.departureOn ?? null,
     id, recipient_name: input.recipientName, headcount: input.headcount, card_count: input.cardCount,
     purpose: input.purpose, expires_on: input.expiresOn, team_name: input.teamName, remarks: input.remarks,
     issued_by: actor, issued_at: issuedAt, needs_review: registerOnly && input.rooms.length > 0,

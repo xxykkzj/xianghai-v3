@@ -107,7 +107,7 @@ try {
 }
 
 }
-// The fixture's direct processing leaves real FETCH/RECOMMEND jobs. Let the production
+// The fixture's direct processing leaves real FETCH jobs. Let the production
 // consumer complete them before any browser can open a correction draft. This reads live
 // queue rows (not cached statistics) and never deletes, cancels or manually completes jobs.
 async function settleInitialApprovalJobs(app: Awaited<ReturnType<typeof createDevelopmentApplication>>) {

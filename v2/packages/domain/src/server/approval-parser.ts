@@ -1,5 +1,5 @@
-import { ApprovalCorrectionInputSchema, ApprovalCorrectionViewSchema, ApprovalMappingInputSchema, BusinessDateSchema, PhoneSchema, personalText, type ApprovalCorrectionInput, type ApprovalCorrectionView, type ApprovalField, type ApprovalIssue, type ApprovalMappingInput, type ApprovalSelector, type DocumentType, type IdentityDocument, type PersonGender } from '@hms/contracts';
-import { ApprovalRowIdentitySchema, ProtectedApprovalPayloadSchema, ProtectedDraftPayloadSchema, ProviderApprovalFormSchema, ProviderApprovalDateRangeValueSchema, ProviderApprovalTableValueSchema, type ApprovalRowIdentity, type ProtectedApprovalPayload, type ProtectedApprovalRow, type ProtectedDraftPayload, type ProviderApprovalCell, type ProviderApprovalField, type ProviderApprovalForm } from '@hms/contracts/server';
+import { ApprovalCorrectionInputSchema, ApprovalCorrectionViewSchema, ApprovalMappingInputSchema, BusinessDateSchema, PhoneSchema, personalText, type ApprovalCorrectionInput, type ApprovalCorrectionView, type ApprovalField, type ApprovalIssue, type ApprovalMappingInput, type ApprovalSelector, type DocumentType, type PersonGender } from '@hms/contracts';
+import { ApprovalRowIdentitySchema, ProtectedApprovalPayloadSchema, ProviderApprovalFormSchema, ProviderApprovalDateRangeValueSchema, ProviderApprovalTableValueSchema, type ApprovalRowIdentity, type ProtectedApprovalPayload, type ProtectedApprovalRow, type ProviderApprovalCell, type ProviderApprovalField, type ProviderApprovalForm } from '@hms/contracts/server';
 import { ApprovalDomainError, approvalIssue, approvalStayRange, checkDeclaredDuration, cnIdentityGender } from '../approvals.js';
 import { maskIdentityDocument, normalizeIdentityDocument } from '../identity.js';
 import { containsKnownIdentityText } from '../known-identity-text.js';
@@ -113,7 +113,10 @@ export function parseApprovalPayload(formInput:ProviderApprovalForm,mappingInput
   ?pick(form.fields,mapping.onBehalfSubjectName,'referrer',issues):submitter?.name??null;
  const referrer=safeText(rawReferrer,100)||null;
  if(mapping.referrerSource==='ON_BEHALF_SUBJECT'&&referrer===null&&!issues.some(entry=>entry.field==='referrer'))issues.push(issue('APPROVAL_FIELD_MISSING','referrer'));
+ const teams=form.fields.filter(field=>/^(团队或部门|团队名称|团队|部门名称|部门|申请部门|所在部门|所属部门|团队\/部门)$/.test(field.label)||/^(teamName|team|department|departmentName)$/.test(field.key));
+ const teamName=teams.length===1?safeText(teams[0]!.value,200):null;
  const parsed=finalize({startDate:validDate(start),lastNight:validDate(last),declaredDuration:durationValue(declared),referrer,rows,approvalLink:safeApprovalLink(form.approvalLink,{instanceId:form.instanceId,corpId:form.corpId})},issues,declared,knownNumbers);
+ if(teamName&&!containsKnownIdentityText(teamName,knownNumbers))parsed.teamName=teamName;
  // Still validate identities before RAW encryption, but unfinished/refused forms need no front-desk correction.
  return form.finalAction==='START'||form.finalAction==='OTHER'||form.finalAction==='REFUSE'?{...parsed,issues:[],canCreate:false}:parsed;
 }
@@ -136,13 +139,4 @@ export function resolveApprovalCorrection(input:ApprovalCorrectionInput,previous
 export function toSafeApprovalProjection(payloadInput:ProtectedApprovalPayload):ApprovalCorrectionView{
  const payload=protectApprovalText(ProtectedApprovalPayloadSchema.parse(payloadInput)).payload;
  return ApprovalCorrectionViewSchema.parse({startDate:payload.startDate,lastNight:payload.lastNight,declaredDuration:payload.declaredDuration,referrer:payload.referrer,rows:payload.rows.map(row=>({rowId:row.rowId,originalRowNumber:row.originalRowNumber,memberId:row.memberId,name:row.name,gender:row.gender,phone:row.phone,document:row.documentStatus==='INVALID'?{protected:true,type:row.documentType,masked:'[已隐藏]'}:maskIdentityDocument(row.document)}))});
-}
-export function toReservationPayload(input:ProtectedApprovalPayload):ProtectedDraftPayload{
- const parsed=ProtectedApprovalPayloadSchema.parse(input);
- if(!parsed.canCreate)throw new ApprovalDomainError('APPROVAL_DETAILS_UNAVAILABLE');
- // The caller also checks the current authoritative inbox source; this projection alone never authorizes creation.
- // Revalidate canonical facts; persisted canCreate is a projection, never an authorization token.
- const canonical=finalize(parsed,parsed.issues.filter(entry=>entry.blocks==='CREATE'&&entry.field!=='duration'));
- if(!canonical.canCreate||canonical.during===null)throw new ApprovalDomainError('APPROVAL_DETAILS_UNAVAILABLE');
- return ProtectedDraftPayloadSchema.parse({team:null,source:'DINGTALK',mode:'PERSON',during:canonical.during,contact:null,referrer:canonical.referrer,remarks:'',members:canonical.rows.map(row=>({id:row.memberId??row.rowId,personId:null,name:row.name,gender:row.gender,phone:row.phone,document:row.document as IdentityDocument|null}))});
 }

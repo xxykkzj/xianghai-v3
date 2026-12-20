@@ -49,7 +49,7 @@ export const errorMessages = {
   APPROVAL_ROSTER_EMPTY: '审批名单为空，请补充住宿人员。',
   DURATION_MISSING: '审批未提供住宿时长，按开始日期和最后住宿的一晚计算。',
   DURATION_INVALID: '审批住宿时长无效，仍按有效住宿日期计算。',
-  DURATION_MISMATCH: '审批住宿时长与日期不一致，请核对；订单按日期计算。',
+  DURATION_MISMATCH: '审批住宿时长与日期不一致，请核对。',
   BLACKLIST_MATCH: '此行有黑名单匹配，订单可建立，分房前须按权限核对处理。',
   ROOM_SHORTAGE: '暂无足够合适房间，订单已保留，请稍后安排。',
   SOURCE_REVOKED: '来源审批已撤销，请核对已有订单；系统未自动释放住宿。',
@@ -67,7 +67,7 @@ export const errorMessages = {
   APPROVAL_DOCUMENT_GENDER_MISMATCH: '此行性别与有效身份证不符，请核对后修改。',
   APPROVAL_TEMPLATE_IGNORED: '此审批模板未启用住宿映射，已保留记录供核对。',
   APPROVAL_ALREADY_CREATED: '此审批已生成订单，请打开已有订单。',
-  APPROVAL_REVOKED: '来源审批已撤销，不能据此新增订单。',
+  APPROVAL_REVOKED: '来源审批已撤销，请核对在用房卡。',
   APPROVAL_DRAFT_STALE: '审批来源或映射已改变，请重新建立修正草稿。',
   APPROVAL_PAYLOAD_LIMIT: '审批内容超过安全处理上限，请拆分或联系管理员。',
   APPROVAL_DETAILS_UNAVAILABLE: '暂时无法读取审批详情，请稍后重试并核对处理结果。',
@@ -158,11 +158,13 @@ const historicalApprovalDurationMessages={
   DURATION_INVALID:'手填住宿时长无效，仍按有效住宿日期计算。',
   DURATION_MISMATCH:'手填住宿时长与日期不一致，请核对；订单按日期计算。',
 } as const;
-export function isHistoricalApprovalDurationMessage(code:string,message:string):boolean{
+export function isHistoricalApprovalMessage(code:string,message:string):boolean{
+  if(code==='APPROVAL_REVOKED')return message==='来源审批已撤销，不能据此新增订单。';
+  if(code==='DURATION_MISMATCH'&&message==='审批住宿时长与日期不一致，请核对；订单按日期计算。')return true;
   return Object.hasOwn(historicalApprovalDurationMessages,code)&&message===historicalApprovalDurationMessages[code as keyof typeof historicalApprovalDurationMessages];
 }
 export function isSafeApiErrorMessage(code:string,message:string):boolean{
-  return (Object.hasOwn(errorMessages,code)&&message===errorMessages[code as keyof typeof errorMessages])||isHistoricalApprovalDurationMessage(code,message);
+  return (Object.hasOwn(errorMessages,code)&&message===errorMessages[code as keyof typeof errorMessages])||isHistoricalApprovalMessage(code,message);
 }
 export type ErrorCode = keyof typeof errorMessages;
 export const errorCodes = Object.keys(errorMessages) as ErrorCode[];

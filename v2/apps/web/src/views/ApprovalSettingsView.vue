@@ -225,7 +225,7 @@ onMounted(async () => {
                     <label>审批模板编号<input v-model="mapping.templateId" maxlength="200" /></label
                     ><label><input v-model="mapping.enabled" type="checkbox" />启用此住宿审批</label
                     ><label
-                        >推荐人来源<select aria-label="推荐人来源" v-model="mapping.referrerSource">
+                        >领卡人来源<select aria-label="领卡人来源" v-model="mapping.referrerSource">
                             <option value="ACTUAL_SUBMITTER">实际提交人</option>
                             <option value="ON_BEHALF_SUBJECT">代他提交的对象</option>
                         </select></label
@@ -248,7 +248,7 @@ onMounted(async () => {
                         :value="selectorValue(mapping.onBehalfSubjectName ?? null)" maxlength="200"
                         @input="mapping.onBehalfSubjectName = { [mapping.onBehalfSubjectName?.key !== undefined ? 'key' : 'label']: ($event.target as HTMLInputElement).value }"
                     /></label>
-                    <p>请指定审批表中填写被代提人姓名的单行文本字段。未提供或无法唯一读取时，需人工核对推荐人；系统不会从部门或住宿名单猜选。</p>
+                    <p>请指定审批表中填写被代提人姓名的单行文本字段。未提供或无法唯一读取时，需人工核对领卡人；系统不会从部门或住宿名单猜选被代提人。登记时可改用入住人。</p>
                 </div>
                 <h3>审批字段</h3>
                 <div class="reservation-fields">
@@ -258,7 +258,7 @@ onMounted(async () => {
                     </select></label>
                 </div>
                 <p>结束日期是最后住宿的一晚；离店日期为次日。时长只用于核对，不会改动日期。</p>
-                <p v-if="dateSource === 'DATE_RANGE'">填写日期区间控件的编号或完整名称。系统读取其中的开始日期、结束日期及自动计算时长；时长缺失仍按日期建单并提醒核对。</p>
+                <p v-if="dateSource === 'DATE_RANGE'">填写日期区间控件的编号或完整名称。系统读取其中的开始日期、结束日期及自动计算时长；时长缺失仍按日期解析并提醒核对。</p>
                 <div v-for="[key, label] in fields" :key="key" class="reservation-fields">
                     <label
                         >{{ label }}定位方式<select
@@ -331,7 +331,7 @@ onMounted(async () => {
         </section>
         <section v-if="session.has('approval.backfill.manage')" class="inventory-panel">
             <h2>手动补漏</h2>
-            <p>选择审批来源的时间范围。重复审批仍关联同一条接入记录和同一订单。</p>
+            <p>选择审批来源的时间范围。重复审批仍关联同一条接入记录。</p>
             <fieldset :disabled="operation.blocked.value">
                 <div class="reservation-fields">
                     <label>补漏开始时间<input v-model="from" type="datetime-local" /></label

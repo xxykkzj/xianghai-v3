@@ -14,7 +14,7 @@ export { ProtectedTeamRosterImportPayloadSchema, ProtectedTeamRosterImportRowSch
 export type { ProtectedTeamRosterImportPayload, ProtectedTeamRosterImportRow } from '@hms/contracts/server';
 export { createProtectedApprovalVault } from './protected-approval-vault.js';
 export type { ProtectedApprovalVaultConfig, ProtectedApprovalContext, EncryptedApprovalPayload } from './protected-approval-vault.js';
-export { parseApprovalPayload, resolveApprovalCorrection, toSafeApprovalProjection, toReservationPayload } from './approval-parser.js';
+export { parseApprovalPayload, resolveApprovalCorrection, toSafeApprovalProjection } from './approval-parser.js';
 export { ProtectedApprovalPayloadSchema, ProtectedApprovalRowSchema, ApprovalRowIdentitySchema } from '@hms/contracts/server';
 export type { ProtectedApprovalPayload, ProtectedApprovalRow, ProtectedApprovalParseResult, ApprovalRowIdentity } from '@hms/contracts/server';
 

@@ -52,6 +52,10 @@ function save(registerOnly = false) {
       <StatusBadge v-for="badge in batchBadges(batch)" :key="badge.label" :state="badge.state" :label="badge.label" />
     </div>
     <dl class="ledger-details">
+      <template v-if="batch.approvalInboxId">
+        <dt>来源审批</dt><dd><RouterLink :to="'/approvals/' + batch.approvalInboxId">查看审批和登记进度</RouterLink></dd>
+        <dt>计划到离</dt><dd>{{ batch.arrivalOn || '未登记' }} 至 {{ batch.departureOn || '未登记' }}</dd>
+      </template>
       <dt>领卡人</dt><dd>{{ batch.recipientName }}</dd>
       <dt>团队或部门</dt><dd>{{ batch.teamName || '—' }}</dd>
       <dt>人数</dt><dd>{{ headcountLabel(batch.headcount) }}</dd>

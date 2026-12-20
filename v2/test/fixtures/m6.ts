@@ -1,3 +1,4 @@
+import { insertReservationRecord } from '../../apps/api/src/reservation-orders.js';
 import { randomUUID } from 'node:crypto';
 import { SessionResponseSchema } from '@hms/contracts';
 import type { ProviderApprovalEvent } from '@hms/contracts/server';
@@ -21,18 +22,13 @@ export async function prepareM6Fixtures(app:App, approvals:ReturnType<typeof cre
   if(result.statusCode<200||result.statusCode>=300)throw new Error('M6_E2E_SETUP_FAILED:'+url+':'+result.statusCode);
  }
  await write('/api/approval-mappings/'+randomUUID(),{expectedVersion:0,mapping:syntheticApprovalMapping});
- // Synthetic inventory facts, not precomputed outcomes: exactly two available one-bed guest rooms for this date.
- const rooms=await app.runtime.db.selectFrom('room').select(['id','number']).where('kind','=','GUEST').where('archived_at','is',null).execute();
- for(const room of rooms.filter(room=>!['A101','A102'].includes(room.number))) {
-  await app.runtime.db.insertInto('room_closure').values({id:randomUUID(),room_id:room.id,during:'[2099-11-01,2099-11-03)',type:'OTHER',reason:'合成六人两房浏览器验收',created_by:admin,cancelled_at:null,cancelled_by:null,cancel_reason:null}).execute();
- }
- await app.runtime.db.insertInto('audit_event').values({actor_id:admin,action:'SYNTHETIC_M6_E2E_INVENTORY',entity_type:'environment',entity_id:'TEST',before_after:{availableRooms:2,availableBeds:2,during:'[2099-11-01,2099-11-03)'},request_id:randomUUID()}).execute();
  for(const browser of ['chromium','msedge']) {
   for(const kind of ['missing-gender','shortage','blacklist','duplicate','revoked','duplicate-identity']) {
    const instanceId='synthetic-e2e-'+browser+'-'+kind, count=kind==='shortage'?6:3;
    const rows=Array.from({length:count},(_,i)=>({name:'合成'+browser+kind+'访客'+(i+1),document:kind==='duplicate-identity'&&i<2?['999999','20000101','001','1'].join(''):'',gender:kind==='missing-gender'&&i===1?'':'男',phone:''}));
    const {form}=syntheticApprovalForm(rows);form.instanceId=instanceId;
    form.corpId='hms-synthetic-corp';
+   form.fields.push({key:'department',label:'部门',componentType:'TextField',value:'合成客堂'});
    form.approvalLink='https://aflow.dingtalk.com/dingtalk/mobile/homepage.htm?corpid=hms-synthetic-corp&procInstId='+instanceId+'#approval';
    for(const field of form.fields) {
     if(field.key==='start')field.value=kind==='shortage'?'2099-11-01':'2099-12-01';
@@ -44,10 +40,18 @@ export async function prepareM6Fixtures(app:App, approvals:ReturnType<typeof cre
    const accepted=await acceptApprovalEvent(app.runtime,event);
    if(kind==='duplicate')await Promise.all(Array.from({length:9},()=>acceptApprovalEvent(app.runtime,event)));
    await processApprovalInbox(app.runtime,accepted.inboxId);
+   // 仅这两条模拟升级前已关联的订单，保留历史黑名单及撤销场景。
+   if(kind==='blacklist'||kind==='revoked')await app.runtime.db.transaction().execute(async db=>{
+    const reservationId=await insertReservationRecord(db,app.runtime,admin,{
+     source:'DINGTALK',mode:'PERSON',during:{from:'2099-12-01',to:'2099-12-03'},
+     team:null,contact:null,referrer:null,remarks:'',
+     members:rows.map(row=>({id:randomUUID(),personId:null,name:row.name,gender:'MALE',phone:null,document:null})),
+    });
+    await db.updateTable('approval_inbox').set({reservation_id:reservationId,processing_state:'CREATED'}).where('id','=',accepted.inboxId).execute();
+   });
    if(kind==='revoked')await acceptApprovalEvent(app.runtime,{...event,eventId:randomUUID(),messageId:randomUUID(),action:'REVOKE'});
    const inbox=await app.runtime.db.selectFrom('approval_inbox').selectAll().where('id','=',accepted.inboxId).executeTakeFirstOrThrow();
-   if(['missing-gender','duplicate-identity'].includes(kind)?(inbox.processing_state!=='NEEDS_ACTION'||inbox.reservation_id!==null):inbox.reservation_id===null)throw new Error('M6_E2E_APPROVAL_STATE_FAILED:'+kind);
-   if(kind==='shortage'&&!JSON.stringify(inbox.issues).includes('ROOM_SHORTAGE'))throw new Error('M6_E2E_SHORTAGE_NOT_REPRODUCED');
+   if(!['blacklist','revoked'].includes(kind)&&(inbox.processing_state!=='NEEDS_ACTION'||inbox.reservation_id!==null))throw new Error('M6_E2E_APPROVAL_STATE_FAILED:'+kind);
   }
  }
  // Independent templates let each browser prove a mapping correction through the real parser.
@@ -65,7 +69,7 @@ export async function prepareM6Fixtures(app:App, approvals:ReturnType<typeof cre
    const accepted=await acceptApprovalEvent(app.runtime,{scopeId:m6ApprovalScope,eventId:randomUUID(),messageId:randomUUID(),instanceId,templateId,corpId:form.corpId,action:'AGREE',occurredAt:new Date().toISOString(),raw:{synthetic:true}});
    await processApprovalInbox(app.runtime,accepted.inboxId);
    const inbox=await app.runtime.db.selectFrom('approval_inbox').select(['processing_state','reservation_id','issues']).where('id','=',accepted.inboxId).executeTakeFirstOrThrow();
-   if(kind==='range-config'?(inbox.processing_state!=='NEEDS_ACTION'||inbox.reservation_id!==null):inbox.reservation_id===null)throw new Error('M6_E2E_DATE_RANGE_STATE_FAILED:'+kind);
+   if(inbox.processing_state!=='NEEDS_ACTION'||inbox.reservation_id!==null)throw new Error('M6_E2E_DATE_RANGE_STATE_FAILED:'+kind);
    if(kind==='range-no-duration'&&!JSON.stringify(inbox.issues).includes('DURATION_MISSING'))throw new Error('M6_E2E_DATE_RANGE_WARNING_MISSING');
   }
  }
