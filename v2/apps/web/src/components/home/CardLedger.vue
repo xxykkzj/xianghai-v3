@@ -330,7 +330,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
           :disabled="writeBlocked" :can-register-only="canRegisterOnly" :allow-manual-fallback="allowManualFallback" @edited="resetRoomOptions"
           @save="input => save({ kind: 'create', input })" />
         <CardReturnForm v-else-if="mode === 'return' && selected" :key="formRevision" :batch="selected"
-          :disabled="writeBlocked" @save="input => selected && save({ kind: 'return', id: selected.id, input })" />
+          :disabled="writeBlocked" @save="input => selected && save({ kind: 'return', batch: selected, input })" />
         <CardBatchDetail v-else-if="mode === 'detail' && selected" :key="formRevision" :batch="selected"
           :disabled="writeBlocked" :can-manage="canManage" :can-register-only="canRegisterOnly"
           :allow-manual-fallback="allowManualFallback" :room-clearance-required="roomClearanceRequired"

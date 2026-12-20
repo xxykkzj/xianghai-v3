@@ -195,7 +195,7 @@ it('LED-07 旧指纹仍去重，到期日、做卡人、房号或注销状态不
   ]);
 });
 
-it('LED-07 仅更正房号删除线时提示相似，确认后新增，原样重导仍去重', async () => {
+it('LED-07 旧批次仅更正房号删除线时提示相似，确认后新增，原样重导仍去重', async () => {
   const recipient = '合成删线领卡人 ' + randomUUID().slice(0, 8);
   const book = new ExcelJS.Workbook();
   const sheet = book.addWorksheet('房卡汇总');
@@ -204,13 +204,17 @@ it('LED-07 仅更正房号删除线时提示相似，确认后新增，原样重
   sheet.addRow([1, null, 1, '2026年10月1日', '', '', '2026年10月7日', '访客', '', recipient, '', '合成房甲']);
   const initial = await previewWorkbook(book);
   expect(await commitRows(initial.previewId, [3])).toEqual({ imported: 1, duplicates: 0, skipped: 0 });
+  await app.runtime.db.updateTable('card_batch').set({ import_fingerprint: randomUUID().replaceAll('-', '').repeat(2) })
+    .where('recipient_name', '=', recipient).executeTakeFirstOrThrow();
 
   const cell = sheet.getCell('L3');
   cell.value = { richText: [{ text: '合成', font: { strike: true } }, { text: '房甲' }] };
   const partial = await previewWorkbook(book);
   expect(partial.rows[0]).toMatchObject({ match: 'similar', rooms: [{ strike: 'partial', state: 'unrecognized' }] });
   expect(await commitRows(partial.previewId, [3])).toEqual({ imported: 1, duplicates: 0, skipped: 0 });
-  expect((await previewWorkbook(book)).rows[0]?.match).toBe('duplicate');
+  const partialRepeat = await previewWorkbook(book);
+  expect(partialRepeat.rows[0]?.match).toBe('duplicate');
+  expect(await commitRows(partialRepeat.previewId, [3])).toEqual({ imported: 0, duplicates: 1, skipped: 0 });
 
   cell.value = '合成房甲';
   cell.font = { strike: true };
