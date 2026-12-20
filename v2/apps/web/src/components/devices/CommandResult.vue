@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed} from 'vue';
-import type {StaffDeviceCommand,DeviceMovePreparation} from '@hms/contracts';
+import type {StaffDeviceCommand} from '@hms/contracts';
 import {businessStateLabels,commandKindLabels,commandStateLabels,commandErrorText,issueSummary,physicalCardState,isConfirmedNoCard,readObservationFacts} from '../../devices/command-presentation';
 import {displayInstant} from '../../stays/time';
-const props=defineProps<{command:StaffDeviceCommand;preparationBatch?:DeviceMovePreparation['commands'][number]|undefined}>();
-const summary=computed(()=>issueSummary(props.command,props.preparationBatch?.id===props.command.id?props.preparationBatch:undefined));
+const props=defineProps<{command:StaffDeviceCommand}>();
+const summary=computed(()=>issueSummary(props.command));
 const physical=computed(()=>props.command.cards.length?props.command.cards:props.command.result?.kind==='ISSUE'?props.command.result.cards.map((card,ordinal)=>({...card,ordinal,keyCardId:null,voidedAt:null,bindingError:null})):[]);
 const observations=computed(()=>props.command.result?.kind==='READ'?props.command.result.observations??[]:[]);
 </script>

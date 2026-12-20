@@ -1,4 +1,4 @@
-import { LocalTimeSchema, OccurrenceSchema, type Occurrence, type StaySettings } from '@hms/contracts';
+import { LocalTimeSchema, OccurrenceSchema, type Occurrence } from '@hms/contracts';
 import { businessDateAt, parseBusinessDate } from './business-date.js';
 export type StayPeriod = { from: string; to: string };
 export interface OccupantFacts { active: boolean; actualCheckInAt: string | null; actualCheckOutAt: string | null; releaseKind: string | null }
@@ -36,17 +36,6 @@ export function decideCheckoutCapacity(facts: CheckoutCapacityFacts): 'CONTINUE'
   if (!facts.disposition) throw new Error('CAPACITY_DISPOSITION_REQUIRED');
   if (facts.disposition === 'KEEP' && (!facts.previouslyUsed || facts.reservationStatus !== 'ACTIVE')) throw new Error('STAY_STATE_CONFLICT');
   return facts.disposition;
-}
-export interface RuleStayFacts { plannedDuring: StayPeriod; actualCheckInAt: string | null; actualCheckOutAt: string | null; active: boolean; capacityRetained: boolean; unresolvedCards: boolean }
-export type StayRuleAction = 'NO_SHOW' | 'NO_SHOW_BLOCKED' | 'OVERDUE_NOTIFY' | 'OVERDUE_CHECKOUT';
-export function evaluateStayRules(facts: RuleStayFacts, settings: Pick<StaySettings, 'noShowEnabled' | 'noShowLocalTime' | 'overdueAutoCheckoutEnabled'>, instant: string | Date): StayRuleAction[] {
-  const day = businessDateAt(instant); LocalTimeSchema.parse(settings.noShowLocalTime);
-  const timestamp = typeof instant === 'string' ? Date.parse(instant) : instant.getTime();
-  const localTime = new Date(timestamp + 8 * 3600000).toISOString().slice(11, 16);
-  if (!facts.active || facts.actualCheckOutAt !== null) return [];
-  if (facts.actualCheckInAt !== null) return day > facts.plannedDuring.to ? [settings.overdueAutoCheckoutEnabled ? 'OVERDUE_CHECKOUT' : 'OVERDUE_NOTIFY'] : [];
-  if (facts.capacityRetained || !settings.noShowEnabled) return [];
-  return day > facts.plannedDuring.from || (day === facts.plannedDuring.from && localTime >= settings.noShowLocalTime) ? [facts.unresolvedCards ? 'NO_SHOW_BLOCKED' : 'NO_SHOW'] : [];
 }
 export interface ManualCardValidity { validFrom: string; validUntil: string }
 export function manualCardCoversStay(card: ManualCardValidity, during: StayPeriod, at: Date | string, expiryLocalTime: string | null): boolean {

@@ -11,7 +11,7 @@ beforeAll(async()=>{
  await runtime.db.insertInto('notification_settings').values({singleton:true,recipient_staff_ids:staff}).onConflict(oc=>oc.column('singleton').doUpdateSet({recipient_staff_ids:staff})).execute();
 });
 afterAll(async()=>{if(runtime){await runtime.db.deleteFrom('notification_settings').execute();await runtime.close();}});
-async function event(topic='stay.rule.failed'){const id=randomUUID();await runtime.db.insertInto('outbox').values({id,topic,payload:{reservationReference:'SYNTH-NOTIFY-1',ruleName:'未到处理',text:'旧模板不可直接送出'},last_error:null,completed_at:null}).execute();return id;}
+async function event(topic='reservation.stays.checked_in'){const id=randomUUID();await runtime.db.insertInto('outbox').values({id,topic,payload:{reservationReference:'SYNTH-NOTIFY-1',text:'旧模板不可直接送出'},last_error:null,completed_at:null}).execute();return id;}
 async function state(id:string){return runtime.db.selectFrom('outbox').selectAll().where('id','=',id).executeTakeFirstOrThrow();}
 it('[NTF-01][NTF-02] provider acceptance stays pending until query confirms delivery including unread success',async()=>{
  const id=await event();await deliverOutbox(runtime,id);expect((await state(id)).state).toBe('PENDING');expect(provider.submissions()).toHaveLength(1);await deliverOutbox(runtime,id);expect((await state(id)).state).toBe('SENT');expect(provider.queries()).toHaveLength(1);
@@ -21,12 +21,12 @@ it('[NTF-02] retries only explicitly failed original recipients while freezing t
  const id=await event();const before=provider.submissions().length;await deliverOutbox(runtime,id);
  provider.queueQuery({complete:true,recipients:[{userId:users[0]!,outcome:'SUCCEEDED',read:false,safeCode:null},{userId:users[1]!,outcome:'FAILED',read:null,safeCode:'SYNTHETIC_EXPLICIT_FAILURE'}]});await deliverOutbox(runtime,id);expect((await state(id)).state).toBe('FAILED');
  const original=provider.submissions().at(-1)!;
- await runtime.db.insertInto('notification_template').values({topic:'RULE_FAILURE',text:'配置后来改变',enabled:true}).onConflict(oc=>oc.column('topic').doUpdateSet({text:'配置后来改变',version:2})).execute();
+ await runtime.db.insertInto('notification_template').values({topic:'CHECK_IN',text:'配置后来改变',enabled:true}).onConflict(oc=>oc.column('topic').doUpdateSet({text:'配置后来改变',version:2})).execute();
  await runtime.db.updateTable('notification_settings').set({recipient_staff_ids:[staff[0]!]}).where('singleton','=',true).execute();
  const {retryNotification}=await import('../notification-write.js');await runtime.db.transaction().execute(async db=>retryNotification(runtime,db,id,(await state(id)).version));
  await deliverOutbox(runtime,id);expect(provider.submissions()).toHaveLength(before+2);expect(provider.submissions().at(-1)).toMatchObject({recipientUserIds:[users[1]],text:original.text});await deliverOutbox(runtime,id);expect((await state(id)).state).toBe('SENT');
  const recipients=await runtime.db.selectFrom('notification_recipient').selectAll().where('outbox_id','=',id).execute();expect(recipients.every(row=>row.outcome==='SUCCEEDED')).toBe(true);
- await runtime.db.deleteFrom('notification_template').where('topic','=','RULE_FAILURE').execute();await runtime.db.updateTable('notification_settings').set({recipient_staff_ids:staff}).where('singleton','=',true).execute();
+ await runtime.db.deleteFrom('notification_template').where('topic','=','CHECK_IN').execute();await runtime.db.updateTable('notification_settings').set({recipient_staff_ids:staff}).where('singleton','=',true).execute();
 });
 it('[NTF-02][OPS-04] unknown sends cannot be retried or replayed and query transport failure never repeats send',async()=>{
  const {retryNotification}=await import('../notification-write.js');const id=await event(),before=provider.submissions().length;provider.queueSend('THROW');await deliverOutbox(runtime,id);expect((await state(id)).state).toBe('UNKNOWN');
@@ -36,7 +36,7 @@ it('[NTF-02][OPS-04] unknown sends cannot be retried or replayed and query trans
 });
 it('[NTF-01][NTF-03] no-topic and disabled-template are SKIPPED, while missing configured recipients is FAILED',async()=>{
  const before=provider.submissions().length,unrelated=await event('staff.access.changed');await deliverOutbox(runtime,unrelated);expect((await state(unrelated)).state).toBe('SKIPPED');
- await runtime.db.insertInto('notification_template').values({topic:'RULE_FAILURE',text:'合成关闭通知',enabled:false}).execute();const disabled=await event();await deliverOutbox(runtime,disabled);expect((await state(disabled)).state).toBe('SKIPPED');await runtime.db.deleteFrom('notification_template').where('topic','=','RULE_FAILURE').execute();
+ await runtime.db.insertInto('notification_template').values({topic:'CHECK_IN',text:'合成关闭通知',enabled:false}).execute();const disabled=await event();await deliverOutbox(runtime,disabled);expect((await state(disabled)).state).toBe('SKIPPED');await runtime.db.deleteFrom('notification_template').where('topic','=','CHECK_IN').execute();
  await runtime.db.updateTable('notification_settings').set({recipient_staff_ids:[]}).where('singleton','=',true).execute();const empty=await event();await deliverOutbox(runtime,empty);expect(await state(empty)).toMatchObject({state:'FAILED',last_error:'NOTIFICATION_RECIPIENTS_REQUIRED'});expect(provider.submissions()).toHaveLength(before);await runtime.db.updateTable('notification_settings').set({recipient_staff_ids:staff}).where('singleton','=',true).execute();
 });
 it('[NTF-01][IAM-04] repeat jobs send once and failed subset is rechecked against current FRONT_DESK role',async()=>{

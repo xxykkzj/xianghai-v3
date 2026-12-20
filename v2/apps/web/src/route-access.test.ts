@@ -51,14 +51,6 @@ it('KEY-09 整房门锁核对入口与房卡记录使用相同读权限', () => 
     }
     expect(canVisit(path, () => false)).toBe(false);
 });
-it('KEY-08 设备换房准备和回执页同时要求住宿办理与设备命令权限',()=>{
- for(const path of ['/device-move-preparations/new','/device-move-preparations/00000000-0000-4000-8000-000000000001']){
-  expect(canVisit(path,()=>false)).toBe(false);
-  expect(canVisit(path,cap=>cap==='devices.commands')).toBe(false);
-  expect(canVisit(path,cap=>cap==='reservations.manage')).toBe(false);
-  expect(canVisit(path,cap=>['devices.commands','reservations.manage'].includes(cap))).toBe(true);
- }
-});
 it('PPL-01 PPL-04 IDC-03 客档与管理入口按当前能力分开，保洁均不可进入',()=>{
  for(const role of ['ADMIN','FRONT_DESK','HOUSEKEEPING'] as const){const caps=capabilitiesForRoles([role]);for(const path of ['/people','/people/new','/people/00000000-0000-4000-8000-000000000001'])expect(canVisit(path,cap=>caps.includes(cap)),path+role).toBe(role!=='HOUSEKEEPING');for(const path of ['/people/settings','/blacklists','/blacklists/import'])expect(canVisit(path,cap=>caps.includes(cap)),path+role).toBe(role==='ADMIN');}
 });

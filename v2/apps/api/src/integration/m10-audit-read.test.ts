@@ -23,7 +23,7 @@ beforeAll(async () => {
  }
 });
 afterAll(async () => { await app?.close(); });
-it.each(['retention_run', 'backup', 'legacy_import', 'person', 'personal_export', 'blacklist_entry', 'blacklist_import', 'device_command', 'device_move_preparation', 'device_pairing', 'room_checkout_intent', 'team_roster_import_batch', 'team_category'])('OPS-01 IDC-04 administrator can follow complete %s history without opaque private values', async entity => {
+it.each(['retention_run', 'backup', 'person', 'personal_export', 'blacklist_entry', 'blacklist_import', 'device_command', 'device_pairing', 'room_checkout_intent', 'team_roster_import_batch', 'team_category'])('OPS-01 IDC-04 administrator can follow complete %s history without opaque private values', async entity => {
  const id = randomUUID(), eventId = randomUUID();
  await app.runtime.db.insertInto('audit_event').values({ id: eventId, actor_id: '00000000-0000-4000-8000-000000000001', action: 'synthetic.history', entity_type: entity, entity_id: id, request_id: randomUUID(), before_after: { before: { enabled: true, version: 1 }, after: { enabled: false, version: 2 }, reason: 'SYNTHETIC-PRIVATE-PASSPORT-ALPHA', ciphertext: 'synthetic-sensitive-envelope', name: 'SYNTHETIC-PRIVATE-NAME' } }).execute();
  const result = await app.app.inject({ url: '/api/audit/' + entity + '/' + id, headers: { cookie: admin } });

@@ -13,7 +13,7 @@ describe('M1-R3 shared personal-number boundaries', () => {
     for (const schema of [personalText(500), StayReasonSchema, TeamTextSchema, TaskTextSchema]) expect(schema.safeParse(`合成 ${value}`).success).toBe(false);
     expect(CreateBuildingSchema.safeParse({ name: `合成 ${value}`, keyMode: 'MANUAL' }).success).toBe(false);
     expect(redactSensitiveText(`Ａ房 ${value} 结束`)).toBe('Ａ房 138****0000 结束');
-    expect(() => renderNotificationTemplate('{{ruleName}}', { ruleName: value })).toThrow();
+    expect(() => renderNotificationTemplate('{{status}}', { status: value })).toThrow();
   });
   it.each(variants(document).map((value, index) => ({ value, index })))('rejects and redacts synthetic identity spelling $index with the same rule', ({ value }) => {
     expect(personalText(500).safeParse(value).success).toBe(false);

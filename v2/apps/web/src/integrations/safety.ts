@@ -109,7 +109,4 @@ export const notificationTopics = {
     CLEANING: '清扫',
     MAINTENANCE: '维修',
     APPROVAL_ATTENTION: '审批待处理',
-    NO_SHOW: '未到',
-    OVERDUE: '逾期',
-    RULE_FAILURE: '规则处理失败',
 };

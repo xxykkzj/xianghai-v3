@@ -1,5 +1,4 @@
 import { expireDeviceCommandClaims } from './device-command-expiry.js';
-import { deviceCommandRooms } from './device-move.js';
 import { validatePendingDeviceCommand } from './device-command-business.js';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { Database } from './device-command-model.js';
@@ -23,7 +22,7 @@ export async function claimCommandOnce(db: Db, authorization: unknown, operation
   return db.transaction().execute(async tx => {
     if (candidate) {
       await tx.selectFrom('staff').select('id').where('id', '=', candidate.actor_id).forShare().execute();
-      await lockReservationRooms(tx, await deviceCommandRooms(tx, candidate));
+      await lockReservationRooms(tx, candidate.room_id ? [candidate.room_id] : []);
     }
     const identity = await authenticateDevice(tx, authorization, true), now = await clock(tx);
     const previous = await tx.selectFrom('device_operation').selectAll().where('device_id', '=', identity.id).where('key', '=', operationKey).executeTakeFirst();

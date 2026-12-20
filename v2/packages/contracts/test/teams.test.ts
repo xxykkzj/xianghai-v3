@@ -63,20 +63,13 @@ it('TEAM-02 TEAM-08 preview enforces physical row identity, gender totals and im
  expect(c.TeamRosterImportPreviewResponseSchema.safeParse({...preview,canCommit:false,errors:[invalid]}).success).toBe(false);
 });
 
-it('TEAM-02 TEAM-07 operation receipts retain category and protected import results alongside M3 health', () => {
+it('TEAM-02 TEAM-07 operation receipts retain category and protected import results', () => {
  const category={category:{id,name:'合成课程',version:1,archived:false}};
  expect(c.OperationReceiptSchema.parse({state:'COMPLETED',status:201,body:category})).toHaveProperty('body',category);
  const imported={batchId:other,importedMemberIds:[id],draft:{id:other,version:2,reservationId:null,reservationVersion:null,payload:{...legacy,team:null,members:[{id,personId:null,name:'合成客',gender:'MALE',phone:null,document:{protected:true,type:'CN_ID',masked:'110101********0015'}}]}}};
  const receipt=c.OperationReceiptSchema.parse({state:'COMPLETED',status:200,body:imported});
  expect(receipt).toHaveProperty('body',imported);
  expect(JSON.stringify(receipt)).not.toContain('110101199001010015');
- const health={operations:{
-  backup:{lastSucceededAt:null,lastAttemptAt:null,lastState:null,due:true},
-  restore:{lastSucceededAt:null,lastAttemptAt:null,lastState:null,due:true},
-  alerts:['BACKUP_MISSING','RESTORE_MISSING'],automaticDeletionEnabled:false,recoveryRequired:false,
- },outbox:[],stayRules:{unresolvedFailures:0,latestFailureAt:null}};
- expect(c.operationsHealthSchema.parse(health)).toHaveProperty('stayRules.unresolvedFailures',0);
- expect(c.operationsHealthSchema.safeParse({outbox:health.outbox,stayRules:health.stayRules}).success).toBe(false);
 });
 
 it('TEAM-02 TEAM-08 2000 distinct cell errors plus four distinct file errors remain bounded and visible', () => {

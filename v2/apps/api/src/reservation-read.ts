@@ -1,5 +1,4 @@
 import { blacklistNameKey, blacklistPhoneKey } from './blacklist-match-keys.js';
-import { readLegacyRoomDemands } from './legacy-demands.js';
 import { safeReleaseReason } from './reservation-reason-view.js';
 import { teamMetadata } from './team-categories.js';
 import { sql } from 'kysely';
@@ -93,7 +92,6 @@ export async function reservationView(db: ReservationDatabase, reservationId: st
   const completed = completedAllocationMemberIds(members.map(m=>({id:m.id,during:dateInterval(m.during)})),await completionFacts(db,occupants));
   const assigned = new Set([...occupants.filter(o=>o.active).map(o=>o.member_id),...completed]);
   return ReservationResponseSchema.parse({ reservation: {
-    migrationRoomDemands: await readLegacyRoomDemands(db, reservationId),
     approval: (await approvalReferences(db, [reservationId])).get(reservationId) ?? null, team: await teamMetadata(db, reservationId), id: reservation.id, reference: reservation.reference, source: reservation.source, mode: reservation.mode, during: dateInterval(reservation.during), status: reservation.status,
     contact: reservation.contact, referrer: reservation.referrer, remarks: reservation.remarks, version: reservation.version, lastCancellationEventId: reservation.last_cancellation_event_id,
     members: members.map((m) => { const assessment=matches.get(m.id)!;const matched=assessment.matches; return { id: m.id, personId: m.person_id, name: m.name_snapshot, gender: m.gender_snapshot, phone: m.phone_snapshot,

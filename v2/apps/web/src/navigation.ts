@@ -31,7 +31,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { label: '房源', items: [
       { label: '房源维护', path: '/inventory' },
       { label: '团队类别', path: '/team-categories' },
-      { label: '住宿规则', path: '/stay-settings' },
+      { label: '房卡失效时间', path: '/stay-settings' },
     ] },
     { label: '人员', items: [
       { label: '员工与岗位', path: '/staff' },
@@ -72,7 +72,6 @@ export function visibleGroups(has: (capability: Capability) => boolean, options:
 
 const DETAIL_ENTRANCES = [
   { prefix: '/device-commands', path: '/devices' },
-  { prefix: '/device-move-preparations', path: '/devices' },
   { prefix: '/room-lock-checkout', path: '/key-cards' },
 ];
 
