@@ -7,7 +7,7 @@ import { sql, type Transaction } from 'kysely';
 import pg from 'pg';
 import { fromKysely } from 'pg-boss';
 import type { Database, JsonValue } from '@hms/db';
-import { capabilitiesForRoles, createApiError, type Capability } from '@hms/contracts';
+import { capabilitiesForRoles, createApiError, roomCardClearanceIntent, RoomCardClearanceDetailsSchema, type Capability } from '@hms/contracts';
 import type { EncryptedDraftPayload } from '@hms/domain/server';
 import { redactSensitive } from '@hms/domain';
 import type { FastifyRequest } from 'fastify';
@@ -32,9 +32,16 @@ export function requirePersonalData(runtime: Runtime) {
 }
 export interface ReservationChange extends Outcome { entityType: string; entityId: string; audit: JsonValue; notify?: boolean; recordAudit?: boolean; auditEventId?:string; protectedReason?: { eventId:string; envelope:EncryptedDraftPayload } }
 const abandonedCardOperation = 'reservation.card.abandoned';
+function isAbandonedCardReceipt(body: JsonValue) {
+  return body !== null && typeof body === 'object' && !Array.isArray(body) && body['code'] === 'OPERATION_ABANDONED';
+}
 function isCardRiskRefusal({ status, body }: Outcome) {
   return status === 409 && body !== null && typeof body === 'object'
     && !Array.isArray(body) && (body['code'] === 'CARD_RISK_CONFIRMATION_REQUIRED' || body['code'] === 'CARD_RISK_CONFIRMATION_STALE');
+}
+function isRoomCardClearanceRefusal({ status, body }: Outcome) {
+  return status === 409 && body !== null && typeof body === 'object' && !Array.isArray(body)
+    && body['code'] === 'CARD_RETURN_REQUIRED' && RoomCardClearanceDetailsSchema.safeParse(body['details']).success;
 }
 function concurrentReservationFailure(error: unknown): ApiFailure | undefined {
   return error instanceof pg.DatabaseError && (error.code === '40P01' || error.code === '40001')
@@ -68,17 +75,25 @@ export async function reservationWrite(runtime: Runtime, request: FastifyRequest
     const actor = await authenticate(db, request);
     if (!capabilitiesForRoles(actor.roles).includes(capability)) throw new ApiFailure(403, 'FORBIDDEN');
     const previous = await db.selectFrom('idempotency').select(['operation','request_hash','response','status_code']).where('actor_id', '=', actorId).where('key', '=', key).where('operation', 'like', 'reservation.%').executeTakeFirst();
-    if (previous?.operation === abandonedCardOperation && (operation.startsWith('reservation.card.') || operation.startsWith('reservation.ledger.'))) {
+    const ledgerOperation = operation.startsWith('reservation.ledger.');
+    if (previous && ((previous.operation === abandonedCardOperation && (operation.startsWith('reservation.card.') || ledgerOperation))
+      || (ledgerOperation && previous.operation === operation && isAbandonedCardReceipt(previous.response)))) {
       return { status: previous.status_code, body: previous.response };
     }
     if (previous && previous.operation !== operation) throw new ApiFailure(409, 'IDEMPOTENCY_CONFLICT');
     if (operation.startsWith('reservation.draft.saved:')) requirePersonalData(runtime);
-    const ledgerConfirmation = operation.startsWith('reservation.ledger.') && input && typeof input === 'object' && 'confirmCardRisk' in input;
-    // 只允许补交风险确认，业务字段仍由原幂等指纹约束。
-    const intent = ledgerConfirmation ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'confirmCardRisk')) : input;
+    const ledgerConfirmation = ledgerOperation && input && typeof input === 'object' && 'confirmCardRisk' in input;
+    const roomClearance = /^reservation\.(?:stays\.checked_out|stay\.(?:moved|unused)):/.test(operation)
+      ? roomCardClearanceIntent(input) : null;
+    // 确认可以补交，房间、范围和其他业务字段仍由原指纹约束。
+    const intent = ledgerConfirmation ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'confirmCardRisk'))
+      : roomClearance?.intent ?? input;
     // Preserve a pre-key receipt only when its original fingerprint exactly matches this unchanged request.
-    const originalHash=requestHash(intent),fingerprint=previous?.request_hash===originalHash?intent:runtime.personalData?{digest:runtime.personalData.fingerprintRequest(originalHash)}:intent;
-    const outcome=await idempotent(db, actorId, operation, key, fingerprint, async () => {
+    const protectFingerprint = (value: unknown) => runtime.personalData ? { digest: runtime.personalData.fingerprintRequest(requestHash(value)) } : value;
+    const fingerprint = previous?.request_hash === requestHash(intent) ? intent : protectFingerprint(intent);
+    const legacyFingerprint = previous && roomClearance?.confirmed ? protectFingerprint(input) : null;
+    const matchesLegacy = legacyFingerprint !== null && previous?.request_hash === requestHash(legacyFingerprint);
+    const outcome=await idempotent(db, actorId, operation, key, matchesLegacy ? legacyFingerprint : fingerprint, async () => {
       await sql`savepoint reservation_write`.execute(db);
       try {
         const result = await withStayReasonContext(db,actorId,runtime.personalData,input,()=>perform(db,actorId));
@@ -108,7 +123,7 @@ export async function reservationWrite(runtime: Runtime, request: FastifyRequest
         await sql`release savepoint reservation_write`.execute(db);
         return { status: failure.status, body: asJson(createApiError(failure.code, request.id, failure.details)) };
       }
-    }, ledgerConfirmation ? isCardRiskRefusal : undefined);
+    }, ledgerConfirmation ? isCardRiskRefusal : roomClearance?.confirmed ? isRoomCardClearanceRefusal : undefined);
     return outcome.status<400?{...outcome,body:await safeSuccessfulResponse(db,runtime,actorId,outcome.body)}:outcome;
   }).catch((error: unknown) => {
     // For a begun transaction, Kysely awaits full rollback before rethrowing a
@@ -134,7 +149,7 @@ export async function operationReceipt(runtime: Runtime, request: FastifyRequest
       && isCardRiskRefusal({ status: receipt.status_code, body: receipt.response })) {
       // Seal the provisional receipt under the same actor lock as a late confirmation.
       const body = asJson(createApiError('OPERATION_ABANDONED', request.id));
-      await db.updateTable('idempotency').set({ status_code: 409, response: body })
+      await db.updateTable('idempotency').set({ operation: abandonedCardOperation, status_code: 409, response: body })
         .where('actor_id', '=', actorId).where('operation', '=', receipt.operation).where('key', '=', key).execute();
       return { state: 'COMPLETED' as const, status: 409, body };
     }

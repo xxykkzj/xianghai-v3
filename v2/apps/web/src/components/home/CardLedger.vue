@@ -6,7 +6,7 @@ import {
 } from '@hms/contracts';
 import { useLatestRead } from '../../integrations/read';
 import { cardBatchListUrl, writeCardBatch, type LedgerWrite } from '../../ledger/api';
-import { purposeLabels, roomLabel } from '../../ledger/form';
+import { departureRooms, purposeLabels, roomLabel } from '../../ledger/form';
 import { batchBadges, headcountLabel, remainingCards } from '../../ledger/status';
 import { useProtectedOperation } from '../../reservations/operation';
 import { useCardRiskConfirmation } from '../../stays/card-risk';
@@ -55,14 +55,16 @@ const formRevision = ref(0);
 let occupationAttempt = false;
 const drawerTitle = computed(() => mode.value === 'team' ? '登记团队房卡'
   : mode.value === 'create' ? '登记房卡'
-  : mode.value === 'return' ? (selected.value && remainingCards(selected.value) === 0 ? '补记必达注销' : '收回房卡')
+  : mode.value === 'return' ? (selected.value && remainingCards(selected.value) === 0
+    ? (departureRooms(selected.value).length ? '离店与注销' : '补记必达注销') : '收回房卡')
   : mode.value === 'detail' ? '批次详情' : '房卡风险核对');
 const drawerOpen = computed({
   get: () => mode.value !== null || risk.pending.value !== null,
   set: (open: boolean) => { if (!open) closeDrawer(); },
 });
 const operation = useProtectedOperation('card-ledger', async body => {
-  const { batch } = CardBatchResponseSchema.parse(body);
+  const { batch, departedRooms } = CardBatchResponseSchema.parse(body);
+  operation.success.value = departedRooms?.length ? `已退房 ${departedRooms.length} 间，已生成清扫任务。` : `已保存批次 · ${batch.recipientName}`;
   const keepDetail = mode.value === 'detail' && selected.value?.id === batch.id;
   if (mode.value !== 'detail') closeDrawer();
   const page = await refresh();
@@ -71,8 +73,7 @@ const operation = useProtectedOperation('card-ledger', async body => {
     ++formRevision.value;
   }
   if (!page) throw new Error('Card ledger refresh failed');
-  operation.success.value = `已保存批次 · ${batch.recipientName}`;
-}, { recoverCard: true });
+}, { recoverCard: true, recoverLedger: true });
 const risk = useCardRiskConfirmation(operation, true);
 const operationBlocked = computed(() => !canManage.value || operation.blocked.value || reader.loading.value);
 const writeBlocked = computed(() => operationBlocked.value || risk.pending.value !== null);
@@ -243,6 +244,7 @@ onMounted(async () => {
         <div class="ledger-actions">
           <el-button @click="openDrawer('detail', batch)">详情</el-button>
           <el-button v-if="canManage && remainingCards(batch) > 0" type="primary" :disabled="writeBlocked" @click="openDrawer('return', batch)">收回</el-button>
+          <el-button v-else-if="canManage && departureRooms(batch).length" :disabled="writeBlocked" @click="openDrawer('return', batch)">离店与注销</el-button>
           <el-button v-else-if="canManage && !batch.markedDisabledInLock" :disabled="writeBlocked" @click="openDrawer('return', batch)">补记注销</el-button>
         </div>
       </template>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { newBatchForm, parseBatchForm, parseReturnCount, parseReturnForm, parseRooms } from './form';
+import { batchTimeBounds, newBatchForm, parseBatchForm, parseReturnCount, parseReturnForm, parseRooms } from './form';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -62,5 +62,27 @@ describe('房卡登记表单', () => {
     expect(parseBatchForm(form, rooms, false, false, true).input).toHaveProperty('manualFallback', true);
     expect(parseBatchForm(form, rooms, false, true, true).input).not.toHaveProperty('manualFallback');
     expect(parseBatchForm(form, [], false, false, true).input).not.toHaveProperty('manualFallback');
+  });
+
+  it('实际制卡时间按北京时间提交，只允许最近七天', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-20T02:00:30Z'));
+    const form = { ...newBatchForm(false), recipientName: '合成领卡员' };
+    expect(batchTimeBounds()).toEqual({ earliest: '2026-12-13T10:01', latest: '2026-12-20T10:00' });
+    expect(parseBatchForm(form, [], false).input).not.toHaveProperty('occurredAt');
+    expect(parseBatchForm(form, [], false, false, false, '2026-12-13T10:01').input)
+      .toHaveProperty('occurredAt', '2026-12-13T02:01:00.000Z');
+    for (const invalid of ['', '2026-12-13T10:00', '2026-12-20T10:01', '2026-12-32T00:00']) {
+      expect(parseBatchForm(form, [], false, false, false, invalid)).toHaveProperty('error');
+    }
+  });
+
+  it('收卡和离店可一起提交，房间选择不能为空', () => {
+    const linkId = '00000000-0000-4000-8000-000000000001';
+    expect(parseReturnForm('partial', '2', 3, false, [linkId])).toEqual({
+      count: 2, confirmDeparture: true, departureLinkIds: [linkId],
+    });
+    expect(parseReturnForm('all', '', 3, false, [])).toBeNull();
+    expect(parseReturnForm('lock', '', 0, false, [linkId])).toMatchObject({ count: 0, confirmDeparture: true });
   });
 });

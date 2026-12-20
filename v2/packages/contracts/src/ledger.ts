@@ -92,6 +92,7 @@ export const CardBatchSchema = z.strictObject({
   rooms: z.array(z.strictObject({
     linkId: IdSchema, roomId: IdSchema, roomNumber: z.string(), buildingName: z.string(),
     stayId: IdSchema.nullable(), reservationId: IdSchema.nullable(), gender: PersonGenderSchema.nullable(),
+    canDepart: z.boolean().optional(),
   })),
 });
 export const CardBatchResponseSchema = z.strictObject({

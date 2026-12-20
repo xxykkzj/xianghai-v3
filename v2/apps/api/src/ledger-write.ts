@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CardBatchResponseSchema, type CardBatch, type CreateCardBatch, type EditCardBatchRooms, type ReturnCards } from '@hms/contracts';
-import { businessDateAt, ledgerReturnTotal, ledgerStatus } from '@hms/domain';
+import { businessDateAt, ledgerReturnTotal } from '@hms/domain';
 import type { Runtime } from './runtime.js';
 import { lockCardIdentities, requireCardIdentityAvailable } from './card-identity.js';
 import { withCardRiskAudit } from './card-risk.js';
@@ -80,8 +80,7 @@ export async function returnCards(db: ReservationTransaction, actor: string, id:
   const disabled = before.markedDisabledInLock || input.markedDisabledInLock === true;
   await db.updateTable('card_batch').set({ returned_count: total, marked_disabled_in_lock: disabled })
     .where('id', '=', id).execute();
-  return change(before, { ...before, returnedCount: total, markedDisabledInLock: disabled,
-    status: ledgerStatus(before.cardCount, total, before.expiresOn, today) }, { departedRooms });
+  return change(before, await loadBatch(db, id, today), { departedRooms });
 }
 
 export async function editBatchRooms(db: ReservationTransaction, runtime: Runtime, actor: string, id: string, input: EditCardBatchRooms) {

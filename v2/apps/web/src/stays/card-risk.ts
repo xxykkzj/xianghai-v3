@@ -24,16 +24,17 @@ export function useCardRiskConfirmation(operation: Operation, sameKey = false) {
         }
         if (!operation.pendingKey.value && failure?.kind !== 'unknown') command = null;
     }
-    async function run(action: CardRiskAction, url: string, body: unknown, schema: Schema<unknown>, method: WriteMethod = 'POST') {
+    async function run(action: CardRiskAction, url: string, body: unknown, schema: Schema<unknown>, method: WriteMethod = 'POST', resumeKey?: string) {
         if (!active()) { clear(); return; }
         if (operation.blocked.value || pending.value) return;
         if (!body || typeof body !== 'object' || Array.isArray(body)) return;
         const original: Command = { action, url, body: JSON.parse(JSON.stringify(body)) as Record<string, unknown>, schema, method };
         command = original;
-        const key = await operation.run(url, original.body, schema, method);
-        if (command !== original) return;
+        const key = await operation.run(url, original.body, schema, method, undefined, resumeKey);
+        if (command !== original) return key;
         if (key) original.key = key;
         settle();
+        return key;
     }
     async function confirm() {
         if (!active()) { clear(); return; }
