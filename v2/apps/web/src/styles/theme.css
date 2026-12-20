@@ -78,14 +78,12 @@ h2, h3 { font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1
 .workspace-body { display: flex; flex: 1; min-width: 0; }
 .workspace-sidebar { width: 220px; flex: 0 0 220px; background: var(--temple-surface); border-right: 1px solid var(--temple-line); }
 .workspace-content { flex: 1; min-width: 0; max-width: 1440px; width: 100%; margin: 0 auto; padding: 24px; }
-.navigation-toggle.el-button { display: none; width: 32px; padding: 4px; }
-.navigation-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .skip-link { position: fixed; top: 4px; left: 12px; transform: translateY(-150%); z-index: 3000; padding: 8px 16px; background: var(--temple-surface); border: 1px solid var(--temple-blue); }
 .skip-link:focus { transform: none; }
 .login-motto { margin-top: 24px; text-align: center; color: var(--temple-muted); font-size: 12px; }
 @media (min-width: 768px) and (max-width: 1199px) {
-  .workspace-sidebar { display: none; }
-  .navigation-toggle.el-button { display: inline-flex; }
+  .workspace-body { flex-direction: column; }
+  .workspace-sidebar { width: 100%; flex: none; border-right: 0; border-bottom: 1px solid var(--temple-line); }
 }
 @media (max-width: 767px) {
   .workspace-topbar { padding: 0 12px; gap: 8px; }

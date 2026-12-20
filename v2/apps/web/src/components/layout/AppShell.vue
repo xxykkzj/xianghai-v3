@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { ElDrawer } from 'element-plus';
 import { AccountConfigSchema } from '@hms/contracts';
 import { request } from '../../api';
 import { canVisit } from '../../route-access';
 import AccountWelcome from '../AccountWelcome.vue';
-import { activeItem, itemsForGroup, visibleGroups } from '../../navigation';
+import { activeItem, itemsForGroup, mobileItems, visibleGroups } from '../../navigation';
 import { useSession } from '../../stores/session';
 import SideNav from './SideNav.vue';
 import SectionTabs from './SectionTabs.vue';
@@ -16,36 +17,44 @@ const session = useSession();
 const router = useRouter();
 const route = useRoute();
 const development = import.meta.env.DEV;
-const navigationOpen = ref(false);
+const moreOpen = ref(false);
+const mobile = ref(false);
 const formalAccounts = ref(false);
-watch(() => session.session?.staff.id, async (id) => {
+watch(() => session.session?.staff.id, async (id, _previous, onCleanup) => {
   formalAccounts.value = false;
   if (!id) return;
+  let current = true;
+  onCleanup(() => { current = false; });
   try {
     const config = await request('/api/auth/password/config', AccountConfigSchema);
-    if (session.session?.staff.id === id) formalAccounts.value = config.configured;
-  } catch { formalAccounts.value = false; }
+    if (current) formalAccounts.value = config.configured;
+  } catch {
+    if (current) formalAccounts.value = false;
+  }
 }, { immediate: true });
 const groups = computed(() => visibleGroups(session.has, { accountsAvailable: formalAccounts.value }));
-const currentGroup = computed(() => {
-  const item = activeItem(route.path);
-  return groups.value.find(group => itemsForGroup(group).some(entry => entry.path === item?.path));
-});
+const primary = computed(() => mobileItems(groups.value));
+const moreGroup = computed(() => groups.value.find(group => group.key === 'more'));
+const activePath = computed(() => activeItem(route.path)?.path);
+const currentGroup = computed(() => groups.value.find(group => itemsForGroup(group).some(item => item.path === activePath.value)));
+const routeAllowed = computed(() => canVisit(route.path, session.has));
 watch(() => session.session, (value, previous) => {
   if (!value && previous) void router.replace('/login');
-  else if (value && previous && !canVisit(route.path, session.has)) void router.replace(value.roles.length ? '/forbidden' : '/');
-  navigationOpen.value = false;
+  else if (value && previous && !routeAllowed.value) void router.replace(value.roles.length ? '/forbidden' : '/');
+  moreOpen.value = false;
 });
-watch(() => route.path, () => { navigationOpen.value = false; });
-let middleScreen: MediaQueryList | undefined;
-function closeOutsideMiddleScreen() {
-  if (!middleScreen?.matches) navigationOpen.value = false;
+watch(() => route.fullPath, () => { moreOpen.value = false; });
+let mobileScreen: MediaQueryList | undefined;
+function updateMobileScreen() {
+  mobile.value = mobileScreen?.matches ?? false;
+  moreOpen.value = false;
 }
 onMounted(() => {
-  middleScreen = window.matchMedia('(min-width: 768px) and (max-width: 1199px)');
-  middleScreen.addEventListener('change', closeOutsideMiddleScreen);
+  mobileScreen = window.matchMedia('(max-width: 767px)');
+  mobileScreen.addEventListener('change', updateMobileScreen);
+  updateMobileScreen();
 });
-onBeforeUnmount(() => middleScreen?.removeEventListener('change', closeOutsideMiddleScreen));
+onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileScreen));
 </script>
 
 <template>
@@ -54,25 +63,24 @@ onBeforeUnmount(() => middleScreen?.removeEventListener('change', closeOutsideMi
     <div v-if="development" class="synthetic-banner">合成数据 · 本机开发</div>
     <header class="workspace-topbar">
       <div class="workspace-brand-group">
-        <el-button v-if="session.session" class="navigation-toggle" aria-label="打开工作导航" :aria-expanded="navigationOpen" @click="navigationOpen = true">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-        </el-button>
         <RouterLink class="brand" to="/" aria-label="香海禅寺客房工作台"><span class="brand-seal" aria-hidden="true">香</span><span>香海禅寺 · 客房</span></RouterLink>
       </div>
       <AccountMenu v-if="session.session" />
     </header>
     <div class="workspace-body">
-      <aside v-if="session.session" class="workspace-sidebar"><SideNav :groups="groups" /></aside>
+      <aside v-if="session.session" class="workspace-sidebar">
+        <SideNav :primary="primary" :current-group="currentGroup?.key" :active-path="activePath" :more-open="moreOpen" @open-more="moreOpen = true" />
+      </aside>
       <main id="main-content" class="workspace-content" tabindex="-1">
         <div id="account-outcome" />
-        <SectionTabs v-if="session.session && currentGroup" :group="currentGroup" />
-        <RouterView v-slot="{ Component, route: viewRoute }"><component :is="Component" :key="`${viewRoute.path}:${session.epoch}`" /></RouterView>
+        <SectionTabs v-if="session.session && currentGroup && currentGroup.key !== 'more'" :group="currentGroup" :active-path="activePath" />
+        <RouterView v-slot="{ Component, route: viewRoute }"><component :is="Component" v-if="routeAllowed" :key="`${viewRoute.path}:${session.epoch}`" /></RouterView>
       </main>
     </div>
     <AccountWelcome v-if="session.session" />
-    <MobileTabBar v-if="session.session" :groups="groups" :roles="session.roles" />
-    <el-drawer v-model="navigationOpen" title="工作导航" direction="ltr" size="min(320px, 100vw)" destroy-on-close>
-      <SideNav :groups="groups" @navigate="navigationOpen = false" />
-    </el-drawer>
+    <MobileTabBar v-if="session.session" :items="primary" :current-group="currentGroup?.key" :active-path="activePath" :more-open="moreOpen" @open-more="moreOpen = true" />
+    <ElDrawer v-if="session.session && moreGroup" v-model="moreOpen" title="更多" :direction="mobile ? 'btt' : 'ltr'" :size="mobile ? '78%' : 'min(360px, 100vw)'" append-to-body destroy-on-close>
+      <SideNav :more-group="moreGroup" :active-path="activePath" @navigate="moreOpen = false" />
+    </ElDrawer>
   </div>
 </template>

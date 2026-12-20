@@ -61,3 +61,21 @@ it('OPS-01 OPS-04 audit and operations pages require current audit capability', 
   for (const path of ['/audit', '/audit/person/00000000-0000-4000-8000-000000000001', '/operations']) expect(canVisit(path, cap => caps.includes(cap))).toBe(role === 'ADMIN');
  }
 });
+
+it('LED-05 入住历史和房卡地址按当前能力控制，允许岗位继续访问根工作区', () => {
+    for (const roles of [
+        ['ADMIN'], ['FRONT_DESK'], ['HOUSEKEEPING'], ['HOUSEKEEPING', 'FRONT_DESK'], [],
+    ] as const) {
+        const caps = capabilitiesForRoles([...roles]);
+        const has = (capability: (typeof caps)[number]) => caps.includes(capability);
+        const desk = caps.includes('reservations.read');
+        for (const path of ['/history', '/History/?q=synthetic#results', '/key-cards/', '/reservations/example', '/people/example']) {
+            expect(canVisit(path, has), path + roles.join(',')).toBe(desk);
+        }
+        expect(canVisit('/card-ledger/import/', has)).toBe(caps.includes('inventory.manage'));
+        expect(canVisit('/', has)).toBe(true);
+    }
+    expect(canVisit('/history', capability => capability === 'people.read')).toBe(false);
+    expect(canVisit('/history', capability => capability === 'reservations.read')).toBe(false);
+    expect(canVisit('/tasks/example', capability => capability === 'tasks.read')).toBe(true);
+});
