@@ -1,20 +1,26 @@
+# PR 默认只跑 check；加标签 ci:full 才跑 integration、e2e、unit-windows。合并到 main 后跑全量，连续合并只跑最新一次。
 name: v2
 on:
   push:
     branches: [main]
-    paths: ['v2/**', '.github/workflows/v2.yml']
+    paths-ignore: ['**/*.md']
   pull_request:
-    paths: ['v2/**', '.github/workflows/v2.yml']
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ['**/*.md']
+  schedule:
+    - cron: '0 19 * * *'
 
 concurrency:
-  # A shared group would also replace queued main pushes.
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  # Integration and e2e are slow; run them only when the change can affect them.
   changes:
+    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       v2: ${{ steps.filter.outputs.v2 }}
       integration: ${{ steps.filter.outputs.integration }}
@@ -63,7 +69,9 @@ jobs:
       - run: pnpm test
   unit-windows:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.v2 == 'true'
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+        (needs.changes.result == 'success' && needs.changes.outputs.v2 == 'true')) }}
     runs-on: windows-latest
     defaults: { run: { working-directory: v2 } }
     steps:
@@ -76,7 +84,9 @@ jobs:
       - run: pnpm test
   integration:
     needs: changes
-    if: needs.changes.outputs.integration == 'true'
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+        (needs.changes.result == 'success' && needs.changes.outputs.integration == 'true')) }}
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: v2 } }
     steps:
@@ -89,7 +99,9 @@ jobs:
       - run: pnpm test:integration
   e2e:
     needs: changes
-    if: needs.changes.outputs.e2e == 'true'
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+        (needs.changes.result == 'success' && needs.changes.outputs.e2e == 'true')) }}
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: v2 } }
     steps:
