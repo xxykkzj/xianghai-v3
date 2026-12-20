@@ -2,10 +2,11 @@
 import PageHeader from '../components/ui/PageHeader.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { BuildingsResponseSchema, FloorsResponseSchema, FloorRoomsResponseSchema, RoomResponseSchema, type RoomSummarySchema } from '@hms/contracts';
+import { BuildingsResponseSchema, FloorsResponseSchema, RoomResponseSchema, type RoomSummarySchema } from '@hms/contracts';
 import { request, toFailure, type RequestFailure } from '../api';
 import { useSession } from '../stores/session';
 import { genderLabels, todayInShanghai } from '../inventory/presentation';
+import { useFloorRefresh } from '../inventory/floor-refresh';
 import OutcomeNotice from '../components/OutcomeNotice.vue';
 import FloorPlan from '../components/FloorPlan.vue';
 import RoomState from '../components/RoomState.vue';
@@ -16,15 +17,15 @@ const session = useSession();
 const buildings = ref<ReturnType<typeof BuildingsResponseSchema.parse>['buildings']>([]);
 const floors = ref<ReturnType<typeof FloorsResponseSchema.parse>['floors']>([]);
 const buildingId = ref(''); const floorId = ref(''); const businessDate = ref(todayInShanghai());
-const floorData = shallowRef<ReturnType<typeof FloorRoomsResponseSchema.parse> | null>(null);
+const { floorData, floorProblem, loading, updatedTime, loadFloor, resetFloor, startAutoRefresh } = useFloorRefresh(floorId, businessDate, session.refresh);
 const selected = shallowRef<Summary | null>(null);
 const detail = shallowRef<ReturnType<typeof RoomResponseSchema.parse>['room'] | null>(null);
 const problem = shallowRef<RequestFailure | null>(null); const detailProblem = shallowRef<RequestFailure | null>(null);
 const drawer = ref<HTMLElement | null>(null);
 let previousFocus: HTMLElement | null = null;
-const loading = ref(false); const detailLoading = ref(false);
-let floorSequence = 0; let detailSequence = 0; let buildingSequence = 0;
-let floorController: AbortController | null = null; let detailController: AbortController | null = null;
+const detailLoading = ref(false);
+let detailSequence = 0; let buildingSequence = 0;
+let detailController: AbortController | null = null;
 const currentRoom = computed(() => detail.value ?? selected.value);
 
 async function loadBuildings() {
@@ -35,8 +36,7 @@ async function loadBuildings() {
 }
 async function loadFloors() {
   const sequence = ++buildingSequence;
-  closeDetail(); floorId.value = ''; floors.value = []; floorData.value = null;
-  ++floorSequence; floorController?.abort();
+  closeDetail(); floorId.value = ''; floors.value = []; resetFloor();
   if (!buildingId.value) return;
   problem.value = null;
   try {
@@ -45,22 +45,6 @@ async function loadFloors() {
     floors.value = response.floors.filter((item) => !item.archived);
     floorId.value = floors.value[0]?.id ?? '';
   } catch (error: unknown) { if (sequence === buildingSequence) problem.value = toFailure(error); }
-}
-async function loadFloor() {
-  const id = floorId.value; const date = businessDate.value; const sequence = ++floorSequence;
-  floorController?.abort(); floorController = new AbortController();
-  floorData.value = null; closeDetail(); problem.value = null;
-  if (!id || !date) { loading.value = false; return; }
-  loading.value = true;
-  try {
-    const response = await request(`/api/floors/${id}/rooms?date=${encodeURIComponent(date)}`, FloorRoomsResponseSchema, { signal: floorController.signal });
-    if (sequence !== floorSequence || id !== floorId.value || date !== businessDate.value) return;
-    floorData.value = response;
-  } catch (error: unknown) {
-    if (sequence !== floorSequence) return;
-    problem.value = toFailure(error);
-    if (problem.value.httpStatus === 401 || problem.value.httpStatus === 403) await session.refresh();
-  } finally { if (sequence === floorSequence) loading.value = false; }
 }
 async function openDetail(room: Summary) {
   const sequence = ++detailSequence;
@@ -89,25 +73,26 @@ function trapFocus(event: KeyboardEvent) {
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
 }
 async function refreshAfterClosure() {
-  const id = selected.value?.id; const floor = floorId.value; const date = businessDate.value;
-  const sequence = ++floorSequence;
-  floorController?.abort(); floorController = new AbortController();
-  try {
-    const response = await request(`/api/floors/${floor}/rooms?date=${encodeURIComponent(date)}`, FloorRoomsResponseSchema, { signal: floorController.signal });
-    if (sequence !== floorSequence || floor !== floorId.value || date !== businessDate.value) return;
-    floorData.value = response;
-    const room = response.rooms.find((item) => item.id === id);
-    if (room && selected.value?.id === id) await openDetail(room);
-  } catch (error: unknown) { if (sequence === floorSequence) detailProblem.value = toFailure(error); }
+  const id = selected.value?.id;
+  const sequence = detailSequence;
+  const response = await loadFloor();
+  if (sequence !== detailSequence) return;
+  if (!response) {
+    if (floorProblem.value) detailProblem.value = floorProblem.value;
+    return;
+  }
+  const room = response.rooms.find((item) => item.id === id);
+  if (room) await openDetail(room);
 }
 watch(selected, async (value, previous) => {
   document.body.style.overflow = value ? 'hidden' : '';
   if (value && !previous) { await nextTick(); drawer.value?.focus(); }
 });
 watch(buildingId, loadFloors);
-watch([floorId, businessDate], loadFloor);
+watch([floorId, businessDate], closeDetail);
+onMounted(startAutoRefresh);
 onMounted(loadBuildings);
-onBeforeUnmount(() => { ++floorSequence; ++buildingSequence; closeDetail(); floorController?.abort(); document.body.style.overflow = ''; });
+onBeforeUnmount(() => { ++buildingSequence; closeDetail(); document.body.style.overflow = ''; });
 </script>
 <template>
   <section class="rooms-view">
@@ -119,13 +104,16 @@ onBeforeUnmount(() => { ++floorSequence; ++buildingSequence; closeDetail(); floo
       <label>业务日期<input v-model="businessDate" type="date" aria-label="业务日期" /></label>
     </div>
     <OutcomeNotice v-if="problem" :failure="problem" />
-    <p v-if="loading" role="status" class="muted">正在读取当前楼层…</p>
+    <OutcomeNotice v-else-if="floorProblem && !floorData" :failure="floorProblem" />
+    <p v-if="loading && !floorData" role="status" class="muted">正在读取当前楼层…</p>
     <template v-if="floorData">
+      <p class="muted">更新于 {{ updatedTime }}</p>
+      <p v-if="floorProblem" class="verification-note" role="status">刷新失败，显示的是 {{ updatedTime.slice(0, 5) }} 的状态</p>
       <div class="floor-summary"><h2 data-testid="current-floor">{{ buildings.find((building) => building.id === buildingId)?.name }} · {{ floorData.floor.name }}</h2><p data-testid="floor-totals">{{ floorData.totals.rooms }} 间客房 · {{ floorData.totals.beds }} 张床 · {{ floorData.totals.utilityRooms }} 间非客房</p></div>
       <div class="room-legend" aria-label="房态图例"><span>可入住</span><span>已预留</span><span>已入住</span><span>待清扫</span><span>已停用</span><span>待核对</span></div>
       <FloorPlan :key="floorData.floor.id" :floor="floorData.floor" :rooms="floorData.rooms" @select="openDetail" />
     </template>
-    <EmptyState v-else-if="!loading && !problem" text="请选择已维护的楼栋与楼层。" />
+    <EmptyState v-else-if="!loading && !problem && !floorProblem" text="请选择已维护的楼栋与楼层。" />
     <div v-if="selected" class="drawer-backdrop" @click.self="closeDetail">
       <section ref="drawer" tabindex="-1" class="room-drawer" role="dialog" aria-modal="true" :aria-label="`房间 ${selected.number}`" @keydown="trapFocus">
         <div class="page-heading"><h2>房间 {{ selected.number }}</h2><el-button @click="closeDetail">关闭详情</el-button></div>
