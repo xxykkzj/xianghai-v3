@@ -5,8 +5,9 @@ export const typeLabels={CLEANING:'清扫',MAINTENANCE:'维修',INSPECTION:'巡�
 export const statusLabels={PENDING:'待处理',IN_PROGRESS:'进行中',DONE:'已完成',CANCELLED:'已取消'} as const;
 export function viewTask(task:TaskSummary){return {...task,typeLabel:typeLabels[task.type],statusLabel:statusLabels[task.status],canClaim:task.allowedActions.includes('CLAIM'),canStart:task.allowedActions.includes('START'),canComplete:task.type!=='MAINTENANCE'&&task.allowedActions.includes('COMPLETE')};}
 
+const taskStoragePrefix=(principal:string)=>`hms:mini:task:${principal}:`;
 function taskOperation(api:MiniClient,taskId:string,principal:string,accept:(body:unknown)=>void,changed:()=>void):NativeOperation{
- return new NativeOperation(api,`hms:mini:task:${principal}:${taskId}`,key=>`/api/mini/tasks/${taskId}/operations/${key}`,TaskOperationReceiptSchema,accept,changed,`/api/mini/tasks/${taskId}/complete`);
+ return new NativeOperation(api,taskStoragePrefix(principal)+taskId,key=>`/api/mini/tasks/${taskId}/operations/${key}`,TaskOperationReceiptSchema,accept,changed,`/api/mini/tasks/${taskId}/complete`);
 }
 
 function completeTask(operation:NativeOperation,task:TaskSummary):Promise<void>{
@@ -80,15 +81,47 @@ export class NativeTasks {
   }
  }
 
- async complete(taskId:string,principal:string):Promise<void>{
-  const task=this.tasks.find(item=>item.id===taskId);
-  if(task?.type!=='CLEANING'||!task.allowedActions.includes('COMPLETE')||this.completion?.blocked)return;
-  this.completion=taskOperation(this.api,taskId,principal,()=>{
+ private openCompletion(taskId:string,principal:string):NativeOperation{
+  this.completion?.dispose();
+  this.completion=taskOperation(this.api,taskId,principal,body=>{
+   const {task}=TaskResponseSchema.parse(body,nativeParseOptions);
+   if(task.id!==taskId)throw new MiniFailure('unknown','RESPONSE_UNRECOGNIZED','无法确认该任务的处理结果，请核对原操作。');
+   if(task.status!=='DONE'){
+    this.tasks=this.tasks.map(item=>item.id===taskId?task:item);
+    return;
+   }
    this.completedIds.add(taskId);
    this.tasks=this.tasks.filter(item=>item.id!==taskId);
   },this.changed);
-  if(this.completion.blocked){this.changed();return;}
-  await completeTask(this.completion,task);
+  return this.completion;
+ }
+
+ async restoreCompletion(principal:string,readKeys:()=>readonly string[]):Promise<boolean>{
+  if(!this.completion?.blocked){
+   const prefix=taskStoragePrefix(principal);
+   let taskId: string|undefined;
+   try{
+    // A successful completion can already be absent from the pending-task list.
+    const key=readKeys().find(value=>value.startsWith(prefix)&&/^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value.slice(prefix.length)));
+    taskId=key?.slice(prefix.length);
+   }catch{
+    this.clearAccess(new MiniFailure('rejected','RECOVERY_UNAVAILABLE','无法读取本机核对编号，请联系管理员。'));
+    return false;
+   }
+   if(!taskId)return true;
+   this.openCompletion(taskId,principal);
+  }
+  this.changed();
+  await this.completion?.reconcile();
+  return true;
+ }
+
+ async complete(taskId:string,principal:string):Promise<void>{
+  const task=this.tasks.find(item=>item.id===taskId);
+  if(task?.type!=='CLEANING'||!task.allowedActions.includes('COMPLETE')||this.completion?.blocked)return;
+  const operation=this.openCompletion(taskId,principal);
+  if(operation.blocked){this.changed();return;}
+  await completeTask(operation,task);
  }
 
  private clear():void{
