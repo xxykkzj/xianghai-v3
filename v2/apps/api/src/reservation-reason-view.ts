@@ -1,6 +1,6 @@
 import type { JsonValue } from '@hms/db';
 import { protectedStayReasonText } from './stay-reasons.js';
-const systemReasons=new Set(['前台登记退房','整房退房时结束未到安排',protectedStayReasonText]);
+const systemReasons=new Set(['前台登记退房','整房退房时结束未到安排','超过已配置的未到判定时间',protectedStayReasonText]);
 export const historicalReleaseReasonText='该操作理由不在普通页面显示，请按住宿记录受控核对。';
 export function safeReleaseReason(reason:string|null):string|null{return reason===null?null:systemReasons.has(reason)?reason:historicalReleaseReasonText;}
 function object(value:JsonValue|undefined):value is Record<string,JsonValue>{return value!==null&&typeof value==='object'&&!Array.isArray(value);}

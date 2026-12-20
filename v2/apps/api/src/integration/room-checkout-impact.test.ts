@@ -40,16 +40,17 @@ const confirmation=(impact:Impact)=>({snapshot:impact.snapshot,confirmed:true});
 async function unbound(f:Awaited<ReturnType<typeof arrived>>,d:Awaited<ReturnType<typeof device>>){const id=randomUUID();await handle.db.insertInto('device_command').values({id,desk_id:d.desk.id,target_device_id:d.device.id,actor_id:actor,room_id:f.room,room_stay_id:f.stay,key_card_id:null,kind:'ISSUE',state:'UNKNOWN',claimed_at:sql<Date>`statement_timestamp()`,unknown_after:sql<Date>`statement_timestamp()+interval '360 seconds'`,payload:{kind:'ISSUE',lockCode:f.room,amount:1,issueKind:'COPY',validFrom:`${day(-1)}T00:00:00+08:00`,validUntil:`${day(3)}T12:00:00+08:00`},context:{}}).execute();await recordDeviceCommandResult(handle.db,d.authorization,id,randomUUID(),{kind:'ISSUE',outcome:'UNKNOWN',errorCode:'NETWORK_TIMEOUT',cards:[{chipSerial:randomUUID(),validFrom:`${day(-1)}T00:00:00+08:00`,validUntil:`${day(3)}T12:00:00+08:00`}]});return id;}
 describe('LED-02 KEY-09 台账与整房注销', () => {
  const batch = { recipientName: '合成领卡人', cardCount: 3, purpose: 'GUEST', expiresOn: day(1) };
- async function register(roomId: string, action: 'create' | 'add') {
-  const input = { rooms: [{ roomId }], registerOnly: true, manualFallback: true };
-  if (action === 'create') return write('/card-batches', { ...batch, ...input });
-  const created = CardBatchResponseSchema.parse((await write('/card-batches', batch)).json()).batch;
+ async function register(roomId: string, action: 'create' | 'add', expired = false) {
+  const data = expired ? { ...batch, expiresOn: day(-1), occurredAt: day(-3) + 'T12:00:00+08:00' } : batch;
+  const input = { rooms: [{ roomId }], ...(!expired ? { registerOnly: true, manualFallback: true } : {}) };
+  if (action === 'create') return write('/card-batches', { ...data, ...input });
+  const created = CardBatchResponseSchema.parse((await write('/card-batches', data)).json()).batch;
   return app.app.inject({ method: 'PATCH', url: '/api/card-batches/' + created.id + '/rooms',
    headers: { origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() },
    payload: { action, ...input } });
  }
 
- it.each(['create', 'add'] as const)('%s 只登记取消未领取的整房注销', async action => {
+ it.each(['create', 'add'] as const)('%s 只登记不取消排队注销，领取时仍核对有效人工卡', async action => {
   const f = await arrived(), d = await device(f.building);
   await leave(f, undefined, d.desk.id);
   const queued = (await intents(f.room))[0]!;
@@ -57,21 +58,56 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
   const result = await register(f.room, action);
   expect(result.statusCode, result.body).toBe(action === 'create' ? 201 : 200);
   expect(result.json()).toMatchObject({ batch: { needsReview: true, rooms: [{ stayId: null }] } });
-  expect((await intents(f.room))[0]).toMatchObject({ id: queued.id, state: 'CANCELLED' });
+  expect((await intents(f.room))[0]).toMatchObject({ id: queued.id, state: 'PENDING' });
   expect((await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command).toBeNull();
+  expect((await intents(f.room))[0]).toMatchObject({ id: queued.id, state: 'CANCELLED' });
   expect(await handle.db.selectFrom('device_command').select(['state', 'business_error'])
-   .where('id', '=', queued.commandId!).executeTakeFirst()).toEqual({ state: 'FAILED', business_error: 'COMMAND_TARGET_CHANGED' });
+   .where('id', '=', queued.commandId!).executeTakeFirst()).toEqual({ state: 'FAILED', business_error: 'ROOM_CHECKOUT_CONFIRMATION_STALE' });
  });
 
- it.each(['create', 'add'] as const)('%s 只登记不能绕过已领取的整房注销', async action => {
+ it.each(['create', 'add'] as const)('%s 只登记不受已领取的整房注销阻止', async action => {
   const f = await arrived(), d = await device(f.building);
   await leave(f, undefined, d.desk.id);
   expect((await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command?.id)
    .toBe((await intents(f.room))[0]!.commandId);
   const result = await register(f.room, action);
-  expect(result.statusCode).toBe(409);
-  expect(result.json()).toMatchObject({ code: 'ROOM_DEVICE_EXECUTION_BLOCKED' });
-  expect(await handle.db.selectFrom('card_batch_room').select('id').where('room_id', '=', f.room).execute()).toEqual([]);
+  expect(result.statusCode, result.body).toBe(action === 'create' ? 201 : 200);
+  expect(result.json()).toMatchObject({ batch: { needsReview: true, rooms: [{ stayId: null }] } });
+  expect((await intents(f.room))[0]!.state).toBe('CLAIMED');
+ });
+
+ it.each(['create', 'add'] as const)('%s 过期补登记不影响今天排队或已领取的整房注销', async action => {
+  const f = await arrived(), d = await device(f.building);
+  await leave(f, undefined, d.desk.id);
+  const queued = (await intents(f.room))[0]!;
+  expect(queued.state).toBe('PENDING');
+  for (const state of ['PENDING', 'CLAIMED']) {
+   const result = await register(f.room, action, true);
+   expect(result.statusCode, result.body).toBe(action === 'create' ? 201 : 200);
+   expect(result.json()).toMatchObject({ batch: { status: 'overdue', needsReview: true, rooms: [{ stayId: null }] } });
+   expect((await intents(f.room))[0]).toMatchObject({ id: queued.id, commandId: queued.commandId, state });
+   if (state === 'PENDING') {
+    expect((await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command?.id).toBe(queued.commandId);
+   }
+  }
+ });
+
+ it('LED-07 关联同房的未到期导入记录不改变退房核对快照和命令领取', async () => {
+  const f = await arrived(), d = await device(f.building);
+  await leave(f, undefined, d.desk.id);
+  const queued = (await intents(f.room))[0]!;
+  expect(queued.state).toBe('PENDING');
+  const preview = async () => RoomCheckoutPreviewSchema.parse((await read('/rooms/' + f.room + '/lock-checkout-preview')).json());
+  const before = await preview();
+  const id = randomUUID();
+  await handle.db.insertInto('card_batch').values({
+   id, source: 'IMPORT', import_fingerprint: digest(id), imported_issuer_name: '合成制卡人',
+   recipient_name: batch.recipientName, headcount: null, card_count: batch.cardCount, purpose: 'GUEST',
+   expires_on: day(1), team_name: '', remarks: '', issued_by: actor, returned_count: 0,
+  }).execute();
+  await handle.db.insertInto('card_batch_room').values({ id: randomUUID(), batch_id: id, room_id: f.room, stay_id: null }).execute();
+  expect((await preview()).impact).toEqual(before.impact);
+  expect((await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command?.id).toBe(queued.commandId);
  });
 
  it('未收批次需确认，部分收回后领取命令时重新核对，已注销不再提示', async () => {
