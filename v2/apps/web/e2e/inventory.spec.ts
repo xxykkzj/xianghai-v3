@@ -375,7 +375,7 @@ test('KEY-01 T19：补齐跨楼层的门锁代号后可切换设备模式', asyn
   await expect(roomCheck).toContainText('未填门锁代号的客房 1 间（201）');
   await expect(roomCheck).toContainText('暂无启用且在线的桌位覆盖本楼栋。');
   await expect(saveBuilding).toBeDisabled();
-  await page.screenshot({ path: `.runtime/ui-shots/inventory-device-mode-before-${info.project.name}.png`, fullPage: true });
+  await page.screenshot({ path: info.outputPath('shots', 'inventory-device-mode-before.png'), fullPage: true });
 
   await floors.selectOption(secondFloor.id);
   await page.getByLabel('管理房间').selectOption(secondRoom.id);
@@ -399,7 +399,7 @@ test('KEY-01 T19：补齐跨楼层的门锁代号后可切换设备模式', asyn
   await expect(saveBuilding).toBeEnabled();
   await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible();
   await expect(mode).toHaveValue('DEVICE');
-  await page.screenshot({ path: `.runtime/ui-shots/inventory-device-mode-after-${info.project.name}.png`, fullPage: true });
+  await page.screenshot({ path: info.outputPath('shots', 'inventory-device-mode-after.png'), fullPage: true });
 
   await post(`/rooms/${firstRoom.id}/archive`, { expectedVersion: firstRoom.version });
   await post(`/rooms/${secondRoom.id}/archive`, { expectedVersion: updatedRoom.version });
