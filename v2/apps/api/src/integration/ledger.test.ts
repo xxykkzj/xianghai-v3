@@ -496,3 +496,32 @@ it('KEY-02 逐卡登记也拒绝其他批次未收完的卡面号', async () => 
   expect(result.json()).toMatchObject({ code: 'CARD_IDENTITY_CONFLICT', details: { batchId: owner.id } });
 });
 
+
+it.each(['seal-first', 'confirm-first'] as const)('T11 台账确认回执恢复顺序 %s', async order => {
+  const target = await room();
+  await create({ ...input(target), registerOnly: true });
+  const data = input(target), key = randomUUID();
+  const warning = await write(data, '', key);
+  expect(warning.statusCode).toBe(409);
+  expect(warning.json()).toMatchObject({ code: 'CARD_RISK_CONFIRMATION_REQUIRED' });
+  const snapshot = warning.json<{ details: { cardRisk: { snapshot: string } } }>().details.cardRisk.snapshot;
+  const confirmed = { ...data, confirmCardRisk: { snapshot, confirmed: true } };
+  const seal = () => app.app.inject({
+    method: 'POST', url: '/api/reservation-operations/' + key + '/abandon-card',
+    headers: { origin, ...front, 'idempotency-key': key }, payload: {},
+  });
+
+  if (order === 'confirm-first') {
+    const saved = await write(confirmed, '', key);
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect((await seal()).json()).toEqual({ state: 'COMPLETED', status: 201, body: saved.json() });
+  } else {
+    expect((await seal()).json()).toMatchObject({
+      state: 'COMPLETED', status: 409, body: { code: 'OPERATION_ABANDONED' },
+    });
+    const late = await write(confirmed, '', key);
+    expect(late.statusCode).toBe(409);
+    expect(late.json()).toMatchObject({ code: 'OPERATION_ABANDONED' });
+    expect((await list({ q: data.recipientName, status: 'all' })).total).toBe(0);
+  }
+});

@@ -28,6 +28,7 @@ const columns: DataTableColumn[] = [
 const states: Record<KeyCard['state'], StatusToken> = { ISSUED: 'held', RETURNED: 'available', REVOKED: 'closed', LOST: 'verify' };
 const route = useRoute(); const cards = shallowRef<KeyCard[]>([]); const loading = ref(false); const failure = shallowRef<RequestFailure | null>(null);
 const pendingOnly = ref(!route.query['stay']); const search = ref(''); const selected = shallowRef<{ card: KeyCard; action: Action } | null>(null);
+const fromLedger = computed(() => route.query['ledger'] === '1' && typeof route.query['stay'] === 'string');
 const confirmed = ref(false); const reason = ref(''); const printedCardNumber = ref(''); const backfill = ref(false); const occurredAt = ref(''); const backfillReason = ref('');
 const labels = { ISSUED: '已发', RETURNED: '已收回', REVOKED: '已注销', LOST: '遗失' };
 const actionLabels = { RETURN: '登记已收卡', VOID: '登记已注销', LOST: '登记遗失', PRINTED_NUMBER: '补填卡面号' };
@@ -78,7 +79,12 @@ async function submit() {
     failure.value = error instanceof RequestFailure ? error : new RequestFailure('rejected', 'VALIDATION_ERROR', selected.value?.action === 'PRINTED_NUMBER' ? '请核对卡面印刷号码（1–6 位数字或 NO.000031）及补填原因，尚未提交。' : '请核对线下处理确认、原因和北京时间，尚未提交房卡登记。');
   }
 }
-watch(() => route.query['stay'], () => { pendingOnly.value = !route.query['stay']; void load(); });
+watch(() => route.query['stay'], stay => {
+  cards.value = [];
+  selected.value = null;
+  if (pendingOnly.value === !stay) void load();
+  else pendingOnly.value = !stay;
+});
 watch(pendingOnly, load);
 onMounted(async () => {
   await operation.reconcileOnOpen();
@@ -90,6 +96,7 @@ onBeforeUnmount(() => { alive = false; ++sequence; controller?.abort(); });
   <section>
     <PageHeader title="房卡清单" description="逐张核对原卡并登记线下处理，避免批量注销。" help="退房后的原卡仍保留在这里，逐张核对并记录线下处理；不按房号批量注销其他住宿段的卡。卡面印刷号码与设备返回的芯片序列号分开记录，不能互相替代。旧记录号的类型未确认，不推断为其中任何一种。"><template #actions><el-button :loading="loading" @click="load">刷新房卡清单</el-button></template></PageHeader>
     <ProtectedOperationNotice :operation="operation" /><OutcomeNotice v-if="failure" :failure="failure" />
+    <p v-if="fromLedger" class="muted">当前范围为批次关联住宿段中已有的单卡。<RouterLink to="/">返回房卡汇总</RouterLink></p>
     <el-form :inline="true" class="key-card-filters"><el-form-item><label class="checkbox-label"><input v-model="pendingOnly" type="checkbox" />只看待收回</label></el-form-item><el-form-item><label>房间或卡号<input v-model="search" /></label></el-form-item><el-form-item v-if="route.query['stay']"><RouterLink to="/key-cards">查看全部房卡</RouterLink></el-form-item></el-form>
     <section v-if="selected" class="stay-action-panel card-actions">
       <div class="roster-heading"><h2>{{ actionLabels[selected.action] }} · {{ cardIdentityLabel(selected.card) }}</h2><el-button :disabled="operation.blocked.value" @click="selected = null">关闭房卡办理</el-button></div>
