@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { EditCardBatchRoomsSchema, type CardBatch, type CreateCardBatch, type EditCardBatchRooms } from '@hms/contracts';
-import { purposeLabels, roomLabel } from '../../ledger/form';
+import { purposeLabels, roomLabel, roomOccupancyLabel } from '../../ledger/form';
 import { batchBadges, headcountLabel, remainingCards } from '../../ledger/status';
 import { displayInstant } from '../../stays/time';
 import CardBatchRooms from './CardBatchRooms.vue';
@@ -73,8 +73,9 @@ function save(registerOnly = false) {
     <p v-if="!batch.rooms.length" class="muted">暂无房间。</p>
     <p v-if="batch.needsReview" class="verification-note">请核对批次登记与实际住宿安排。</p>
     <ul v-if="batch.rooms.length" class="ledger-fields ledger-room-links">
-      <li v-for="room in batch.rooms" :key="room.linkId">
+      <li v-for="room in batch.rooms" :key="room.linkId" :class="{ muted: room.departed }">
         <strong>{{ roomLabel(room) }}</strong>
+        <span v-if="roomOccupancyLabel(room)">{{ roomOccupancyLabel(room) }}</span>
         <template v-if="room.stayId && room.reservationId">
           <RouterLink :to="`/reservations/${room.reservationId}#stay-${room.stayId}`">住宿段</RouterLink>
           <RouterLink :to="{ path: '/key-cards', query: { stay: room.stayId, ledger: '1' } }">查已有单卡</RouterLink>

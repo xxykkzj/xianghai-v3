@@ -35,3 +35,15 @@ it('有房间时优先显示房间，保留人数及并存的批次标记，逾�
   for (const badge of ['逾期', '部分收回', '待核对', '导入']) expect(html).toContain(`>${badge}</span>`);
   expect(html).not.toContain('ledger-row-collect');
 });
+
+it('手机批次标注在住和已离店，已离店房间置灰', async () => {
+  const linked = { roomNumber: '101', stayId: id, reservationId: id, gender: null };
+  const otherId = '00000000-0000-4000-8000-000000000002';
+  const rooms = [
+    { ...linked, linkId: id, roomId: id, buildingName: '合成东楼', canDepart: false, departed: true },
+    { ...linked, linkId: otherId, roomId: otherId, buildingName: '合成西楼', canDepart: true, departed: false },
+  ];
+  const html = await renderToString(h(CardLedgerRow, { batch: { ...batch, rooms }, canManage: true, writeBlocked: false }));
+  expect(html).toContain('<span class="muted">合成东楼/101（已离店）</span>');
+  expect(html).toContain('>合成西楼/101（在住）</span>');
+});

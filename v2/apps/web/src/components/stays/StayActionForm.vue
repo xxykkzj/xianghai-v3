@@ -7,6 +7,7 @@ import { shanghaiInputToInstant } from '../../stays/time';
 import { emptyManualCard, manualCardPayload } from '../../stays/card-form';
 import { cardIdentityLabel } from '../../stays/card-identity';
 import { roomCardsToClear } from '../../stays/room-card-clearance';
+import { roomLabel } from '../../ledger/form';
 import OutcomeNotice from '../OutcomeNotice.vue';
 import OccurrenceFields from './OccurrenceFields.vue';
 import ManualCardsEditor from './ManualCardsEditor.vue';
@@ -98,7 +99,7 @@ onBeforeUnmount(() => { ++sequence; });
     <p>{{ stay.during.from }} 至 {{ stay.during.to }} · {{ reservation.mode === 'ROOM_BLOCK' ? '团队按房，人数未登记' : '按人安排' }}</p>
     <OutcomeNotice v-if="failure" :failure="failure" />
     <fieldset v-if="clearance" :disabled="disabled || checking" class="verification-note">
-      <legend>{{ stay.roomNumber }} · 未收 {{ clearance.outstanding }} 张</legend>
+      <legend>{{ roomLabel(clearance) }} · 未收 {{ clearance.outstanding }} 张</legend>
       <label class="checkbox-label"><input v-model="roomCardsCleared" type="checkbox" />已收回该房卡或已在必达按房退房</label>
     </fieldset>
     <p v-if="missingOldCards" class="verification-note">原住宿仍有未收回或遗失卡。换房不会使这些实体卡失效，原卡在真实有效期内仍可能开门，换房后须继续收回或核对处理。<RouterLink :to="`/key-cards?stay=${stay.id}`">前往原房卡清单</RouterLink></p>

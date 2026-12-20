@@ -248,6 +248,53 @@ test('LED-04 收卡并选择一间离店，所选房间生成一条清扫任务'
   expect(TaskPageSchema.parse(await tasks.json()).tasks).toMatchObject([{ room: { id: first.roomId }, status: 'PENDING' }]);
 });
 
+test('R04-8 两间同号房先离店一间，再收卡时列出剩下的楼栋和房号', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await reportLogin(page);
+  const first = await createRoom(page, '离店东楼', '101');
+  const second = await createRoom(page, '留住西楼', '101');
+  const batch = await createBatch(page, unique('分次收卡离店'), {
+    rooms: [{ roomId: first.roomId }, { roomId: second.roomId }],
+  });
+  const departed = batch.rooms.find(room => room.roomId === first.roomId)!;
+  await reportWrite(page, ledgerPath + '/' + batch.id + '/returns', {
+    count: 1, expectedReturnedCount: batch.returnedCount, confirmDeparture: true,
+    departureLinkIds: [departed.linkId], expectedStayVersions: { [departed.stayId!]: departed.stayVersion },
+  });
+  await findBatch(page, batch.recipientName);
+  const row = batchRow(page, batch.id);
+  await expect(row.getByText(first.label + '（已离店）', { exact: true })).toHaveClass(/\bmuted\b/);
+  await expect(row.getByText(second.label + '（在住）', { exact: true })).toBeVisible();
+  await row.getByRole('button', { name: '详情', exact: true }).click();
+  const detail = page.getByRole('dialog', { name: '批次详情' });
+  const departedItem = detail.getByRole('listitem').filter({ hasText: first.label });
+  await expect(departedItem.getByText('已离店', { exact: true })).toBeVisible();
+  await expect(departedItem).toHaveClass(/\bmuted\b/);
+  await expect(detail.getByRole('listitem').filter({ hasText: second.label }).getByText('在住', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(detail).toBeHidden();
+
+  await row.getByRole('button', { name: '收回', exact: true }).click();
+  const collect = page.getByRole('dialog', { name: '收回房卡' });
+  await collect.getByRole('checkbox', { name: '同时办理离店' }).check();
+  const rooms = collect.getByRole('group', { name: '本次离店房间' });
+  const remaining = rooms.getByRole('checkbox', { name: second.label, exact: true });
+  await expect(rooms.getByRole('checkbox')).toHaveCount(1);
+  await expect(remaining).toBeChecked();
+  const confirm = collect.getByRole('button', { name: '确认收回并离店' });
+  await remaining.uncheck();
+  await expect(confirm).toBeDisabled();
+  await remaining.check();
+  await page.screenshot({ path: test.info().outputPath('shots', 'card-return-last-departure-room.png') });
+  await confirm.click();
+  await expect(collect).toBeHidden();
+  const [updated] = await batches(page, batch.recipientName);
+  expect(updated).toMatchObject({ returnedCount: batch.cardCount, rooms: expect.arrayContaining([
+    expect.objectContaining({ roomId: first.roomId, departed: true }),
+    expect.objectContaining({ roomId: second.roomId, departed: true }),
+  ]) });
+});
+
 test('LED-02 房间冲突可只登记待核对，随后补加、移除误录房间', async ({ page }) => {
   await reportLogin(page);
   const occupied = await createRoom(page, '已住房楼', '101');

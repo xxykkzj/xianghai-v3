@@ -108,6 +108,7 @@ export const CardBatchSchema = z.strictObject({
     linkId: IdSchema, roomId: IdSchema, roomNumber: z.string(), buildingName: z.string(),
     stayId: IdSchema.nullable(), reservationId: IdSchema.nullable(), gender: PersonGenderSchema.nullable(),
     canDepart: z.boolean().optional(),
+    departed: z.boolean().optional(),
     stayVersion: count.nullable().optional(),
   })),
 });

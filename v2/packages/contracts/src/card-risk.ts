@@ -5,7 +5,10 @@ const Instant = z.iso.datetime({ offset: true });
 export const ConfirmRoomCardsClearedSchema = z.literal(true).optional()
   .describe('已确认这间房的卡已收回或已在必达按房退房。');
 export const RoomCardClearanceDetailsSchema = z.object({
-  batches: z.array(z.object({ stayId: IdSchema, roomId: IdSchema, roomNumber: z.string(), outstanding: z.int32().positive() })).min(1),
+  batches: z.array(z.object({
+    stayId: IdSchema, roomId: IdSchema, roomNumber: z.string(), buildingName: z.string().optional(),
+    outstanding: z.int32().positive(),
+  })).min(1),
 });
 
 export function roomCardClearanceIntent(input: unknown): { intent: unknown; confirmed: boolean } {
