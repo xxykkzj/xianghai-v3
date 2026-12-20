@@ -16,7 +16,7 @@ import { persistMembers } from './reservation-people.js';
 import { reservationView, memberFacts } from './reservation-read.js';
 import { lockReservation, requireCardsReturned } from './reservation-locks.js';
 import { releaseStay } from './reservation-allocation.js';
-async function insertReservationRecord(db: ReservationTransaction, runtime: Runtime, actorId: string | null, payload: ProtectedDraftPayload) {
+export async function insertReservationRecord(db: ReservationTransaction, runtime: Runtime, actorId: string | null, payload: ProtectedDraftPayload) {
   requirePersonalData(runtime);
   const id = randomUUID();
   await db.insertInto('reservation').values({ id, reference: 'XH-' + id, source: payload.source, mode: payload.mode, during: pgRange(payload.during), contact: asJson(payload.contact), referrer: payload.referrer, remarks: payload.remarks, created_by: actorId }).execute();

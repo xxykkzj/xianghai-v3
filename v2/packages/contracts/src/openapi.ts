@@ -1,3 +1,4 @@
+import * as ledger from './ledger.js';
 import { accountPaths, accountSchemas } from './openapi-accounts.js';
 import { UatPasswordConfigSchema, UatPasswordLoginSchema } from './uat-password.js';
 import { peoplePaths, peopleSchemas } from './openapi-people.js';
@@ -18,8 +19,8 @@ import {
   operationsHealthSchema, sessionSchema, staffAccessSchema, staffListSchema, staffRoleMutationSchema,
 } from './index.js';
 
-function jsonSchema(schema: z.ZodType) {
-  const document = z.toJSONSchema(schema, { target: 'draft-2020-12' });
+function jsonSchema(schema: z.ZodType, io: 'input' | 'output' = 'output') {
+  const document = z.toJSONSchema(schema, { target: 'draft-2020-12', io });
   delete document.$schema;
   return document;
 }
@@ -327,6 +328,27 @@ export const openApiDocument = {
   tags: [{ name: 'RES-01', description: '预订名单与逐人处理' }, { name: 'RES-06', description: '幂等和安全回执' }, { name: 'RES-07', description: '受保护服务器草稿' }, { name: 'ALLOC-01', description: '前台确认分房' }, { name: 'IDC-04', description: '证件保护与打码' }, { name: 'INV-01', description: '房源资料与导入' }, { name: 'INV-02', description: '床位管理' }, { name: 'INV-03', description: '按区间停用' }, { name: 'INV-04', description: '由事实计算房态' }, { name: 'INV-05', description: '楼层平面图与请求竞态' }, { name: 'IAM-02', description: '能力点授权与严格契约' }, { name: 'IAM-04', description: '服务器会话与即时撤权' },
     { name: 'IAM-05', description: '开发登录不进入正式接口' }, { name: 'OPS-01', description: '脱敏审计' }, { name: 'OPS-04', description: '健康检查与结构化错误' }],
   paths: {
+    '/api/card-batches': {
+      get: {
+        ...reservationRead('listCardBatches', reservationReadCapability, 'CardBatchList',
+          Object.entries(ledger.CardBatchQuerySchema.shape).map(([name, field]) => ({
+            name, in: 'query', required: false, schema: jsonSchema(field),
+          }))),
+        tags: ['LED-03'], description: '默认在用含过期未收，按到期日筛选时含首尾两天。按制卡时间倒序分页。',
+      },
+      post: {
+        ...reservationWrite('createCardBatch', reservationManageCapability, 'CreateCardBatch', 'CardBatchResponse', '201', []),
+        tags: ['LED-01', 'LED-02'], description: '占房区间为北京时间今天至到期日次日，左闭右开。旧卡风险确认使用原幂等键和 confirmCardRisk，改为只登记需换新键。',
+      },
+    },
+    '/api/card-batches/{id}/returns': {
+      post: { ...reservationWrite('returnBatchCards', reservationManageCapability, 'ReturnCards', 'CardBatchResponse'),
+        tags: ['LED-04'], description: '本次收回张数累加，count 为 0 时必须确认必达注销，不触发退房。' },
+    },
+    '/api/card-batches/{id}/rooms': {
+      patch: { ...reservationWrite('editCardBatchRooms', reservationManageCapability, 'EditCardBatchRooms', 'CardBatchResponse'),
+        tags: ['LED-02'], description: '加房按制卡相同规则占房，确认旧卡风险沿用原幂等键。移除仅用于未使用的房间，按关联编号操作并说明原因。' },
+    },
     ...accountPaths,
     ...inventoryPaths,
     ...reservationPaths,
@@ -360,7 +382,7 @@ export const openApiDocument = {
       security: protectedSecurity, parameters: writeParameters,
       responses: { '200': { ...response('Logout', '会话已结束。'), headers: { 'Set-Cookie': { description: '清除 hms_session 与 hms_csrf 两个 cookie。', schema: { type: 'string' } } } }, ...errors } } },
     '/api/audit/{entityType}/{id}': { get: { operationId: 'readEntityAudit', tags: ['IAM-02', 'OPS-01'], 'x-capability': 'audit.read', 'x-allowed-roles': ['ADMIN'],
-      security: protectedSecurity, parameters: [{ name: 'entityType', in: 'path', required: true, schema: { type: 'string', enum: ['staff', 'session', 'outbox', 'building', 'floor', 'room_type', 'room', 'room_closure', 'inventory_import_batch', 'reservation', 'reservation_draft', 'approval_inbox', 'approval_mapping', 'approval_correction_draft', 'approval_backfill', 'approval_operation', 'notification_settings', 'notification_template', 'report_export'] } }, { name: 'id', in: 'path', required: true, description: '实体UUID；通知配置使用singleton，通知模板使用固定topic。', schema: { type: 'string', maxLength: 100 } },
+      security: protectedSecurity, parameters: [{ name: 'entityType', in: 'path', required: true, schema: { type: 'string', enum: ['staff', 'session', 'outbox', 'building', 'floor', 'room_type', 'room', 'room_closure', 'card_batch', 'inventory_import_batch', 'reservation', 'reservation_draft', 'approval_inbox', 'approval_mapping', 'approval_correction_draft', 'approval_backfill', 'approval_operation', 'notification_settings', 'notification_template', 'report_export'] } }, { name: 'id', in: 'path', required: true, description: '实体UUID；通知配置使用singleton，通知模板使用固定topic。', schema: { type: 'string', maxLength: 100 } },
         { name: 'after', in: 'query', required: false, description: '本实体上一页的最后一条审计 ID。', schema: { type: 'string', format: 'uuid' } }],
       responses: { '200': response('AuditPage', '最多 100 条脱敏审计，下一页游标为空表示结束。'), ...errors } } },
     '/api/operations/health': { get: { operationId: 'readOperationsHealth', tags: ['IAM-02', 'OPS-04', 'OPS-06'], 'x-capability': 'audit.read', 'x-allowed-roles': ['ADMIN'],
@@ -380,6 +402,11 @@ export const openApiDocument = {
       IdempotencyKey: { name: 'idempotency-key', in: 'header', required: true, description: '每次写操作稳定复用；相同键与不同正文会被拒绝。', schema: { type: 'string', minLength: 8, maxLength: 200, pattern: '^[A-Za-z0-9_.:-]{8,200}$' } },
     },
     schemas: {
+      CreateCardBatch: jsonSchema(ledger.CreateCardBatchSchema, 'input'),
+      ReturnCards: jsonSchema(ledger.ReturnCardsSchema),
+      EditCardBatchRooms: jsonSchema(ledger.EditCardBatchRoomsSchema, 'input'),
+      CardBatchResponse: jsonSchema(ledger.CardBatchResponseSchema),
+      CardBatchList: jsonSchema(ledger.CardBatchListSchema),
       ...accountSchemas,
       ...m6Schemas,
       ...peopleSchemas,

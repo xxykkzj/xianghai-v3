@@ -1,4 +1,4 @@
-import { CardRiskConfirmationSchema, CardRiskSnapshotSchema } from './card-risk.js';
+import { ConfirmRoomCardsClearedSchema, CardRiskConfirmationSchema, CardRiskSnapshotSchema } from './card-risk.js';
 import { TeamMetadataInputSchema, TeamMetadataSchema } from './team-facts.js';
 import { OccurrenceSchema, StayHistoryRangeSchema, StayOccupantSchema, StayCardSafetySchema, StayOperationSchema, CleaningTaskSummarySchema, PendingReturnCardSchema } from './stay-facts.js';
 import { z } from 'zod';
@@ -124,7 +124,7 @@ export const AllocationResponseSchema = ReservationResponseSchema;
 export const WalkInSchema = CreateReservationSchema.extend({ placements: PlacementsSchema, cardRiskConfirmation: CardRiskConfirmationSchema.optional() });
 export const CancelReservationSchema = z.strictObject({ expectedVersion: VersionSchema, reason: personalText(500).min(1) });
 export const RestoreReservationSchema = z.strictObject({ expectedVersion: VersionSchema, cancellationEventId: IdSchema });
-export const MarkStayUnusedSchema = CancelReservationSchema.extend({ expectedStayVersion: VersionSchema.optional(), occurrence: OccurrenceSchema.default({ kind: 'NOW' }) });
+export const MarkStayUnusedSchema = CancelReservationSchema.extend({ confirmRoomCardsCleared: ConfirmRoomCardsClearedSchema, expectedStayVersion: VersionSchema.optional(), occurrence: OccurrenceSchema.default({ kind: 'NOW' }) });
 export const AcknowledgeWarningsSchema = z.strictObject({ expectedVersion: VersionSchema, warningIds: z.array(z.string().min(1).max(200)).min(1).max(2000) });
 export const BlacklistClearanceSchema = z.strictObject({ expectedVersion: VersionSchema, expectedPersonVersion:VersionSchema, expectedMatches:z.array(BlacklistMatchIdentitySchema).min(1).max(100).refine(rows=>new Set(rows.map(row=>row.id)).size===rows.length,'匹配条目不能重复。'), reason: personalText(500).min(1) });
 export const AllocationRoomSchema = z.strictObject({ id: IdSchema, version: VersionSchema, number: z.string(), kind: z.enum(['GUEST', 'UTILITY']), genderPolicy: GenderPolicySchema, bedIds: z.array(IdSchema), roomTypeId: IdSchema.nullable(), tags: z.array(z.string()) });

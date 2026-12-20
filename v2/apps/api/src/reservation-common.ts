@@ -65,8 +65,11 @@ export async function reservationWrite(runtime: Runtime, request: FastifyRequest
     const previous = await db.selectFrom('idempotency').select(['operation','request_hash']).where('actor_id', '=', actorId).where('key', '=', key).where('operation', 'like', 'reservation.%').executeTakeFirst();
     if (previous && previous.operation !== operation) throw new ApiFailure(409, 'IDEMPOTENCY_CONFLICT');
     if (operation.startsWith('reservation.draft.saved:')) requirePersonalData(runtime);
+    const ledgerConfirmation = operation.startsWith('reservation.ledger.') && input && typeof input === 'object' && 'confirmCardRisk' in input;
+    // 只允许补交风险确认，业务字段仍由原幂等指纹约束。
+    const intent = ledgerConfirmation ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'confirmCardRisk')) : input;
     // Preserve a pre-key receipt only when its original fingerprint exactly matches this unchanged request.
-    const originalHash=requestHash(input),fingerprint=previous?.request_hash===originalHash?input:runtime.personalData?{digest:runtime.personalData.fingerprintRequest(originalHash)}:input;
+    const originalHash=requestHash(intent),fingerprint=previous?.request_hash===originalHash?intent:runtime.personalData?{digest:runtime.personalData.fingerprintRequest(originalHash)}:intent;
     const outcome=await idempotent(db, actorId, operation, key, fingerprint, async () => {
       await sql`savepoint reservation_write`.execute(db);
       try {
@@ -97,7 +100,8 @@ export async function reservationWrite(runtime: Runtime, request: FastifyRequest
         await sql`release savepoint reservation_write`.execute(db);
         return { status: failure.status, body: asJson(createApiError(failure.code, request.id, failure.details)) };
       }
-    });
+    }, ledgerConfirmation ? ({ status, body }) => status === 409 && body !== null && typeof body === 'object'
+      && !Array.isArray(body) && (body['code'] === 'CARD_RISK_CONFIRMATION_REQUIRED' || body['code'] === 'CARD_RISK_CONFIRMATION_STALE') : undefined);
     return outcome.status<400?{...outcome,body:await safeSuccessfulResponse(db,runtime,actorId,outcome.body)}:outcome;
   }).catch((error: unknown) => {
     // For a begun transaction, Kysely awaits full rollback before rethrowing a
