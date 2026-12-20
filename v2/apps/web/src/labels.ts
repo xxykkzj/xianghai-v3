@@ -1,0 +1,30 @@
+import type { Role } from '@hms/contracts';
+export const roleLabels: Record<Role, string> = {
+  ADMIN: '住宿管理员',
+  FRONT_DESK: '前台',
+  HOUSEKEEPING: '保洁',
+};
+export const capabilityLabels: Record<string, string> = {
+  'rooms.summary.read': '查看楼层与房态摘要',
+  'rooms.detail.read': '查看房间详情',
+  'rooms.closure.manage': '核查冲突与管理停用',
+  'inventory.manage': '维护与导入房源',
+  'reservations.read': '查看预订与名单',
+  'reservations.manage': '保存预订、分房、住宿操作与人工房卡',
+  'stay.settings.manage': '管理未到与逾期住宿规则',
+  'blacklist.clearance': '附理由处理黑名单入住放行',
+  'session.read': '查看自己的会话与岗位',
+  'staff.read': '查看员工与岗位',
+  'staff.manage': '分配岗位与启停员工账号',
+  'approvals.read': '查看住宿审批与处理问题',
+  'approvals.manage': '安全修正审批与建立订单',
+  'approval.mappings.manage': '维护审批字段映射',
+  'approval.backfill.manage': '按时间范围补漏审批',
+  'notifications.manage': '管理通知配置并核对投递结果',
+  'devices.read': '查看获配桌位与设备状态',
+  'devices.manage': '管理桌位、设备配对与吊销',
+  'devices.commands': '办理获配桌位的设备命令',
+  'reports.read': '查看可追溯住宿统计',
+  'reports.export': '生成与下载安全统计报表',
+  'audit.read': '读取操作审计',
+};

@@ -1,0 +1,22 @@
+import { apiErrorSchema } from './errors.js';
+import { z } from 'zod';
+import { IdSchema, VersionSchema } from './inventory.js';
+import { DocumentActionSchema, PhoneSchema, ProtectedDocumentSchema, personalText } from './reservations.js';
+export const BlacklistEntryInputSchema=z.strictObject({name:personalText(100).min(1),dharmaName:personalText(100).nullable(),phone:PhoneSchema.nullable(),reason:personalText(500).min(1),document:DocumentActionSchema});
+export const CreateBlacklistEntrySchema=BlacklistEntryInputSchema.refine(v=>v.document.action!=='KEEP',{path:['document'],message:'新增记录请明确填写或留空证件。'});
+export const UpdateBlacklistEntrySchema=BlacklistEntryInputSchema.extend({expectedVersion:VersionSchema,active:z.boolean()});
+export const BlacklistEntrySchema=z.strictObject({id:IdSchema,version:VersionSchema,name:personalText(100).min(1),dharmaName:personalText(100).nullable(),phone:PhoneSchema.nullable(),reason:personalText(500).min(1),active:z.boolean(),document:ProtectedDocumentSchema,hasLegacyDocument:z.boolean(),createdAt:z.iso.datetime({offset:true}),updatedAt:z.iso.datetime({offset:true})});
+export const BlacklistEntryResponseSchema=z.strictObject({entry:BlacklistEntrySchema});
+export const BlacklistEntriesResponseSchema=z.strictObject({entries:z.array(BlacklistEntrySchema).max(100),nextCursor:IdSchema.nullable()});
+export const BlacklistListQuerySchema=z.strictObject({after:IdSchema.optional(),search:personalText(100).optional(),active:z.enum(['true','false','all']).default('true')});
+export const UploadBlacklistImportSchema=z.strictObject({filename:z.string().min(1).max(200).regex(/\.xlsx$/i,'请上传 XLSX 文件。'),contentBase64:z.string().min(1).max(2796204)});
+export const CommitBlacklistImportSchema=z.strictObject({expectedVersion:VersionSchema});
+export const BlacklistImportErrorSchema=z.strictObject({rowNumber:z.number().int().min(0).max(10001),column:z.string().min(1).max(30),code:z.string().min(1).max(80),message:z.string().min(1).max(500)});
+export const BlacklistImportRowSchema=z.strictObject({id:IdSchema,rowNumber:z.number().int().min(2).max(10001),name:personalText(100),dharmaName:personalText(100).nullable(),phone:PhoneSchema.nullable(),reason:personalText(500),document:ProtectedDocumentSchema});
+export const BlacklistImportResponseSchema=z.strictObject({batch:z.strictObject({id:IdSchema,version:VersionSchema,state:z.enum(['PREVIEW','IMPORTED','EXPIRED']),expiresAt:z.iso.datetime({offset:true}),rows:z.array(BlacklistImportRowSchema).max(500),errors:z.array(BlacklistImportErrorSchema).max(3001),entryIds:z.array(IdSchema).max(500)})});
+export type BlacklistEntryInput=z.infer<typeof BlacklistEntryInputSchema>;
+export type BlacklistImportError=z.infer<typeof BlacklistImportErrorSchema>;
+export const BlacklistMutationResponseSchema=z.strictObject({entry:z.strictObject({id:IdSchema,version:VersionSchema})});
+export const BlacklistImportMutationResponseSchema=z.strictObject({batch:z.strictObject({id:IdSchema,version:VersionSchema,state:z.enum(['PREVIEW','IMPORTED'])})});
+
+export const BlacklistOperationReceiptSchema=z.discriminatedUnion('state',[z.strictObject({state:z.literal('NOT_FOUND')}),z.strictObject({state:z.literal('COMPLETED'),status:z.number().int().min(200).max(599),body:z.union([BlacklistMutationResponseSchema,BlacklistImportMutationResponseSchema,apiErrorSchema])})]);

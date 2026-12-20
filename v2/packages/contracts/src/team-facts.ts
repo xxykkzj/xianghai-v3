@@ -1,0 +1,16 @@
+import { z } from 'zod';
+import { containsSensitivePersonalText } from './privacy-text.js';
+import { IdSchema, VersionSchema } from './inventory.js';
+export const TeamTextSchema = z.string().trim().max(500).refine(value => !containsSensitivePersonalText(value),'团队名称、类别和原因请勿填写证件号或联系电话，请使用专用字段。');
+export const TeamNameSchema=TeamTextSchema.max(100).min(1);
+export const TeamMetadataInputSchema=z.strictObject({name:TeamNameSchema,categoryId:IdSchema});
+export const TeamMetadataSchema=TeamMetadataInputSchema.extend({id:IdSchema,categoryId:IdSchema.nullable(),categoryNameSnapshot:TeamNameSchema.nullable()});
+export const TeamCategorySchema=z.strictObject({id:IdSchema,name:TeamNameSchema,version:VersionSchema,archived:z.boolean()});
+export const TeamCategoriesResponseSchema=z.strictObject({categories:z.array(TeamCategorySchema).max(500)});
+export const TeamCategoryResponseSchema=z.strictObject({category:TeamCategorySchema});
+export const CreateTeamCategorySchema=z.strictObject({name:TeamNameSchema});
+export const UpdateTeamCategorySchema=CreateTeamCategorySchema.extend({expectedVersion:VersionSchema});
+export const ArchiveTeamCategorySchema=z.strictObject({expectedVersion:VersionSchema});
+export type TeamMetadataInput=z.infer<typeof TeamMetadataInputSchema>;
+export type TeamMetadata=z.infer<typeof TeamMetadataSchema>;
+export type TeamCategory=z.infer<typeof TeamCategorySchema>;

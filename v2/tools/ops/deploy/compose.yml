@@ -1,0 +1,54 @@
+name: hms-v2-ops
+x-runtime: &runtime
+  image: ${V2_RELEASE_IMAGE:?Set an immutable release image tag or digest}
+  env_file: ${V2_RUNTIME_ENV_FILE:?Set the private runtime env file}
+  read_only: true
+  tmpfs: [/tmp]
+  restart: unless-stopped
+  stop_grace_period: 30s
+  security_opt: [no-new-privileges:true]
+services:
+  api:
+    <<: *runtime
+    environment:
+      V2_LISTEN_HOST: 0.0.0.0
+      PORT: '4300'
+    command: [node, apps/api/dist/production.js]
+    volumes:
+      - ${V2_BACKUP_HOST_DIRECTORY:?Set private backup directory}:/backups
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4300/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+  worker:
+    <<: *runtime
+    command: [node, apps/api/dist/worker.js]
+    depends_on:
+      api: {condition: service_healthy}
+  maintenance:
+    <<: *runtime
+    restart: 'no'
+    profiles: [maintenance]
+    command: [node, apps/api/dist/ops.js, health]
+    volumes:
+      - ${V2_BACKUP_HOST_DIRECTORY:?Set private backup directory}:/backups
+  edge:
+    image: ${V2_EDGE_IMAGE:?Set the matching immutable edge image tag or digest}
+    environment:
+      V2_PUBLIC_ADDRESS: ${V2_PUBLIC_ADDRESS:-localhost}
+    ports: ['127.0.0.1:${V2_HTTPS_PORT:-8443}:443']
+    extra_hosts: ['${V2_PUBLIC_ADDRESS:-localhost}:127.0.0.1']
+    healthcheck:
+      test: [CMD-SHELL, 'wget --no-check-certificate -q -O /dev/null --header "Host: $${V2_PUBLIC_ADDRESS}" https://$${V2_PUBLIC_ADDRESS}/api/health/ready']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes: [caddy-data:/data, caddy-config:/config]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+volumes:
+  caddy-data:
+  caddy-config:

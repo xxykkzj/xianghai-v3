@@ -1,0 +1,44 @@
+import { z } from 'zod';
+import { IdSchema, VersionSchema, DateRangeSchema } from './inventory.js';
+import { personalText, PersonGenderSchema, PhoneSchema, IdentityDocumentSchema, DocumentActionSchema, ProtectedDocumentSchema, ReservationSourceSchema, ReservationModeSchema, MemberStatusSchema, StayStatusSchema } from './reservations.js';
+import { StayHistoryRangeSchema } from './stay-facts.js';
+import { apiErrorSchema } from './errors.js';
+const instant=z.iso.datetime({offset:true});
+const reason=personalText(500).min(1,'请填写本次核对或使用资料的原因。');
+const fields={name:personalText(100).min(1),gender:PersonGenderSchema.nullable(),phone:PhoneSchema.nullable(),preferences:z.array(personalText(30).min(1)).max(20).refine(v=>new Set(v).size===v.length,'偏好标签不能重复。'),remarks:personalText(2000)};
+export const CreatePersonSchema=z.strictObject({...fields,document:IdentityDocumentSchema.nullable()});
+export const UpdatePersonSchema=z.strictObject({...fields,expectedVersion:VersionSchema,document:DocumentActionSchema});
+export const ArchivePersonSchema=z.strictObject({expectedVersion:VersionSchema,reason});
+export const PersonSchema=z.strictObject({id:IdSchema,...fields,document:ProtectedDocumentSchema,version:VersionSchema,archivedAt:instant.nullable(),createdAt:instant,updatedAt:instant});
+export const PersonDuplicateSchema=PersonSchema.pick({id:true,name:true,phone:true,document:true});
+export const PersonResponseSchema=z.strictObject({person:PersonSchema,possibleDuplicates:z.array(PersonDuplicateSchema).max(20)});
+export const PeopleSearchSchema=z.strictObject({query:z.string().trim().max(100).default(''),archived:z.boolean().default(false),after:IdSchema.optional(),document:IdentityDocumentSchema.optional()});
+export const PeopleListQuerySchema=z.strictObject({after:IdSchema.optional(),archived:z.enum(['true','false']).optional()});
+export const PeopleResponseSchema=z.strictObject({items:z.array(PersonSchema).max(50),nextCursor:IdSchema.nullable()});
+export const PersonWriteResponseSchema=z.strictObject({personId:IdSchema,version:VersionSchema,matchedExisting:z.boolean()});
+const visitStay=z.strictObject({id:IdSchema,roomId:IdSchema,roomNumber:z.string().max(40),during:StayHistoryRangeSchema,status:StayStatusSchema,actualCheckInAt:instant.nullable(),actualCheckOutAt:instant.nullable()});
+export const PersonVisitSchema=z.strictObject({memberId:IdSchema,reservationId:IdSchema,reference:z.string().max(100),source:ReservationSourceSchema,mode:ReservationModeSchema,during:DateRangeSchema,status:MemberStatusSchema,name:personalText(100).min(1),gender:PersonGenderSchema.nullable(),phone:PhoneSchema.nullable(),document:ProtectedDocumentSchema,stays:z.array(visitStay).max(500)});
+export const PersonVisitsResponseSchema=z.strictObject({items:z.array(PersonVisitSchema).max(50),nextCursor:IdSchema.nullable()});
+export const PersonIdentityInputSchema=z.strictObject({reason});
+export const PersonIdentityResponseSchema=z.strictObject({personId:IdSchema,document:IdentityDocumentSchema,viewedAt:instant});
+export const PersonalExportInputSchema=z.strictObject({personIds:z.array(IdSchema).min(1).max(500).refine(v=>new Set(v).size===v.length,'客档不能重复。'),includeFullDocument:z.boolean(),reason});
+export const PersonalExportResponseSchema=z.strictObject({key:IdSchema,count:z.number().int().min(1).max(500),includeFullDocument:z.boolean(),generatedAt:instant,expiresAt:instant,downloadUrl:z.string().regex(/^\/api\/people\/exports\/[0-9a-f-]{36}\/file$/u)}).refine(v=>v.downloadUrl===`/api/people/exports/${v.key}/file`,'下载路径与本次回执不一致。');
+const retention={identityRetentionDays:z.number().int().min(1).max(36500).nullable(),phoneRetentionDays:z.number().int().min(1).max(36500).nullable(),exportRetentionHours:z.number().int().min(1).max(168),autoDeleteEnabled:z.literal(false)};
+export const PeopleSettingsInputSchema=z.strictObject({expectedVersion:VersionSchema,...retention});
+export const PeopleSettingsSchema=z.strictObject({version:VersionSchema,...retention,activeKeyVersion:z.string().max(64).nullable(),availableIdentityKeyVersions:z.array(z.string().max(64)).max(20)});
+export const PeopleSettingsResponseSchema=z.strictObject({settings:PeopleSettingsSchema});
+export const PeopleSettingsWriteResponseSchema=z.strictObject({version:VersionSchema});
+export const IdentityRotationInputSchema=z.strictObject({reason,after:IdSchema.optional(),expectedKeyVersion:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u).optional()}).refine(value=>!value.after||value.expectedKeyVersion!==undefined,{path:['expectedKeyVersion'],message:'继续轮换须提供上一批的密钥版本；密钥改变时请从头重新轮换。'});
+export const IdentityRotationResponseSchema=z.strictObject({changed:z.number().int().nonnegative(),inspected:z.number().int().nonnegative(),nextCursor:IdSchema.nullable(),activeKeyVersion:z.string().min(1).max(64)});
+export const PeopleOperationReceiptSchema=z.discriminatedUnion('state',[
+ z.strictObject({state:z.literal('NOT_FOUND')}),
+ z.strictObject({state:z.literal('COMPLETED'),status:z.number().int().min(200).max(599),body:z.union([PersonWriteResponseSchema,PersonalExportResponseSchema,PeopleSettingsWriteResponseSchema,IdentityRotationResponseSchema,apiErrorSchema])}),
+]);
+export type Person=z.infer<typeof PersonSchema>;
+export type PersonResponse=z.infer<typeof PersonResponseSchema>;
+export type CreatePerson=z.infer<typeof CreatePersonSchema>;
+export type UpdatePerson=z.infer<typeof UpdatePersonSchema>;
+export type PeopleSearch=z.infer<typeof PeopleSearchSchema>;
+export type PersonVisit=z.infer<typeof PersonVisitSchema>;
+export type PersonalExportInput=z.infer<typeof PersonalExportInputSchema>;
+export type PersonalExportResponse=z.infer<typeof PersonalExportResponseSchema>;

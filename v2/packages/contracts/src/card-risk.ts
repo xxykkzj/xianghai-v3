@@ -1,0 +1,24 @@
+import { z } from 'zod';
+import { IdSchema, VersionSchema } from './inventory.js';
+
+const Instant = z.iso.datetime({ offset: true });
+export const CardRiskActionSchema = z.enum(['ALLOCATE', 'WALK_IN', 'TEAM_ADD', 'MOVE', 'CHECK_IN']);
+export const CardRiskConfirmationSchema = z.strictObject({ snapshot: z.string().regex(/^[0-9a-f]{64}$/), confirmed: z.literal(true) });
+export const CardRiskCardSchema = z.strictObject({
+  id: IdSchema, version: VersionSchema, stayId: IdSchema, state: z.enum(['ISSUED', 'LOST']),
+  printedCardNumber: z.string().regex(/^NO\.[0-9]{6}$/).nullable(), chipSerial: z.string().min(1).max(200).nullable(),
+  validFrom: Instant, validUntil: Instant, returnRequiredAt: Instant.nullable(),
+});
+export const CardRiskUnboundCardSchema = z.strictObject({
+  commandId: IdSchema, ordinal: z.number().int().min(0).max(99), chipSerial: z.string().min(1).max(200),
+  validFrom: Instant, validUntil: Instant, bindingError: z.string().max(100).nullable(),
+});
+export const CardRiskCommandSchema = z.strictObject({ id: IdSchema, kind: z.literal('ISSUE'), state: z.enum(['CLAIMED', 'UNKNOWN']), validFrom: Instant.nullable(), validUntil: Instant.nullable() });
+export const CardRiskRoomSchema = z.strictObject({
+  roomId: IdSchema, roomNumber: z.string().max(40), cards: z.array(CardRiskCardSchema), unboundCards: z.array(CardRiskUnboundCardSchema),
+  commands: z.array(CardRiskCommandSchema), occupied: z.boolean(), remedy: z.string().min(1).max(500),
+});
+export const CardRiskSnapshotSchema = z.strictObject({ snapshot: z.string().regex(/^[0-9a-f]{64}$/), action: CardRiskActionSchema, rooms: z.array(CardRiskRoomSchema).min(1).max(500) });
+export type CardRiskAction = z.infer<typeof CardRiskActionSchema>;
+export type CardRiskConfirmation = z.infer<typeof CardRiskConfirmationSchema>;
+export type CardRiskSnapshot = z.infer<typeof CardRiskSnapshotSchema>;

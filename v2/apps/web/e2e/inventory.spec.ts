@@ -1,0 +1,336 @@
+import { expectSignedIn } from './helpers/session.js';
+import { expect, test, type Page } from '@playwright/test';
+import { RoomResponseSchema } from '@hms/contracts';
+
+const buildingA = '10000000-0000-4000-8000-000000000001';
+const floorA1 = '20000000-0000-4000-8000-000000000001';
+const floorA2 = '20000000-0000-4000-8000-000000000002';
+const roomA101 = '40000000-0000-4000-8000-000000000001';
+
+async function login(page: Page, name = '合成管理员') {
+  await page.goto('/login');
+  await page.getByLabel('合成身份').selectOption({ label: name });
+  await page.getByRole('button', { name: '使用合成身份进入' }).click();
+  await expectSignedIn(page);
+}
+
+async function selectFloorA(page: Page) {
+  await page.getByLabel('楼栋', { exact: true }).selectOption(buildingA);
+  await page.getByLabel('楼层', { exact: true }).selectOption(floorA1);
+  await expect(page.getByTestId('current-floor')).toContainText('1层');
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test('INV-04 INV-05：楼层汇总、用途分离、360px 与客房详情', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await login(page);
+  await page.getByRole('navigation', { name: '手机导航', exact: true }).getByRole('link', { name: '房态', exact: true }).click();
+  await selectFloorA(page);
+  await expect(page.getByTestId('floor-totals')).toContainText('8 间客房');
+  await expect(page.getByTestId('floor-totals')).toContainText('18 张床');
+  await expect(page.getByTestId('floor-totals')).toContainText('1 间非客房');
+  await page.getByRole('button', { name: /A101.*可入住/ }).click();
+  const detail = page.getByRole('dialog', { name: '房间 A101' });
+  await expect(detail).toContainText('1 张床');
+  await expect(detail).toContainText('在住人数：0');
+  await expect(detail).toContainText('住宿性别');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await detail.getByRole('button', { name: '关闭详情' }).click();
+  await page.goto('/inventory');
+  const panels=page.locator('.inventory-panels > .inventory-panel');await expect(panels).toHaveCount(3);
+  const positions=await panels.evaluateAll(nodes=>nodes.map(node=>({title:node.querySelector('h2')?.textContent,top:node.getBoundingClientRect().top})));
+  expect(positions.map(panel=>panel.title)).toEqual(['楼栋与楼层','房型','房间与床位']);
+  expect(positions[0]!.top).toBeLessThan(positions[2]!.top);expect(positions[2]!.top).toBeLessThan(positions[1]!.top);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('INV-05：迟到的 A 楼层响应不能覆盖 B 楼层', async ({ page }) => {
+  await login(page);
+  await page.goto('/rooms'); await selectFloorA(page);
+  await expect(page.getByRole('button', { name: /A101.*可入住/ })).toBeVisible();
+  let release: (() => void) | undefined;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  let received: (() => void) | undefined;
+  const requested = new Promise<void>((resolve) => { received = resolve; });
+  await page.route(`**/api/floors/${floorA1}/rooms?**`, async (route) => {
+    const response = await route.fetch();
+    received?.();
+    await blocked;
+    await route.fulfill({ response }).catch(() => undefined);
+  }, { times: 1 });
+  await page.getByRole('button', { name: '刷新房态' }).click();
+  await requested;
+  await page.getByLabel('楼层', { exact: true }).selectOption(floorA2);
+  await expect(page.getByRole('button', { name: /A201.*可入住/ })).toBeVisible();
+  release?.();
+  await expect(page.getByRole('button', { name: /A101.*可入住/ })).toHaveCount(0);
+  await expect(page.getByTestId('current-floor')).toContainText('2层');
+});
+
+test('IAM-02 INV-05：保洁只有摘要，不读取门锁编码与房间详情', async ({ page }) => {
+  await login(page, '合成保洁');
+  const detailRequests: string[] = [];
+  page.on('request', (req) => { if (/\/api\/rooms\/[^/]+$/.test(req.url())) detailRequests.push(req.url()); });
+  await page.goto('/rooms'); await selectFloorA(page);
+  await expect(page.getByRole('button', { name: /A101.*可入住/ })).toBeVisible();
+  await page.getByRole('button', { name: /A101.*可入住/ }).click();
+  await expect(page.getByRole('dialog', { name: '房间 A101' })).toContainText('当前岗位仅可查看房态摘要');
+  await expect(page.getByText('门锁编码', { exact: true })).toHaveCount(0);
+  expect(detailRequests).toEqual([]);
+  await page.goto('/inventory');
+  await expect(page.getByRole('heading', { name: '当前岗位无权查看此页面' })).toBeVisible();
+});
+
+test('INV-01 INV-G：新楼栋响应丢失，刷新后同键核对且只建立一次', async ({ page }) => {
+  await login(page);
+  await page.goto('/inventory');
+  const name = `合成新楼-${test.info().project.name}`;
+  await page.getByLabel('新楼栋名称').fill(name);
+  const keys: (string | undefined)[] = [];
+  page.on('request', (req) => { if (req.method() === 'POST' && req.url().endsWith('/api/buildings')) keys.push(req.headers()['idempotency-key']); });
+  await page.route('**/api/buildings', async (route) => {
+    if (route.request().method() !== 'POST') { await route.continue(); return; }
+    await route.fetch();
+    await route.abort('connectionfailed');
+  });
+  await page.getByRole('button', { name: '新增楼栋', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('结果待核对');
+  await page.unroute('**/api/buildings');
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('结果待核对');
+  await page.getByRole('button', { name: '用原请求核对' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  await expect(page.getByLabel('管理楼栋').locator('option').filter({ hasText: name })).toHaveCount(1);
+  await page.getByRole('button', { name: '归档楼栋', exact: true }).click();
+  await page.getByRole('button', { name: '确认归档', exact: true }).click();
+  await expect(page.getByLabel('管理楼栋').locator('option').filter({ hasText: name })).toHaveCount(0);
+});
+
+test('INV-02：逐床编号变更保留床 ID，不能把其他字段误当作床数', async ({ page }) => {
+  await login(page);
+  await page.goto('/inventory');
+  await page.getByLabel('管理楼栋').selectOption(buildingA);
+  await page.getByLabel('管理楼层').selectOption(floorA1);
+  await page.getByLabel('管理房间').selectOption(roomA101);
+  await expect(page.getByLabel('床位编号')).toHaveValue('1号床');
+  const before: unknown = await (await page.request.get(`/api/rooms/${roomA101}`)).json();
+  await page.getByLabel('床位编号').fill('合成一号床');
+  await page.getByRole('button', { name: '保存床位', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible();
+  const after: unknown = await (await page.request.get(`/api/rooms/${roomA101}`)).json();
+  function bedId(value: unknown) {
+    if (typeof value !== 'object' || value === null || !('room' in value)) throw new Error('缺少 room');
+    const room = value.room;
+    if (typeof room !== 'object' || room === null || !('beds' in room) || !Array.isArray(room.beds)) throw new Error('缺少 beds');
+    const first: unknown = room.beds[0];
+    if (typeof first !== 'object' || first === null || !('id' in first)) throw new Error('缺少 bed id');
+    return first.id;
+  }
+  expect(bedId(after)).toBe(bedId(before));
+  await expect(page.getByRole('button', { name: '保存床位', exact: true })).toBeEnabled();
+  await page.getByLabel('床位编号').fill('1号床');
+  await page.getByRole('button', { name: '保存床位', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible();
+});
+
+test('INV-03 INV-04：停用先核查再提交，取消后恢复事实房态', async ({ page }) => {
+  await login(page, '合成前台');
+  await page.goto('/rooms'); await selectFloorA(page);
+  await page.getByRole('button', { name: /A101.*可入住/ }).click();
+  const detail = page.getByRole('dialog', { name: '房间 A101' });
+  const date = await page.getByLabel('业务日期').inputValue();
+  const next = new Date(`${date}T00:00:00Z`); next.setUTCDate(next.getUTCDate() + 1);
+  await detail.getByLabel('停用开始日期').fill(date);
+  await detail.getByLabel('停用结束日期').fill(next.toISOString().slice(0, 10));
+  await detail.getByLabel('停用原因').selectOption('MAINTENANCE');
+  await detail.getByLabel('原因说明').fill('合成维修演练');
+  await detail.getByRole('button', { name: '检查停用冲突' }).click();
+  await expect(detail.getByRole('status')).toContainText('未发现冲突');
+  await detail.getByRole('button', { name: '确认停用' }).click();
+  await expect(detail).toContainText('已停用');
+  await detail.getByLabel('取消原因').fill('合成演练结束');
+  await detail.getByRole('button', { name: '取消停用', exact: true }).click();
+  await expect(detail).toContainText('可入住');
+});
+
+test('INV-01：Excel 模板可下载，错误文件不产生成功提示', async ({ page }) => {
+  await login(page);
+  await page.goto('/inventory/import');
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', { name: '下载 Excel 模板' }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
+  await page.getByLabel('Excel 文件').setInputFiles({ name: '错误.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('not an xlsx') });
+  await page.getByRole('button', { name: '校验文件' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('button', { name: '确认导入' })).toHaveCount(0);
+});
+
+test('INV-05：关闭详情后迟到响应不能覆盖新选中的房间', async ({ page }) => {
+  await login(page); await page.goto('/rooms'); await selectFloorA(page);
+  await expect(page.getByRole('button', { name: /A101.*可入住/ })).toBeVisible();
+  let release: (() => void) | undefined; const delayed = new Promise<void>((resolve) => { release = resolve; });
+  let ready: (() => void) | undefined; const received = new Promise<void>((resolve) => { ready = resolve; });
+  await page.route(`**/api/rooms/${roomA101}?**`, async (route) => {
+    const response = await route.fetch(); ready?.(); await delayed;
+    await route.fulfill({ response }).catch(() => undefined);
+  }, { times: 1 });
+  await page.getByRole('button', { name: /A101.*可入住/ }).click();
+  await received;
+  await page.getByRole('button', { name: '关闭详情' }).click();
+  await page.getByRole('button', { name: /A102.*可入住/ }).click();
+  const current = page.getByRole('dialog', { name: '房间 A102' });
+  await expect(current.getByText('床位编号', { exact: true })).toBeVisible();
+  release?.();
+  await expect(current).toContainText('A102');
+  await expect(page.getByRole('dialog', { name: '房间 A101' })).toHaveCount(0);
+});
+
+test('INV-G：本机无法保留核对记录时，拒绝发出写请求', async ({ page }) => {
+  await login(page); await page.goto('/inventory');
+  let writes = 0;
+  page.on('request', (req) => { if (req.method() === 'POST' && req.url().endsWith('/api/buildings')) writes++; });
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith('hms:inventory:')) throw new DOMException('Synthetic quota failure', 'QuotaExceededError');
+      original.call(this, key, value);
+    };
+  });
+  await page.getByLabel('新楼栋名称').fill('不得发送的合成楼');
+  await page.getByRole('button', { name: '新增楼栋', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('尚未提交');
+  expect(writes).toBe(0);
+  await page.reload();
+  await page.evaluate(() => {
+    const original = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (key: string) {
+      if (key.startsWith('hms:inventory:')) throw new DOMException('Synthetic storage failure', 'SecurityError');
+      original.call(this, key);
+    };
+  });
+  const name = `核对记录清理-${test.info().project.name}`;
+  const keys: (string | undefined)[] = [];
+  page.on('request', (req) => { if (req.method() === 'POST' && req.url().endsWith('/api/buildings')) keys.push(req.headers()['idempotency-key']); });
+  await page.getByLabel('新楼栋名称').fill(name);
+  await page.getByRole('button', { name: '新增楼栋', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('服务器已确认保存');
+  await expect(page.getByRole('heading', { name: '本机核对记录需处理' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: '用原请求核对' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible();
+  expect(keys).toHaveLength(2); expect(keys[1]).toBe(keys[0]);
+  await page.getByRole('button', { name: '归档楼栋', exact: true }).click();
+  await page.getByRole('button', { name: '确认归档', exact: true }).click();
+  await expect(page.getByLabel('管理楼栋').locator('option').filter({ hasText: name })).toHaveCount(0);
+});
+
+test('INV-01 INV-02 R1：新增房型与楼层，重复编号拒绝及归档后同号新身份', async ({ page }) => {
+  await login(page); await page.goto('/inventory');
+  const suffix = test.info().project.name;
+  await page.getByLabel('管理楼栋').selectOption(buildingA);
+  await page.getByLabel('新楼层名称', { exact: true }).fill(`演练-${suffix}`);
+  await page.getByLabel('新楼层顺序').fill('99');
+  await page.getByRole('button', { name: '新增楼层', exact: true }).click();
+  await expect(page.getByLabel('管理楼层').locator('option:checked')).toHaveText(`演练-${suffix}`);
+  const plan = await page.request.get('/api/plan-assets/60000000-0000-4000-8000-000000000001');
+  expect(plan.ok()).toBe(true);
+  await page.getByLabel('楼层平面图').setInputFiles({ name: '合成平面图.png', mimeType: 'image/png', buffer: await plan.body() });
+  await page.getByRole('button', { name: '上传平面图', exact: true }).click();
+  await expect(page.getByRole('img', { name: `演练-${suffix}当前平面图` })).toBeVisible();
+  await expect(page.getByRole('button', { name: '新增房型', exact: true })).toBeEnabled();
+  await page.getByLabel('房型名称', { exact: true }).fill(`演练房型-${suffix}`);
+  await page.getByLabel('默认床数').fill('3');
+  await page.getByLabel('房型住宿性别').selectOption('FEMALE');
+  await page.getByRole('button', { name: '新增房型', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存房型', exact: true })).toBeEnabled();
+  await page.getByLabel('房号', { exact: true }).fill(`演练房-${suffix}`);
+  await page.getByLabel('房间房型').selectOption({ label: `演练房型-${suffix} · 3 张床` });
+  await page.getByRole('button', { name: '新增房间', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存房间', exact: true })).toBeEnabled();
+  await expect(page.getByLabel('床位编号')).toHaveCount(3);
+  await page.getByLabel('标签', { exact: true }).fill('合成演练、安静');
+  await page.getByLabel('门锁编码', { exact: true }).fill('SYNTHETIC-LOCK');
+  await page.getByRole('button', { name: '保存房间', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存房间', exact: true })).toBeEnabled();
+  const roomId = await page.getByLabel('管理房间').inputValue();
+  await page.getByLabel('管理房间').selectOption('');
+  await page.getByLabel('房号', { exact: true }).fill(`演练房-${suffix}`);
+  await page.getByLabel('房间房型').selectOption({ label: `演练房型-${suffix} · 3 张床` });
+  await page.getByRole('button', { name: '新增房间', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('房号');
+  await page.getByLabel('管理房间').selectOption(roomId);
+  await expect(page.getByLabel('标签', { exact: true })).toHaveValue('合成演练、安静');
+  await expect(page.getByLabel('门锁编码', { exact: true })).toHaveValue('SYNTHETIC-LOCK');
+  const originalRoom = RoomResponseSchema.parse(await (await page.request.get(`/api/rooms/${roomId}`)).json()).room;
+  await page.getByRole('button', { name: '归档房间', exact: true }).click();
+  await expect(page.locator('.confirm-panel')).toContainText('同名或同号新建会生成新的对象编号，不继承旧床位与历史');
+  await page.getByRole('button', { name: '确认归档' }).click();
+  await expect(page.getByLabel('管理房间').locator(`option[value="${roomId}"]`)).toHaveCount(0);
+  const archivedRoom = RoomResponseSchema.parse(await (await page.request.get(`/api/rooms/${roomId}`)).json()).room;
+  expect(archivedRoom).toMatchObject({ id: roomId, archived: true, number: originalRoom.number, beds: originalRoom.beds, lockCode: 'SYNTHETIC-LOCK' });
+  await page.getByLabel('房号', { exact: true }).fill(`演练房-${suffix}`);
+  await page.getByLabel('房间房型').selectOption({ label: `演练房型-${suffix} · 3 张床` });
+  await page.getByRole('button', { name: '新增房间', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存房间', exact: true })).toBeEnabled();
+  const replacementId = await page.getByLabel('管理房间').inputValue();
+  expect(replacementId).not.toBe(roomId);
+  const replacement = RoomResponseSchema.parse(await (await page.request.get(`/api/rooms/${replacementId}`)).json()).room;
+  expect(replacement).toMatchObject({ number: originalRoom.number, archived: false, tags: [], lockCode: null });
+  expect(replacement.beds).toHaveLength(3);
+  expect(replacement.beds.every((bed) => !originalRoom.beds.some((oldBed) => oldBed.id === bed.id))).toBe(true);
+  expect(RoomResponseSchema.parse(await (await page.request.get(`/api/rooms/${roomId}`)).json()).room).toEqual(archivedRoom);
+  await page.getByLabel('标签', { exact: true }).fill('合成新身份');
+  await page.getByRole('button', { name: '保存房间', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存房间', exact: true })).toBeEnabled();
+  expect(RoomResponseSchema.parse(await (await page.request.get(`/api/rooms/${replacementId}`)).json()).room.tags).toEqual(['合成新身份']);
+  await page.getByRole('button', { name: '归档房间', exact: true }).click();
+  await page.getByRole('button', { name: '确认归档' }).click();
+  await expect(page.getByLabel('管理房间').locator(`option[value="${replacementId}"]`)).toHaveCount(0);
+  await page.getByRole('button', { name: '归档楼层', exact: true }).click();
+  await page.getByRole('button', { name: '确认归档' }).click();
+  await expect(page.getByLabel('管理楼层').locator('option').filter({ hasText: `演练-${suffix}` })).toHaveCount(0);
+  await page.getByRole('button', { name: '归档房型', exact: true }).click();
+  await page.getByRole('button', { name: '确认归档' }).click();
+  await expect(page.getByLabel('管理房型').locator('option').filter({ hasText: `演练房型-${suffix}` })).toHaveCount(0);
+});
+
+test('INV-01 INV-G：真实 Excel 校验、提交丢响应同键恢复和重复房号行错误', async ({ page }) => {
+  const { createSyntheticInventoryWorkbook } = await import('../../../packages/domain/test/helpers/inventory-workbook.js');
+  const { SessionResponseSchema, RoomResponseSchema } = await import('@hms/contracts');
+  const number = `导入演练-${test.info().project.name}`;
+  const bytes = await createSyntheticInventoryWorkbook([{ buildingName: '合成演练A楼', floorName: '1层', roomTypeName: '合成单人房', number, kind: 'GUEST', bedCount: 2, genderPolicyOverride: null, lockCode: null, tags: ['合成导入'], position: null }]);
+  await login(page); await page.goto('/inventory/import');
+  const file = { name: '合成导入.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(bytes) };
+  await page.getByLabel('Excel 文件').setInputFiles(file);
+  await page.getByRole('button', { name: '校验文件' }).click();
+  await expect(page.getByRole('cell', { name: number, exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '确认导入' })).toBeEnabled();
+  const keys: (string | undefined)[] = []; let roomId = '';
+  page.on('request', (req) => { if (req.url().endsWith('/commit')) keys.push(req.headers()['idempotency-key']); });
+  await page.route('**/api/inventory/imports/*/commit', async (route) => {
+    const response = await route.fetch();
+    const body: unknown = await response.json();
+    if (typeof body === 'object' && body !== null && 'roomIds' in body && Array.isArray(body.roomIds) && typeof body.roomIds[0] === 'string') roomId = body.roomIds[0];
+    await route.abort('connectionfailed');
+  }, { times: 1 });
+  await page.getByRole('button', { name: '确认导入' }).click();
+  await expect(page.getByRole('alert')).toContainText('结果待核对');
+  await page.reload();
+  await page.getByRole('button', { name: '用原请求核对' }).click();
+  await expect(page.getByRole('status')).toContainText('已导入 1 间房间');
+  expect(keys).toHaveLength(2); expect(keys[1]).toBe(keys[0]);
+  await page.getByLabel('Excel 文件').setInputFiles(file);
+  await page.getByRole('button', { name: '校验文件' }).click();
+  await expect(page.getByRole('alert')).toContainText('第 2 行');
+  await expect(page.getByRole('alert')).toContainText('房号');
+  await expect(page.getByRole('button', { name: '确认导入' })).toHaveCount(0);
+  const current = RoomResponseSchema.parse(await (await page.request.get(`/api/rooms/${roomId}`)).json());
+  const session = SessionResponseSchema.parse(await (await page.request.get('/api/session')).json());
+  const response = await page.request.post(`/api/rooms/${roomId}/archive`, { headers: { Origin: new URL(page.url()).origin, 'x-csrf-token': session.csrfToken, 'idempotency-key': crypto.randomUUID() }, data: { expectedVersion: current.room.version } });
+  expect(response.ok()).toBe(true);
+});

@@ -1,0 +1,37 @@
+{
+  "name": "@hms/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsx src/development.ts",
+    "start": "node dist/production.js",
+    "worker": "node dist/worker.js"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.1.2",
+    "@nestjs/core": "12.1.2",
+    "@nestjs/platform-fastify": "12.1.2",
+    "@fastify/cookie": "11.1.2",
+    "@fastify/helmet": "13.1.1",
+    "fastify": "5.12.5",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "pg-boss": "12.35.1",
+    "kysely": "0.29.6",
+    "@hms/contracts": "workspace:*",
+    "@hms/db": "workspace:*",
+    "@hms/domain": "workspace:*",
+    "pg": "8.23.1",
+    "zod": "4.6.5",
+    "exceljs": "4.4.0",
+    "yauzl": "3.4.0",
+    "saxes": "6.0.0",
+    "@hms/providers": "workspace:*"
+  },
+  "devDependencies": {
+    "@hms/simulators": "workspace:*",
+    "@hms/uat-data": "workspace:*"
+  }
+}

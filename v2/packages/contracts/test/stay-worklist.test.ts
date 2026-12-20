@@ -1,0 +1,8 @@
+import { describe,expect,it } from 'vitest';
+import { StayWorkItemSchema,StayWorklistQuerySchema,StayWorklistResponseSchema } from '../src/stay-facts.js';
+const id='00000000-0000-4000-8000-000000000001';
+const item={stayId:id,reservationId:id,reservationReference:'合成订单',roomId:id,roomNumber:'合成房',during:{from:'2026-10-01',to:'2026-10-03'},kind:'OVERDUE' as const,mode:'PERSON' as const,occupantIds:[id],person:{occupantId:id,memberId:id,personId:id,name:'合成在住客'},message:'核对实际退房'};
+describe('STAY-08 bounded person-level worklist contract',()=>{
+ it('accepts a real named occupant and an explicitly unknown room, never inventing people',()=>{expect(StayWorkItemSchema.parse(item).person?.name).toBe('合成在住客');expect(StayWorkItemSchema.safeParse({...item,mode:'ROOM_BLOCK',person:null,occupantIds:[]}).success).toBe(true);expect(StayWorkItemSchema.safeParse({...item,person:null}).success).toBe(false);expect(StayWorkItemSchema.safeParse({...item,occupantIds:[]}).success).toBe(false);});
+ it('bounds response and page input, rejects unknown filters and malformed cursor text',()=>{expect(StayWorklistQuerySchema.parse({})).toEqual({limit:50});for(const query of [{limit:101},{limit:0},{after:'bad?'},{kind:'ALL'},{date:'2020-01-01'}])expect(StayWorklistQuerySchema.safeParse(query).success).toBe(false);const body={businessDate:'2026-10-05',asOf:'2026-10-05T00:00:00Z',items:Array.from({length:100},()=>item),nextCursor:null};expect(StayWorklistResponseSchema.safeParse(body).success).toBe(true);expect(StayWorklistResponseSchema.safeParse({...body,items:[...body.items,item]}).success).toBe(false);});
+});

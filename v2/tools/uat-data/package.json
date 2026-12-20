@@ -1,0 +1,23 @@
+{
+  "name": "@hms/uat-data",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "seed": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@hms/db": "workspace:*",
+    "kysely": "0.29.6",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "@testcontainers/postgresql": "12.2.0",
+    "@hms/domain": "workspace:*"
+  }
+}

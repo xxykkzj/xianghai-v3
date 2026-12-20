@@ -1,0 +1,12 @@
+{
+  "projectname": "xianghai-hms-housekeeping",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "dist/",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "minified": true,
+    "enhance": true
+  },
+  "appid": "touristappid"
+}

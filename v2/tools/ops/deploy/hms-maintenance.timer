@@ -1,0 +1,8 @@
+[Unit]
+Description=Check HMS durable maintenance calendar slots hourly
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

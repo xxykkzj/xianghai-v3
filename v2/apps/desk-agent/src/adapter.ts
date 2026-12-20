@@ -1,0 +1,60 @@
+import { randomUUID } from 'node:crypto';
+import { DeviceCommandResultSchema, type DeviceCommandLease, type DeviceCommandPayload, type DeviceCommandResult } from '@hms/contracts';
+import { BridgeError } from './safety.js';
+import { unknownResult } from './storage.js';
+
+export interface DeviceAdapter {
+  readonly label: 'DISABLED' | 'NORMALIZED_SIMULATOR' | 'BELINE';
+  probe?(signal: AbortSignal): Promise<void>;
+  state(): 'READY' | 'OFFLINE' | 'ERROR' | 'UNKNOWN';
+  execute(payload: DeviceCommandPayload, signal: AbortSignal): Promise<unknown>;
+}
+export const disabledAdapter: DeviceAdapter = {
+  label: 'DISABLED', state: () => 'OFFLINE',
+  execute: async () => { throw new BridgeError('CONFIG_INVALID'); },
+};
+/** Internal normalized contract only. It does not emulate/claim a Beline wire format. */
+export function normalizedSimulator(testMode: boolean, script?: (payload: DeviceCommandPayload, signal: AbortSignal) => Promise<unknown>): DeviceAdapter {
+  if (!testMode) throw new BridgeError('CONFIG_INVALID');
+  return {
+    label: 'NORMALIZED_SIMULATOR', state: () => 'READY',
+    execute: script ?? (async (payload, signal): Promise<DeviceCommandResult> => {
+      if (signal.aborted) throw new BridgeError('STOPPED');
+      switch (payload.kind) {
+        case 'ISSUE': return { kind: 'ISSUE', outcome: 'SUCCESS', errorCode: null, cards: Array.from({ length: payload.amount }, () => ({ chipSerial: `SYNTHETIC-${randomUUID()}`, validFrom: payload.validFrom, validUntil: payload.validUntil })) };
+        case 'READ': return { kind: 'READ', outcome: 'FAILED', errorCode: 'NO_CARD', card: null };
+        case 'DISABLE': return { kind: 'DISABLE', outcome: 'SUCCESS', errorCode: null, chipSerial: payload.chipSerial };
+        case 'CHECKOUT': return { kind: 'CHECKOUT', outcome: 'SUCCESS', errorCode: null };
+      }
+    }),
+  };
+}
+export function normalizeResult(lease: DeviceCommandLease, raw: unknown): DeviceCommandResult {
+  const parsed = DeviceCommandResultSchema.safeParse(raw);
+  if (!parsed.success) {
+    const fallback = unknownResult(lease, 'VENDOR_PROTOCOL_INVALID');
+    if (fallback.kind === 'ISSUE' && typeof raw === 'object' && raw !== null && !Array.isArray(raw) && 'kind' in raw && raw.kind === 'ISSUE' && 'cards' in raw && Array.isArray(raw.cards)) {
+      // Validate rows independently: a malformed sibling/envelope must not erase a
+      // confirmed physical fact. Never persist raw fields or infer vendor aliases.
+      for (const candidate of raw.cards) {
+        const row = DeviceCommandResultSchema.safeParse({ ...fallback, cards: [candidate] });
+        if (row.success && row.data.kind === 'ISSUE') fallback.cards.push(...row.data.cards);
+        // The current durable protocol can represent at most 100 facts. Overflow
+        // remains UNKNOWN and retains the first 100 validated rows, never SUCCESS.
+        if (fallback.cards.length === 100) break;
+      }
+    }
+    return fallback;
+  }
+  if (parsed.data.kind !== lease.payload.kind) return unknownResult(lease, 'VENDOR_PROTOCOL_INVALID');
+  const result = parsed.data;
+  if (result.kind === 'ISSUE' && lease.payload.kind === 'ISSUE') {
+    const payload = lease.payload;
+    const distinctChips = new Set(result.cards.map(card => card.chipSerial));
+    const mismatch = distinctChips.size !== result.cards.length || result.cards.length > payload.amount ||
+      (result.outcome === 'SUCCESS' && result.cards.length !== payload.amount) || result.cards.some(card => Date.parse(card.validUntil) > Date.parse(payload.validUntil) || Date.parse(card.validFrom) !== Date.parse(payload.validFrom));
+    if (mismatch) return { ...result, outcome: 'UNKNOWN', errorCode: 'VENDOR_PROTOCOL_INVALID' };
+  }
+  if (result.kind === 'DISABLE' && lease.payload.kind === 'DISABLE' && result.chipSerial !== null && result.chipSerial !== lease.payload.chipSerial) return { ...result, outcome: 'UNKNOWN', errorCode: 'CARD_MISMATCH' };
+  return result;
+}

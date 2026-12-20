@@ -1,0 +1,22 @@
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import {effectScope,nextTick} from 'vue';
+import {createPinia,setActivePinia} from 'pinia';
+import {capabilitiesForRoles,SessionResponseSchema,StaffDeviceCommandSchema,type Role} from '@hms/contracts';
+import {useSession} from '../stores/session';
+import {RequestFailure} from '../api';
+import {useDeviceCommandOperation} from './command-operation';
+const mock=vi.hoisted(()=>({request:vi.fn()}));
+vi.mock('../api',async original=>({...await original<typeof import('../api')>(),request:mock.request}));
+const actor='00000000-0000-4000-8000-000000000001',id='00000000-0000-4000-8000-000000000002';
+const command=StaffDeviceCommandSchema.parse({id,deskId:id,deviceId:id,roomId:null,roomStayId:null,keyCardId:null,state:'SUCCEEDED',payload:{kind:'READ'},createdAt:'2026-10-03T00:00:00Z',claimedAt:'2026-10-03T00:00:01Z',unknownAfter:'2026-10-03T00:06:01Z',finishedAt:'2026-10-03T00:00:02Z',businessState:'NO_CHANGE',businessError:null,result:{kind:'READ',outcome:'SUCCESS',errorCode:null,card:{chipSerial:'0aBc-synthetic-memory-only',lockCode:'SYNTH-LOCK',validFrom:'2026-10-03T00:00:00Z',validUntil:'2026-10-06T04:00:00Z'}},cards:[]});
+let storage:Map<string,string>,written:string[];const scopes:ReturnType<typeof effectScope>[]=[];
+function login(role:Role){const session=useSession();session.acceptLogin(SessionResponseSchema.parse({staff:{id:actor,name:'合成员工',status:'ACTIVE'},roles:[role],capabilities:capabilitiesForRoles([role]),csrfToken:'T'.repeat(43)}),session.epoch);}
+function model(){const scope=effectScope();scopes.push(scope);const done=vi.fn(async()=>{});return{scope,done,value:scope.run(()=>useDeviceCommandOperation('unit',done))!};}
+beforeEach(()=>{setActivePinia(createPinia());storage=new Map();written=[];mock.request.mockReset();vi.stubGlobal('sessionStorage',{getItem:(key:string)=>storage.get(key)??null,setItem:(key:string,value:string)=>{storage.set(key,value);written.push(value);},removeItem:(key:string)=>storage.delete(key)});});
+afterEach(()=>{scopes.splice(0).forEach(scope=>scope.stop());vi.unstubAllGlobals();});
+it('DEV-03 保洁直接调用也不会下发设备操作',async()=>{login('HOUSEKEEPING');const m=model();await m.value.write({kind:'READ',deskId:id});expect(mock.request).not.toHaveBeenCalled();});
+it('KEY-04 设备创建丢响应只以同UUID/同正文核对，正文或读卡事实不进存储',async()=>{login('FRONT_DESK');const m=model();mock.request.mockRejectedValueOnce(new RequestFailure('unknown','CONNECTION_INTERRUPTED','合成断网')).mockResolvedValueOnce({command});await m.value.write({kind:'READ',deskId:id});expect(m.done).not.toHaveBeenCalled();await m.value.operation.reconcile();expect(mock.request.mock.calls[0]?.[2]).toEqual(mock.request.mock.calls[1]?.[2]);expect(written.every(value=>/^[a-f0-9-]{36}$/.test(value))).toBe(true);expect(written.join()).not.toContain('0aBc');expect(m.value.latest.value).toEqual(command);expect(storage.size).toBe(0);});
+it('DEV-03 刷新恢复用设备命令专用服务端回执，不再下发设备POST',async()=>{login('FRONT_DESK');storage.set('hms:reservation-operation:'+actor+':device-command:unit',id);const m=model();mock.request.mockResolvedValueOnce({state:'COMPLETED',status:201,body:{command}});await m.value.operation.reconcile();expect(mock.request.mock.calls[0]?.[0]).toBe('/api/device-commands/operations/'+id);expect(mock.request.mock.calls[0]?.[2]).toBeUndefined();expect(m.done).toHaveBeenCalledWith(command);});
+it('KEY-05 核对只是单独明确的核对POST，不附带卡事实或自动创建ISSUE',async()=>{login('FRONT_DESK');const m=model();mock.request.mockResolvedValueOnce({command});const body={decision:'ALLOW_REISSUE',readCommandId:id,expectedStayVersion:3,reason:'合成已核对实物',confirmedPhysicalReview:true,acknowledgedUnverifiedCount:2};await m.value.write(body,id);expect(mock.request).toHaveBeenCalledOnce();expect(mock.request.mock.calls[0]?.[0]).toBe('/api/device-commands/'+id+'/reconciliations');expect(mock.request.mock.calls[0]?.[2].body).toEqual(body);});
+it('DEV-03 授权失效或页面清理后不保留迟到芯片事实',async()=>{login('FRONT_DESK');const m=model();let resolve:(value:unknown)=>void=()=>{};mock.request.mockReturnValueOnce(new Promise(done=>{resolve=done;}));const running=m.value.write({kind:'READ',deskId:id});useSession().clear();resolve({command});await running;await nextTick();expect(m.done).not.toHaveBeenCalled();expect(m.value.latest.value).toBeNull();});
+it('KEY-05 明确清除临时读卡数据后不保留芯片内容',async()=>{login('FRONT_DESK');const m=model();mock.request.mockResolvedValueOnce({command});await m.value.write({kind:'READ',deskId:id});m.value.clear();expect(m.value.latest.value).toBeNull();expect(JSON.stringify([...storage])).not.toContain('0aBc');});

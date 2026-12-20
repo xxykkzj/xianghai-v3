@@ -1,0 +1,20 @@
+import { apiErrorSchema } from './errors.js';
+import { z } from 'zod';
+import { IdSchema, VersionSchema } from './inventory.js';
+import { StayInstantSchema, StayReasonSchema } from './stay-facts.js';
+export const RoomCheckoutImpactSchema = z.strictObject({ snapshot:z.string().regex(/^[0-9a-f]{64}$/), otherStayCardCount:z.number().int().nonnegative(), unboundCardCount:z.number().int().nonnegative() });
+export const RoomCheckoutImpactConfirmationSchema = z.strictObject({ snapshot:z.string().regex(/^[0-9a-f]{64}$/), confirmed:z.literal(true) });
+export type RoomCheckoutImpactConfirmation = z.infer<typeof RoomCheckoutImpactConfirmationSchema>;
+export type RoomCheckoutDeskSelection = z.infer<typeof RoomCheckoutDeskSelectionSchema>;
+export const RoomCheckoutDeskSelectionSchema = z.strictObject({ roomId: IdSchema, deskId: IdSchema, impactConfirmation:RoomCheckoutImpactConfirmationSchema.optional() });
+export const RoomCheckoutDeskSelectionsSchema = z.array(RoomCheckoutDeskSelectionSchema).max(500).refine(rows => new Set(rows.map(r => r.roomId)).size === rows.length, '同一房间只能选择一个桌位。');
+export const DispatchRoomCheckoutSchema = z.strictObject({ expectedVersion: VersionSchema, deskId: IdSchema, impactConfirmation:RoomCheckoutImpactConfirmationSchema.optional() });
+export const ConfirmRoomCheckoutSchema = z.strictObject({ snapshot: z.string().regex(/^[0-9a-f]{64}$/), confirmedPerformed: z.literal(true), reason: StayReasonSchema, impactConfirmation:RoomCheckoutImpactConfirmationSchema.optional() });
+export const RoomCheckoutIntentSchema = z.strictObject({ id: IdSchema, roomId: IdSchema, version: VersionSchema, sourceEventId: IdSchema.nullable(), previousIntentId:IdSchema.nullable().default(null), replacementIntentId:IdSchema.nullable().default(null), retryable:z.boolean().default(false), occurrenceKind: z.enum(['NOW','BACKFILL']), deskId: IdSchema.nullable(), commandId: IdSchema.nullable(), state: z.enum(['WAITING_DESK','WAITING_DEVICE','BACKFILL_REVIEW','PENDING','CLAIMED','UNKNOWN','FAILED','COMPLETED','CANCELLED']), createdAt: StayInstantSchema, completedAt: StayInstantSchema.nullable(), cancelledAt: StayInstantSchema.nullable(), completionKind: z.enum(['DEVICE','MANUAL']).nullable() });
+export const RoomCheckoutResponseSchema = z.strictObject({ intent: RoomCheckoutIntentSchema });
+export const RoomCheckoutsResponseSchema = z.strictObject({ intents: z.array(RoomCheckoutIntentSchema) });
+export const RoomCheckoutPreviewSchema = z.strictObject({ roomId: IdSchema, roomNumber: z.string().max(100), snapshot: z.string().regex(/^[0-9a-f]{64}$/), occupied: z.boolean(), blocked: z.boolean(), impact:RoomCheckoutImpactSchema, cards: z.array(z.strictObject({ id: IdSchema, version: VersionSchema, state: z.enum(['ISSUED','LOST']), printedCardNumber: z.string().nullable(), chipSerial: z.string().nullable(), validFrom: StayInstantSchema, validUntil: StayInstantSchema })), unboundCards: z.array(z.strictObject({ commandId: IdSchema, ordinal: z.number().int().min(0).max(99), chipSerial: z.string(), validFrom: StayInstantSchema, validUntil: StayInstantSchema })), unresolvedIssueCommandIds: z.array(IdSchema) });
+export type DispatchRoomCheckout = z.infer<typeof DispatchRoomCheckoutSchema>;
+export type ConfirmRoomCheckout = z.infer<typeof ConfirmRoomCheckoutSchema>;
+
+export const RoomCheckoutOperationReceiptSchema=z.discriminatedUnion('state',[z.strictObject({state:z.literal('NOT_FOUND')}),z.strictObject({state:z.literal('COMPLETED'),status:z.number().int().min(200).max(599),body:z.union([RoomCheckoutResponseSchema,apiErrorSchema])})]);

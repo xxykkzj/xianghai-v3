@@ -1,0 +1,24 @@
+import { logout } from './helpers/session.js';
+import { expect, test } from '@playwright/test';
+test('IAM-01 IAM-04：独立账号登录、客房入口、退出，不依赖钉钉且不持久化密码', async ({ page }) => {
+  await page.route('**/api/auth/dingtalk/**', route => route.abort());
+  await page.goto('/login');
+  await page.getByLabel('账号', { exact: true }).fill('synthetic-password-admin');
+  await page.getByLabel('密码', { exact: true }).fill('incorrect');
+  await page.getByRole('button', { name: '登录客房系统' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: '账号或密码无效' })).toBeVisible();
+  await expect(page.getByLabel('密码', { exact: true })).toHaveValue('');
+  await page.getByLabel('密码', { exact: true }).fill('synthetic-browser-password');
+  await page.getByRole('button', { name: '登录客房系统' }).click();
+  await expect(page.getByRole('heading', { name: '合成管理员，您好' })).toBeVisible();
+  await page.goto('/staff');
+  await expect(page.getByRole('heading', { name: '员工与岗位', exact: true })).toBeVisible();
+  const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
+  expect(storage).not.toContain('synthetic-browser-password');
+  expect(storage).not.toContain('synthetic-password-admin');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '员工与岗位', exact: true })).toBeVisible();
+  await logout(page);
+  await expect(page.getByRole('heading', { name: '欢迎来到香海禅寺' })).toBeVisible();
+  expect((await page.request.get('/api/session')).status()).toBe(401);
+});

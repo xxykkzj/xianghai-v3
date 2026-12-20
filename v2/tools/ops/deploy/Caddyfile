@@ -1,0 +1,21 @@
+{
+ admin off
+}
+{$V2_PUBLIC_ADDRESS:localhost} {
+ tls internal
+ encode gzip
+ @api path /api/*
+ handle @api {
+  reverse_proxy api:4300
+ }
+ handle {
+  root * /srv
+  try_files {path} /index.html
+  file_server
+ }
+ header {
+  X-Content-Type-Options nosniff
+  Referrer-Policy same-origin
+  -Server
+ }
+}

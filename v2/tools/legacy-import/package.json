@@ -1,0 +1,28 @@
+{
+  "name": "@hms/legacy-import",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "migrate": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@hms/contracts": "workspace:*",
+    "@hms/db": "workspace:*",
+    "@hms/domain": "workspace:*",
+    "kysely": "0.29.6",
+    "pg": "8.23.1",
+    "mysql2": "3.24.5",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@testcontainers/mysql": "12.2.0",
+    "@types/pg": "8.23.1",
+    "@hms/simulators": "workspace:*",
+    "@testcontainers/postgresql": "12.2.0"
+  }
+}

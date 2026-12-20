@@ -1,0 +1,10 @@
+[Unit]
+Description=HMS controlled daily backup and monthly restore check
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+# Install the reviewed release at this explicit path; the env file is mode 0600.
+ExecStart=/usr/bin/node /opt/hms/v2/tools/ops/deploy/maintenance.mjs /etc/hms/deployment.env
+UMask=0077
+NoNewPrivileges=true

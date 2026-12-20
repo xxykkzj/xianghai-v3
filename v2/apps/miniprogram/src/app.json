@@ -1,0 +1,15 @@
+{
+  "pages": [
+    "pages/login/index",
+    "pages/bind/index",
+    "pages/pending-role/index",
+    "pages/tasks/index",
+    "pages/task-detail/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "香海禅寺 · 保洁",
+    "navigationBarBackgroundColor": "#eeefea",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f5f6f3"
+  }
+}

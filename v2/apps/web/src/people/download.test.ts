@@ -1,0 +1,8 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { downloadPeople } from './download';
+const key='00000000-0000-4000-8000-000000000001', meta={key,count:1,includeFullDocument:false,generatedAt:'2026-10-04T00:00:00Z',expiresAt:'2026-10-05T00:00:00Z',downloadUrl:`/api/people/exports/${key}/file`};
+const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+afterEach(()=>vi.unstubAllGlobals());
+it('PPL-04 下载只接受自身回执路径，完整证件不进文件名',async()=>{const fetch=vi.fn<typeof globalThis.fetch>(async()=>new Response(new Uint8Array([80,75,3,4]),{headers:{'content-type':mime}})),save=vi.fn();vi.stubGlobal('fetch',fetch);await downloadPeople(meta,()=>true,save);expect(fetch.mock.calls[0]?.[0]).toBe(meta.downloadUrl);expect(save.mock.calls[0]?.[1]).toBe(`hms-people-${key}.xlsx`);await expect(downloadPeople({...meta,downloadUrl:'https://example.invalid/steal'},()=>true,save)).rejects.toThrow();expect(fetch).toHaveBeenCalledOnce();});
+it('PPL-04 权限失效后的迟到下载不会保存文件',async()=>{let active=true;vi.stubGlobal('fetch',vi.fn(async()=>{active=false;return new Response(new Uint8Array([80,75,3,4]),{headers:{'content-type':mime}});}));const save=vi.fn();await downloadPeople(meta,()=>active,save);expect(save).not.toHaveBeenCalled();});
+it.each([new Response('{}',{status:403,headers:{'content-type':'application/json'}}),new Response('<html/>',{headers:{'content-type':'text/html'}}),new Response('not zip',{headers:{'content-type':mime}})])('PPL-04 错误或伪文件不下载',async response=>{vi.stubGlobal('fetch',vi.fn(async()=>response));const save=vi.fn();await expect(downloadPeople(meta,()=>true,save)).rejects.toThrow();expect(save).not.toHaveBeenCalled();});

@@ -1,0 +1,10 @@
+{
+  "description": "复制为本机 project.private.config.json 后自行填写，实际配置禁止提交或贴入聊天。",
+  "appid": "TEST_APPID_SET_LOCALLY",
+  "miniprogramRoot": "dist-uat/",
+  "setting": { "urlCheck": false },
+  "hmsUat": {
+    "baseUrl": "http://192.168.1.20:4325",
+    "uatKey": "REPLACE_WITH_LOCAL_64_HEX_UAT_ACCESS_KEY"
+  }
+}

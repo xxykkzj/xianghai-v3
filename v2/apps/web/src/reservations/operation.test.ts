@@ -1,0 +1,86 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { effectScope } from 'vue';
+import { RequestFailure, type Schema } from '../api';
+import { useProtectedOperation } from './operation';
+const mocks = vi.hoisted(() => ({ epoch: 0, request: vi.fn(), refresh: vi.fn(async () => undefined) }));
+vi.mock('../api', async (original) => ({ ...await original<typeof import('../api')>(), request: mocks.request }));
+vi.mock('../stores/session', () => ({ useSession: () => ({ get epoch(){return mocks.epoch;}, session: { staff: { id: 'synthetic-actor' }, csrfToken: 'synthetic-csrf-token' }, refresh: mocks.refresh }) }));
+const storageKey = 'hms:reservation-operation:synthetic-actor:draft:synthetic-draft';
+const schema: Schema<unknown> = { parse: (value) => value };
+let storage: Map<string, string>;
+let local: { getItem: ReturnType<typeof vi.fn>; setItem: ReturnType<typeof vi.fn>; removeItem: ReturnType<typeof vi.fn> };
+beforeEach(() => {
+  vi.clearAllMocks(); mocks.epoch=0; mocks.request.mockReset(); storage = new Map();
+  local = { getItem: vi.fn((key: string) => storage.get(key) ?? null), setItem: vi.fn((key: string, value: string) => { storage.set(key, value); }), removeItem: vi.fn((key: string) => { storage.delete(key); }) };
+  vi.stubGlobal('sessionStorage', local);
+});
+afterEach(() => vi.unstubAllGlobals());
+describe('RES-06 RES-07: protected browser operation recovery', () => {
+  it('persists only UUID and replays the original in-memory payload with the same key after a lost response', async () => {
+    const recovered = vi.fn(async () => undefined); const operation = useProtectedOperation('draft:synthetic-draft', recovered);
+    const body = { document: 'SYNTHETIC-PASSPORT-ONLY', name: '合成访客' };
+    mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '合成丢响应'));
+    await operation.run('/api/reservation-drafts/synthetic-draft', body, schema, 'PUT');
+    const key = storage.get(storageKey); expect(key).toMatch(/^[a-f\d-]{36}$/); expect(JSON.stringify([...storage])).not.toMatch(/PASSPORT|合成访客|csrf/);
+    body.document = 'changed-after-send';
+    mocks.request.mockResolvedValueOnce({ saved: true }); await operation.reconcile();
+    expect(mocks.request.mock.calls[1]?.[2]).toMatchObject({ body: { document: 'SYNTHETIC-PASSPORT-ONLY', name: '合成访客' }, idempotencyKey: key });
+    expect(recovered).toHaveBeenCalledWith({ saved: true }); expect(storage.size).toBe(0);
+  });
+  it('refresh reads the receipt without sending personal request content again', async () => {
+    const key = crypto.randomUUID(); storage.set(storageKey, key);
+    const recovered = vi.fn(async () => undefined); const operation = useProtectedOperation('draft:synthetic-draft', recovered);
+    mocks.request.mockResolvedValueOnce({ state: 'COMPLETED', status: 201, body: { saved: true } }); await operation.reconcile();
+    expect(mocks.request).toHaveBeenCalledWith(`/api/reservation-operations/${key}`, expect.anything());
+    expect(recovered).toHaveBeenCalledWith({ saved: true }); expect(operation.blocked.value).toBe(false);
+  });
+  it('missing or unreadable receipts never clear an unresolved operation', async () => {
+    const key = crypto.randomUUID(); storage.set(storageKey, key); const operation = useProtectedOperation('draft:synthetic-draft', async () => undefined);
+    mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' }); await operation.reconcile();
+    expect(operation.blocked.value).toBe(true); expect(storage.get(storageKey)).toBe(key);
+    mocks.request.mockRejectedValueOnce(new RequestFailure('rejected', 'NOT_FOUND', '回执路由不可用', undefined, 404)); await operation.reconcile();
+    expect(operation.blocked.value).toBe(true); expect(storage.get(storageKey)).toBe(key);
+    expect(operation.failure.value?.kind).toBe('unknown');
+  });
+  it('storage unavailable prevents the request; authentication loss preserves the original operation', async () => {
+    local.setItem.mockImplementationOnce(() => { throw new Error('Synthetic quota'); });
+    const operation = useProtectedOperation('draft:synthetic-draft', async () => undefined);
+    await operation.run('/api/reservations', {}, schema); expect(mocks.request).not.toHaveBeenCalled();
+    mocks.request.mockRejectedValueOnce(new RequestFailure('rejected', 'AUTH_REQUIRED', '会话失效', undefined, 401));
+    await operation.run('/api/reservations', {}, schema); expect(storage.size).toBe(1); expect(operation.blocked.value).toBe(true); expect(mocks.refresh).toHaveBeenCalledOnce();
+  });
+  it('re-entering a draft keeps the original key and a body mismatch cannot discard that key', async () => {
+    const key = crypto.randomUUID(); storage.set(storageKey, key);
+    const operation = useProtectedOperation('draft:synthetic-draft', async () => undefined);
+    mocks.request.mockResolvedValueOnce({ state: 'NOT_FOUND' }); await operation.reconcile();
+    expect(operation.canReenterDraft.value).toBe(true);
+    mocks.request.mockRejectedValueOnce(new RequestFailure('rejected', 'IDEMPOTENCY_CONFLICT', '原编号已处理其他内容', undefined, 409));
+    await operation.retryDraft(`/api/reservation-drafts/${crypto.randomUUID()}`, { expectedVersion: 0, payload: {} }, schema);
+    expect(mocks.request.mock.calls[1]?.[2]).toMatchObject({ idempotencyKey: key, method: 'PUT' });
+    expect(storage.get(storageKey)).toBe(key); expect(operation.failure.value?.kind).toBe('unknown');
+  });
+  it('a late successful response cannot navigate or clear recovery after the owning page is disposed', async () => {
+    let resolve: ((body: unknown) => void) | undefined;
+    mocks.request.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const recovered = vi.fn(async () => undefined); const scope = effectScope();
+    const operation = scope.run(() => useProtectedOperation('draft:synthetic-draft', recovered));
+    if (!operation) throw new Error('Missing scope');
+    const pending = operation.run('/api/reservations', {}, schema); scope.stop(); resolve?.({ saved: true }); await pending;
+    expect(recovered).not.toHaveBeenCalled(); expect(storage.size).toBe(1);
+  });
+  it('an explicit refusal clears the key, but a confirmed result with failed local cleanup stays recoverable', async () => {
+    const recovered = vi.fn(async () => undefined); const operation = useProtectedOperation('draft:synthetic-draft', recovered);
+    mocks.request.mockRejectedValueOnce(new RequestFailure('rejected', 'VALIDATION_ERROR', '明确拒绝', undefined, 400));
+    await operation.run('/api/reservations', {}, schema); expect(storage.size).toBe(0);
+    local.removeItem.mockImplementationOnce(() => { throw new Error('Synthetic storage unavailable'); });
+    mocks.request.mockResolvedValueOnce({ saved: true }); await operation.run('/api/reservations', {}, schema);
+    expect(operation.failure.value?.code).toBe('RECOVERY_UNAVAILABLE'); expect(operation.blocked.value).toBe(true); expect(storage.size).toBe(1);
+  });
+});
+
+it('IAM-04 a session change prevents late business results and old operation replays', async () => {
+  let finish:(value:unknown)=>void=()=>{};mocks.request.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+  const recovered=vi.fn(async()=>undefined),operation=useProtectedOperation('draft:synthetic-draft',recovered);
+  const pending=operation.run('/api/reservations',{},schema);mocks.epoch++;finish({saved:true});await pending;
+  expect(recovered).not.toHaveBeenCalled();expect(storage.size).toBe(1);await operation.reconcile();expect(mocks.request).toHaveBeenCalledTimes(1);
+});

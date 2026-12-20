@@ -1,0 +1,2 @@
+import {syntheticUat,auth,routeHome} from '../../services.js';
+Page({data:{syntheticUat,name:'',staffId:'',error:''},onShow(){this.setData({name:auth.session?.staff.name??'',staffId:auth.session?.staff.id??''});},async refresh(){await auth.refresh();this.setData({error:auth.failure?.message??''});if(auth.state!=='BOUND'||auth.session?.capabilities.includes('tasks.read'))routeHome();},async logout(){await auth.logout();routeHome();}});

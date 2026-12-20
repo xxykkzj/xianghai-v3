@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-uat/
+coverage/
+playwright-report/
+test-results/
+.runtime/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+
+# Atomic local private-configuration writes
+.mini-uat-*.tmp

@@ -1,0 +1,51 @@
+{
+  "name": "xianghai-hms-v2",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.20.0",
+  "engines": {
+    "node": ">=24.21.0 <25",
+    "pnpm": "10.20.0"
+  },
+  "scripts": {
+    "dev": "tsx apps/api/src/development.ts",
+    "dev:web": "pnpm --filter @hms/web dev",
+    "build": "pnpm --filter @hms/api build && pnpm --filter @hms/web build && pnpm --filter @hms/miniprogram build && pnpm --filter @hms/desk-agent build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && pnpm --filter @hms/web typecheck && pnpm --filter @hms/miniprogram typecheck && pnpm --filter @hms/desk-agent typecheck",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:e2e": "playwright test",
+    "test:boundaries": "tsx tools/check-build.ts",
+    "db:migrate": "tsx apps/api/src/migrate-cli.ts",
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:integration && pnpm test:uat-bootstrap && pnpm test:uat-modes && pnpm build && pnpm test:boundaries && pnpm test:production && pnpm test:e2e",
+    "test:uat-bootstrap": "tsx tools/uat-data/test/bootstrap-acceptance.ts",
+    "dev:compose": "tsx tools/dev/start.ts",
+    "test:production": "tsx tools/production-smoke.ts",
+    "dev:stop": "node tools/dev/start.ts stop",
+    "dev:status": "node tools/dev/start.ts status",
+    "test:uat-modes": "tsx tools/uat-data/test/bootstrap-acceptance.ts --initialize-only --mode=empty && tsx tools/uat-data/test/bootstrap-acceptance.ts --initialize-only --mode=scenario && tsx tools/uat-data/test/bootstrap-acceptance.ts --initialize-only --mode=team",
+    "mini:uat": "tsx tools/mini-uat/start.ts",
+    "mini:uat:configure": "tsx tools/configure-mini-uat.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.1",
+    "@types/pg": "8.23.1",
+    "@playwright/test": "1.63.0",
+    "vitest": "5.0.3",
+    "tsx": "4.23.15",
+    "tsup": "8.5.1",
+    "eslint": "9.39.5",
+    "typescript-eslint": "8.71.0",
+    "eslint-plugin-vue": "10.11.1",
+    "globals": "16.5.0",
+    "typescript": "5.9.3",
+    "@hms/db": "workspace:*",
+    "@hms/contracts": "workspace:*",
+    "@hms/domain": "workspace:*",
+    "@hms/uat-data": "workspace:*",
+    "@hms/legacy-import": "workspace:*",
+    "@hms/providers": "workspace:*"
+  }
+}

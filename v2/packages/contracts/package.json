@@ -1,0 +1,20 @@
+{
+  "name": "@hms/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./openapi": "./src/openapi.ts",
+    "./server": "./src/server.ts",
+    "./mini": "./src/mini.ts",
+    "./housekeeping": "./src/housekeeping.ts",
+    "./errors": "./src/errors.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "4.6.5"
+  }
+}

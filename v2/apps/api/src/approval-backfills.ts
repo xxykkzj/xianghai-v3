@@ -1,0 +1,42 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
+import { fromKysely } from 'pg-boss';
+import type { FastifyRequest } from 'fastify';
+import { ApprovalBackfillResponseSchema, type CreateApprovalBackfill } from '@hms/contracts';
+import type { EncryptedApprovalPayload } from '@hms/domain/server';
+import type { Runtime } from './runtime.js';
+import { ApiFailure } from './errors.js';
+import { asJson } from './inventory-common.js';
+import { approvalWrite, requireApprovals, type ApprovalDatabase } from './approval-common.js';
+import { acceptApprovalEvent, processApprovalInbox } from './approval-processing.js';
+export async function backfillResponse(db:ApprovalDatabase,runtime:Runtime,id:string){const row=await db.selectFrom('approval_backfill').selectAll().where('id','=',id).where('scope_id','=',requireApprovals(runtime).scopeId).executeTakeFirst();if(!row)throw new ApiFailure(404,'NOT_FOUND');return ApprovalBackfillResponseSchema.parse({backfill:{id:row.id,from:row.from_at.toISOString(),to:row.to_at.toISOString(),state:row.state,scanned:row.scanned_count,accepted:row.received_count,safeCode:row.safe_error_code,createdAt:row.created_at.toISOString(),completedAt:row.completed_at?.toISOString()??null}});}
+export async function createBackfill(runtime:Runtime,request:FastifyRequest,input:CreateApprovalBackfill){return approvalWrite(runtime,request,'approval.backfill.created',input,'approval.backfill.manage',async(db,actorId)=>{
+ const scope=requireApprovals(runtime).scopeId,templates=await db.selectFrom('approval_mapping').select('template_id').where('scope_id','=',scope).where('enabled','=',true).orderBy('template_id').limit(100).execute();if(!templates.length)throw new ApiFailure(409,'APPROVAL_TEMPLATE_IGNORED');const id=randomUUID();
+ await db.insertInto('approval_backfill').values({id,scope_id:scope,actor_id:actorId,from_at:input.from,to_at:input.to,template_ids:templates.map(t=>t.template_id)}).execute();if(!await runtime.boss.send(runtime.approvalQueue,{backfillId:id},{db:fromKysely(db)}))throw new Error('APPROVAL_ENQUEUE_FAILED');return{status:202,body:asJson(await backfillResponse(db,runtime,id))};
+});}
+export async function processApprovalBackfill(runtime:Runtime,id:string):Promise<void>{
+ const config=requireApprovals(runtime),connection=await runtime.pool.connect();let locked=false;
+ try{
+  locked=(await connection.query<{locked:boolean}>('SELECT pg_try_advisory_lock(hashtextextended($1,7)) AS locked',[id])).rows[0]?.locked===true;if(!locked)return;
+  for(let pages=0;pages<1000;pages++){
+   const row=await runtime.db.selectFrom('approval_backfill').selectAll().where('id','=',id).where('scope_id','=',config.scopeId).executeTakeFirst();if(!row||row.state==='COMPLETED')return;
+   const templateId=row.template_ids[row.template_index];if(!templateId)throw new Error('APPROVAL_BACKFILL_TEMPLATE_INVALID');
+   const mapping=await runtime.db.selectFrom('approval_mapping').select('enabled').where('scope_id','=',config.scopeId).where('template_id','=',templateId).executeTakeFirst();
+   if(!mapping?.enabled){const nextIndex=row.template_index+1,complete=nextIndex>=row.template_ids.length;await runtime.db.updateTable('approval_backfill').set({template_index:nextIndex,cursor_encrypted:null,state:complete?'COMPLETED':'RUNNING',completed_at:complete?sql`clock_timestamp()`:null,safe_error_code:null,version:row.version+1,updated_at:sql`clock_timestamp()`}).where('id','=',id).where('version','=',row.version).execute();if(complete)return;continue;}
+   await runtime.db.updateTable('approval_backfill').set({state:'RUNNING',safe_error_code:null,updated_at:sql`clock_timestamp()`}).where('id','=',id).execute();
+   const context={scopeId:config.scopeId,inboxId:id,revisionId:id,kind:'CORRECTION' as const};let cursor:string|null=null;
+   if(row.cursor_encrypted){const value=config.vault.decrypt(row.cursor_encrypted as unknown as EncryptedApprovalPayload,context);if(typeof value!=='object'||value===null||!('cursor'in value)||typeof value.cursor!=='string')throw new Error('APPROVAL_CURSOR_INVALID');cursor=value.cursor;}
+   const page=await config.provider.listInstances({scopeId:config.scopeId,templateId,from:row.from_at.toISOString(),to:row.to_at.toISOString(),cursor});
+   if(!Array.isArray(page.instanceIds)||page.instanceIds.length>100||page.instanceIds.some(value=>typeof value!=='string'||!value.length||value.length>200)||(page.nextCursor!==null&&(typeof page.nextCursor!=='string'||!page.nextCursor.length||page.nextCursor.length>2000||page.nextCursor===cursor)))throw new Error('APPROVAL_PAGE_INVALID');
+   const ids=[...new Set(page.instanceIds)];for(const instanceId of ids){const transportId='backfill:'+createHash('sha256').update(JSON.stringify([id,row.template_index,cursor,instanceId])).digest('hex');await acceptApprovalEvent(runtime,{scopeId:config.scopeId,eventId:transportId,messageId:transportId,instanceId,templateId,action:'OTHER',occurredAt:new Date().toISOString(),raw:{syntheticBackfillReference:id}},{reopenIgnored:true});}
+   const nextIndex=page.nextCursor===null?row.template_index+1:row.template_index,complete=nextIndex>=row.template_ids.length;
+   // Advance only after every instance receipt from this page committed successfully.
+   await runtime.db.updateTable('approval_backfill').set({template_index:nextIndex,cursor_encrypted:page.nextCursor===null?null:asJson(config.vault.encrypt({cursor:page.nextCursor},context)),scanned_count:row.scanned_count+ids.length,received_count:row.received_count+ids.length,state:complete?'COMPLETED':'RUNNING',completed_at:complete?sql`clock_timestamp()`:null,version:row.version+1,updated_at:sql`clock_timestamp()`}).where('id','=',id).where('version','=',row.version).execute();if(complete)return;
+  }
+  // Bound one worker turn; persist the cursor and requeue the original backfill identity.
+  await runtime.boss.send(runtime.approvalQueue,{backfillId:id});
+ }catch{
+  await runtime.db.updateTable('approval_backfill').set({state:'FAILED',safe_error_code:'APPROVAL_DETAILS_UNAVAILABLE',updated_at:sql`clock_timestamp()`}).where('id','=',id).where('scope_id','=',config.scopeId).where('state','!=','COMPLETED').execute();throw new Error('APPROVAL_BACKFILL_RETRY');
+ }finally{try{if(locked)await connection.query('SELECT pg_advisory_unlock(hashtextextended($1,7))',[id]);}finally{connection.release();}}
+}
+export async function startApprovalWorker(runtime:Runtime){await runtime.boss.work<{inboxId?:string;phase?:'FETCH'|'PARSE'|'RECOMMEND';backfillId?:string},void>(runtime.approvalQueue,{transactional:false,pollingIntervalSeconds:0.5},async jobs=>{for(const job of jobs){if(job.data.backfillId)await processApprovalBackfill(runtime,job.data.backfillId);else if(job.data.inboxId)await processApprovalInbox(runtime,job.data.inboxId,job.data.phase);}});}
