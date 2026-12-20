@@ -1,5 +1,6 @@
 import { CreateCardBatchSchema, ReturnCardsSchema, type CardBatch, type CreateCardBatch, type ReturnCards } from '@hms/contracts';
 import { beijingToday, nextBusinessDate } from '../reports/presentation';
+import { instantToShanghaiInput, shanghaiInputToInstant } from '../stays/time';
 
 export const purposeLabels = {
   VISITOR: '访客', GUEST: '宾客卡', GUEST_AND_LEADER: '宾客卡 + 班主任卡',
@@ -40,15 +41,31 @@ function positiveCount(text: string): number {
   return /^[0-9]+$/u.test(text.trim()) ? Number(text) : NaN;
 }
 
+const maxBackfillAge = 7 * 86_400_000;
+
+export function batchTimeBounds(now = Date.now()) {
+  return {
+    latest: instantToShanghaiInput(new Date(now).toISOString()),
+    earliest: instantToShanghaiInput(new Date(Math.ceil((now - maxBackfillAge) / 60_000) * 60_000).toISOString()),
+  };
+}
+
 export function parseBatchForm(
-  fields: ReturnType<typeof newBatchForm>, rooms: CreateCardBatch['rooms'], team: boolean, registerOnly = false, manualFallback = false,
+  fields: ReturnType<typeof newBatchForm>, rooms: CreateCardBatch['rooms'], team: boolean, registerOnly = false, manualFallback = false, actualTime?: string,
 ): { input: CreateCardBatch; error?: never } | { error: string; input?: never } {
   if (team && !fields.teamName.trim()) return { error: '请填写团队或部门。' };
+  let occurredAt: string | undefined;
+  if (actualTime !== undefined) {
+    try { occurredAt = shanghaiInputToInstant(actualTime); }
+    catch { return { error: '请填写有效的实际制卡时间（北京时间）。' }; }
+    const age = Date.now() - Date.parse(occurredAt);
+    if (age < 0 || age > maxBackfillAge) return { error: '实际制卡时间须在最近 7 天内。' };
+  }
   const result = CreateCardBatchSchema.safeParse({
     ...fields, headcount: fields.headcount.trim() ? positiveCount(fields.headcount) : null,
     cardCount: positiveCount(fields.cardCount),
     cardNumbers: fields.cardNumbers.split(/[\s,，、;；]+/u).filter(Boolean),
-    rooms, registerOnly,
+    rooms, registerOnly, ...(occurredAt ? { occurredAt } : {}),
     ...(manualFallback && rooms.length && !registerOnly ? { manualFallback: true } : {}),
   });
   if (result.success) return { input: result.data };
@@ -68,9 +85,17 @@ export function parseReturnCount(text: string, remaining: number): number | null
 }
 
 export function parseReturnForm(
-  mode: 'all' | 'partial' | 'lock', amount: string, remaining: number, disabledInLock: boolean,
+  mode: 'all' | 'partial' | 'lock', amount: string, remaining: number, disabledInLock: boolean, departureLinkIds?: string[],
 ): ReturnCards | null {
-  if (mode === 'lock') return disabledInLock ? { count: 0, markedDisabledInLock: true } : null;
-  const count = parseReturnCount(mode === 'all' ? String(remaining) : amount, remaining);
-  return count === null ? null : { count, ...(disabledInLock ? { markedDisabledInLock: true } : {}) };
+  const count = mode === 'lock' ? 0 : parseReturnCount(mode === 'all' ? String(remaining) : amount, remaining);
+  if (count === null) return null;
+  const result = ReturnCardsSchema.safeParse({
+    count, ...(disabledInLock ? { markedDisabledInLock: true } : {}),
+    ...(departureLinkIds ? { confirmDeparture: true, departureLinkIds } : {}),
+  });
+  return result.success ? result.data : null;
+}
+
+export function departureRooms(batch: CardBatch) {
+  return batch.rooms.filter(room => room.canDepart ?? room.stayId !== null);
 }

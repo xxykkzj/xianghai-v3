@@ -7,6 +7,7 @@ export function historyRoom(room: StayHistoryRecord['room']) {
 }
 
 export function historyName(row: StayHistoryRecord) {
+  if (row.kind === 'stay' && row.batch) return row.batch.recipientName;
   return row.person?.name ?? (row.kind === 'card_only' ? row.batch?.recipientName : null) ?? '未登记';
 }
 

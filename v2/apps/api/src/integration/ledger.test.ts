@@ -398,9 +398,9 @@ it('LED-02 加房检查性别和清扫，失败整批回滚，移除保留原因
   expect((await create(input(free))).rooms[0]!.stayId).not.toBe(link.stayId);
 });
 
-function post(url: string, payload: object) {
+function post(url: string, payload: object, key = randomUUID()) {
   return app.app.inject({ method: 'POST', url: '/api/' + url, payload,
-    headers: { origin, ...front, 'idempotency-key': randomUUID() } });
+    headers: { origin, ...front, 'idempotency-key': key } });
 }
 
 async function verifyRemoval(linkId: string, reason: string) {
@@ -481,21 +481,27 @@ it.each(['unused', 'check-out'])('STAY-05 KEY-09 原入口 %s 按房确认未收
         { stayId, expectedStayVersion, scope: 'ROOM', returnCardIds: [], capacityDisposition: 'RELEASE', ...proof },
       ] };
   };
-  expect((await post(path, payload(false))).json()).toMatchObject({ code: 'CARD_RETURN_REQUIRED' });
-  const accepted = await post(path, payload(true));
+  const key = randomUUID();
+  expect((await post(path, payload(false), key)).json()).toMatchObject({
+    code: 'CARD_RETURN_REQUIRED', details: { batches: [{ stayId, outstanding: 3 }] },
+  });
+  expect((await post(path, { ...payload(true), expectedVersion: expectedVersion + 1 }, key)).json())
+    .toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+  const accepted = await post(path, payload(true), key);
   expect(accepted.statusCode, accepted.body).toBe(200);
+  expect((await post(path, payload(false), key)).json()).toEqual(accepted.json());
   const db = app.runtime.db;
   const events = await db.selectFrom('audit_event').select('before_after').where('entity_id', '=', reservationId!).execute();
   expect(events).toContainEqual({ before_after: expect.objectContaining({ confirmRoomCardsCleared: true, confirmedRoomIds: [target.roomId] }) });
-  const data = input(target), key = randomUUID();
-  const warning = await write(data, '', key);
+  const data = input(target), riskKey = randomUUID();
+  const warning = await write(data, '', riskKey);
   expect(warning.json()).toMatchObject({ code: 'CARD_RISK_CONFIRMATION_REQUIRED', details: { cardRisk: {
-    rooms: [{ batches: [{ batchId: batch.id, outstanding: 3 }] }],
+    rooms: [{ batches: [{ batchId: batch.id, outstanding: 3, recipientName: batch.recipientName }] }],
   } } });
   if (action === 'unused') {
     const snapshot = warning.json<{details:{cardRisk:{snapshot:string}}}>().details.cardRisk.snapshot;
     await write({ count: 1 }, '/' + batch.id + '/returns');
-    const stale = await write({ ...data, confirmCardRisk: { snapshot, confirmed: true } }, '', key);
+    const stale = await write({ ...data, confirmCardRisk: { snapshot, confirmed: true } }, '', riskKey);
     expect(stale.json()).toMatchObject({ code: 'CARD_RISK_CONFIRMATION_STALE' });
     await write({ count: 0, markedDisabledInLock: true }, '/' + batch.id + '/returns');
     expect((await create(data)).rooms[0]!.stayId).not.toBeNull();
@@ -630,6 +636,8 @@ it.each(['seal-first', 'confirm-first'] as const)('T11 台账确认回执恢复�
     const late = await write(confirmed, '', key);
     expect(late.statusCode).toBe(409);
     expect(late.json()).toMatchObject({ code: 'OPERATION_ABANDONED' });
+    expect((await write({ ...confirmed, recipientName: '合成封存后迟到登记' }, '', key)).json())
+      .toMatchObject({ code: 'OPERATION_ABANDONED' });
     expect((await list({ q: data.recipientName, status: 'all' })).total).toBe(0);
   }
 });
