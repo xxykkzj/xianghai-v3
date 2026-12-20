@@ -6,9 +6,16 @@ on:
     paths:
       - 'v2/apps/desk-agent/**'
       - 'v2/packages/contracts/**'
+      - 'v2/.node-version'
+      - 'v2/pnpm-lock.yaml'
+      - 'v2/package.json'
   pull_request:
     paths:
       - 'v2/apps/desk-agent/**'
+      - 'v2/packages/contracts/**'
+      - 'v2/.node-version'
+      - 'v2/pnpm-lock.yaml'
+      - 'v2/package.json'
       - '.github/workflows/desk-agent.yml'
 
 permissions:
