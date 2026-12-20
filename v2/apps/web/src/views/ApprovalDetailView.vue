@@ -27,6 +27,7 @@ const correction = shallowRef<ApprovalCorrectionResponse | null>(null),
     payload = ref<ApprovalCorrectionResponse['draft']['payload'] | null>(null),
     actions = ref<Record<string, DocumentAction>>({}),
     reason = ref(''),
+    closureNote = ref(''),
     page = ref(1),
     loadingDraft = ref(false),
     removingRow = ref<string | null>(null);
@@ -40,16 +41,23 @@ const operation = useProtectedOperation(
         const edited = ApprovalCorrectionResponseSchema.safeParse(body);
         if (edited.success) {
             apply(edited.data);
+            if (edited.data.draft.version > 1) await load();
             operation.success.value = '修正草稿已保护保存。';
             return;
         }
         const result = ApprovalResponseSchema.parse(body);
+        const wasClosed = !!approval.value?.closedAt;
         reader.invalidate();
         reader.value.value = result;
-        operation.success.value = result.approval.reservation
-            ? '已有订单已关联，请打开订单继续安排。'
-            : '操作已接收，请刷新核对处理进度。';
-        if (result.approval.reservation) {
+        if (result.approval.closedAt || wasClosed) {
+            closureNote.value = '';
+            operation.success.value = result.approval.closedAt ? '登记完毕，已移出待处理。' : '已撤销结单，可以继续登记。';
+        } else {
+            operation.success.value = result.approval.reservation
+                ? '已有订单已关联，请打开订单继续安排。'
+                : '操作已接收，请刷新核对处理进度。';
+        }
+        if (result.approval.reservation || result.approval.closedAt) {
             correction.value = null;
             payload.value = null;
             actions.value = {};
@@ -83,10 +91,19 @@ async function loadDraft(draftId: string) {
     loadingDraft.value = true;
     try {
         const data = await draftReader.load(`/api/approval-correction-drafts/${draftId}`);
-        if (data) apply(data);
+        if (data && data.draft.inboxVersion === approval.value?.version) apply(data);
     } finally {
         loadingDraft.value = false;
     }
+}
+async function setClosure(closed: boolean) {
+    if (!approval.value) return;
+    const note = closureNote.value.trim();
+    await operation.run(
+        `/api/approvals/${id}/closure`,
+        { expectedVersion: approval.value.version, closed, ...(closed && note ? { note } : {}) },
+        ApprovalResponseSchema,
+    );
 }
 async function begin() {
     if (!approval.value) return;
@@ -202,7 +219,7 @@ function documentType(rowId: string, value: string) {
 }
 onMounted(async () => {
     await load();
-    if (approval.value?.reservation) return;
+    if (approval.value?.reservation || approval.value?.closedAt) return;
     try {
         const saved = localStorage.getItem(draftPointer);
         if (saved && /^[\da-f-]{36}$/i.test(saved)) await loadDraft(saved);
@@ -230,7 +247,7 @@ onBeforeUnmount(() => {
             ><section class="inventory-panel">
                 <h2 class="approval-reference">{{ approval.instanceReference }}</h2>
                 <p>
-                    {{ approvalStates[approval.processingState] }} · 来源
+                    {{ approvalStates[approval.processingState] }}<span v-if="approval.needsAttention"> · 待处理</span> · 来源
                     {{
                         approval.source.state === 'REVOKED'
                             ? '已撤销'
@@ -256,6 +273,14 @@ onBeforeUnmount(() => {
                     @click="$router.push({ path: '/', query: { approval: approval.id } })">
                     {{ approval.progress?.remaining === 0 ? '再登记一批' : '带入登记' }}
                 </el-button>
+                <p v-if="approval.closedAt">已登记完毕，其余人员不再登记。</p>
+                <div v-if="session.has('approvals.manage')" class="form-actions">
+                    <template v-if="approval.allowedActions.includes('CLOSE')">
+                        <label>结单备注（选填）<input v-model="closureNote" maxlength="500" placeholder="如其余人员不来了" /></label>
+                        <el-button :disabled="reader.loading.value || operation.blocked.value || loadingDraft" @click="setClosure(true)">登记完毕</el-button>
+                    </template>
+                    <el-button v-if="approval.allowedActions.includes('REOPEN')" :disabled="reader.loading.value || operation.blocked.value" @click="setClosure(false)">撤销结单</el-button>
+                </div>
                 <p v-if="approval.source.state === 'REVOKED' && approval.batches?.length" class="verification-note">请核对已登记批次，系统未自动收卡。</p>
                 <h3>已关联批次</h3>
                 <ul v-if="approval.batches?.length">
@@ -272,9 +297,9 @@ onBeforeUnmount(() => {
                     >在钉钉查看来源审批</a
                 ><ApprovalIssues :issues="approval.issues" />
             </section>
-            <section v-if="session.has('approvals.manage') && (approval.allowedActions.includes('CORRECT') || correction)" class="inventory-panel">
+            <section v-if="session.has('approvals.manage') && !approval.closedAt && (approval.allowedActions.includes('CORRECT') || correction)" class="inventory-panel">
                 <h2>安全修正</h2>
-                <p>修正草稿仅供核对。带入登记使用来源审批，表单中可直接修改。</p>
+                <p>保存修正后按新名单统计总人数。带入登记仍使用来源审批，表单中可直接修改。</p>
                 <p>
                     证件可选。开始日期与“最后住宿的一晚”决定离店日期；审批时长仅用于核对。性别缺失须逐行补全，不会从姓名推测。
                 </p>

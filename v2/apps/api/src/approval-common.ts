@@ -42,9 +42,14 @@ export async function ignoreApprovalTemplate(db:ApprovalTransaction,inbox:Inbox,
  const keepMapping=inbox.reservation_id!==null||source.revokedAt!==null||(inbox.processing_state==='IGNORED'&&!await isTemplateFiltered(db,inbox));
  await db.updateTable('approval_inbox').set({...(keepMapping?{}:{mapping_id:null,mapping_version:null}),source_state:source.state,revoked_at:source.revokedAt,processing_state:inbox.reservation_id?'CREATED':source.revokedAt?'REVOKED':'IGNORED',issues:approvalJson(inbox.issues),claim_token:null,lease_until:null,version:inbox.version+1,updated_at:sql`clock_timestamp()`}).where('id','=',inbox.id).execute();
 }
-export async function loadApprovalPayload(db:ApprovalDatabase,runtime:Runtime,inbox:Inbox,revisionId:string):Promise<ProtectedApprovalPayload>{
+export async function loadApprovalPayload(db:ApprovalDatabase,runtime:Runtime,inbox:Pick<Inbox,'id'|'scope_id'>,revisionId:string):Promise<ProtectedApprovalPayload>{
  const revision=await db.selectFrom('approval_payload_revision').selectAll().where('id','=',revisionId).where('inbox_id','=',inbox.id).executeTakeFirst();if(!revision||revision.kind==='RAW')throw new ApiFailure(409,'APPROVAL_DRAFT_STALE');
- const config=requireApprovals(runtime);return ProtectedApprovalPayloadSchema.parse(config.vault.decrypt(revision.payload_encrypted as unknown as EncryptedApprovalPayload,{scopeId:inbox.scope_id,inboxId:inbox.id,revisionId:revision.id,kind:revision.kind}));
+ const config=requireApprovals(runtime);
+ try {
+  return ProtectedApprovalPayloadSchema.parse(config.vault.decrypt(revision.payload_encrypted as unknown as EncryptedApprovalPayload,{scopeId:inbox.scope_id,inboxId:inbox.id,revisionId:revision.id,kind:revision.kind}));
+ } catch {
+  throw new ApiFailure(409,'APPROVAL_DETAILS_UNAVAILABLE');
+ }
 }
 export async function saveApprovalRevision(db:ApprovalTransaction,runtime:Runtime,inbox:Inbox,kind:'RAW'|'NORMALIZED'|'CORRECTION',value:unknown,options:{actorId?:string|null;mappingVersion?:number|null;normalized?:ProtectedApprovalPayload}={}){
  const config=requireApprovals(runtime),id=randomUUID();
@@ -81,18 +86,18 @@ async function approvalAuditSnapshot(db:ApprovalTransaction,runtime:Runtime,acto
  }else if(kind==='approval_backfill'){
   const row=await db.selectFrom('approval_backfill').selectAll().where('id','=',id).where('scope_id','=',requireApprovals(runtime).scopeId).executeTakeFirst();if(row)facts={version:row.version,state:row.state,from:row.from_at.toISOString(),to:row.to_at.toISOString(),templateCount:row.template_ids.length,scanned:row.scanned_count,accepted:row.received_count};
  }else{
-  const row=await db.selectFrom('approval_inbox').selectAll().where('id','=',id).where('scope_id','=',requireApprovals(runtime).scopeId).executeTakeFirst();if(row)facts={version:row.version,sourceState:row.source_state,processingState:row.processing_state,reservationId:row.reservation_id,sourceRevisionId:row.source_revision_id,normalizedRevisionId:row.normalized_revision_id,mappingVersion:row.mapping_version,revoked:row.revoked_at!==null};
+  const row=await db.selectFrom('approval_inbox').selectAll().where('id','=',id).where('scope_id','=',requireApprovals(runtime).scopeId).executeTakeFirst();if(row)facts={version:row.version,sourceState:row.source_state,processingState:row.processing_state,reservationId:row.reservation_id,sourceRevisionId:row.source_revision_id,normalizedRevisionId:row.normalized_revision_id,mappingVersion:row.mapping_version,revoked:row.revoked_at!==null,closedAt:row.closed_at?.toISOString()??null};
  }
  return{entityType:kind,entityId:id,facts:asJson(facts)};
 }
-export async function approvalWrite(runtime:Runtime,request:FastifyRequest,operation:string,input:unknown,capability:Capability,perform:(db:ApprovalTransaction,actorId:string,captureBefore:()=>Promise<void>)=>Promise<Outcome>):Promise<Outcome>{
+export async function approvalWrite(runtime:Runtime,request:FastifyRequest,operation:string,input:unknown,capability:Capability,perform:(db:ApprovalTransaction,actorId:string,captureBefore:()=>Promise<void>)=>Promise<Outcome>,note?:string):Promise<Outcome>{
  if(!request.actor)throw new ApiFailure(401,'AUTH_REQUIRED');const actorId=request.actor.id,key=request.headers['idempotency-key'];if(typeof key!=='string')throw new ApiFailure(400,'IDEMPOTENCY_REQUIRED');const config=requireApprovals(runtime);
  return runtime.db.transaction().execute(async db=>{
   await db.selectFrom('staff').select('id').where('id','=',actorId).forUpdate().execute();const actor=await authenticate(db,request);if(!capabilitiesForRoles(actor.roles).includes(capability))throw new ApiFailure(403,'FORBIDDEN');
   const previous=await db.selectFrom('idempotency').select('operation').where('actor_id','=',actorId).where('key','=',key).where('operation','like','approval.%').executeTakeFirst();if(previous&&previous.operation!==operation)throw new ApiFailure(409,'IDEMPOTENCY_CONFLICT');
   return idempotent(db,actorId,operation,key,{fingerprint:config.vault.fingerprint(input)},async()=>{
    await sql`savepoint approval_write`.execute(db);
-   try{const captured:{before:Awaited<ReturnType<typeof approvalAuditSnapshot>>}={before:null};const captureBefore=async()=>{captured.before=await approvalAuditSnapshot(db,runtime,actorId,operation);};const result=await perform(db,actorId,captureBefore);const after=await approvalAuditSnapshot(db,runtime,actorId,operation,result.body);const entity=after??captured.before;await db.insertInto('audit_event').values({actor_id:actorId,action:operation.split(':')[0]!,entity_type:entity?.entityType??'approval_operation',entity_id:entity?.entityId??operation,before_after:asJson(redactSensitive({capability,before:captured.before?.facts??null,after:after?.facts??null})),request_id:request.id}).execute();await sql`set constraints all immediate`.execute(db);await sql`release savepoint approval_write`.execute(db);return result;}
+   try{const captured:{before:Awaited<ReturnType<typeof approvalAuditSnapshot>>}={before:null};const captureBefore=async()=>{captured.before=await approvalAuditSnapshot(db,runtime,actorId,operation);};const result=await perform(db,actorId,captureBefore);const after=await approvalAuditSnapshot(db,runtime,actorId,operation,result.body);const entity=after??captured.before;await db.insertInto('audit_event').values({actor_id:actorId,action:operation.split(':')[0]!,entity_type:entity?.entityType??'approval_operation',entity_id:entity?.entityId??operation,before_after:asJson(redactSensitive({capability,...(note?{note}:{}),before:captured.before?.facts??null,after:after?.facts??null})),request_id:request.id}).execute();await sql`set constraints all immediate`.execute(db);await sql`release savepoint approval_write`.execute(db);return result;}
    catch(caught){const error=caught instanceof ApprovalDomainError?new ApiFailure(409,caught.code):caught;if(!(error instanceof ApiFailure)||error.status>=500)throw error;await sql`rollback to savepoint approval_write`.execute(db);await sql`release savepoint approval_write`.execute(db);return{status:error.status,body:asJson(createApiError(error.code,request.id))};}
   });
  });

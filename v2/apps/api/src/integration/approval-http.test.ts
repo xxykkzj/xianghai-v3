@@ -7,7 +7,7 @@ import type { ProviderApprovalEvent, ProviderApprovalForm, ApprovalProvider } fr
 import { syntheticApprovalForm, syntheticApprovalMapping } from '../../../../packages/domain/test/helpers/approval-form.js';
 import { createDevelopmentApplication } from '../dev-application.js';
 import { acceptApprovalEvent, processApprovalInbox } from '../approval-processing.js';
-import { processApprovalBackfill } from '../approval-backfills.js';
+import { backfillApprovalTotals, processApprovalBackfill } from '../approval-backfills.js';
 import { loadApprovalPayload, saveApprovalRevision } from '../approval-common.js';
 import { asJson } from '../inventory-common.js';
 import { staff, type Identity } from './team-test-fixtures.js';
@@ -184,15 +184,19 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
    expectedInboxVersion:correctable.draft.inboxVersion,expectedDraftVersion:correctable.draft.version,payload,
   },front,'PUT');
   expect(saved.statusCode,saved.body).toBe(200);
+  expect(await app.runtime.db.selectFrom('approval_inbox').select('effective_total')
+   .where('id','=',approval.id).executeTakeFirstOrThrow()).toEqual({effective_total:1});
   const legacy=await fixture(false);
   await app.runtime.db.transaction().execute(async db=>{
    const inbox=await db.selectFrom('approval_inbox').selectAll().where('id','=',legacy.approval.id).forUpdate().executeTakeFirstOrThrow();
    const normalized=await loadApprovalPayload(db,app.runtime,inbox,inbox.normalized_revision_id!);
    const shortened={...normalized,rows:normalized.rows.slice(0,1)};
    const id=await saveApprovalRevision(db,app.runtime,inbox,'NORMALIZED',shortened,{mappingVersion:inbox.mapping_version,normalized:shortened});
-   await db.updateTable('approval_inbox').set({normalized_revision_id:id}).where('id','=',inbox.id).execute();
+   await db.updateTable('approval_inbox').set({normalized_revision_id:id,effective_total:null}).where('id','=',inbox.id).execute();
   });
   await attachLegacyReservation(legacy.approval.id);
+  await app.runtime.db.updateTable('approval_inbox').set({effective_total:null}).where('id','=',approval.id).execute();
+  await backfillApprovalTotals(app.runtime);
 
   const page=ApprovalsResponseSchema.parse((await read('/approvals?limit=100')).json());
   for(const id of [approval.id,legacy.approval.id]){
@@ -209,6 +213,93 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   await acceptApprovalEvent(app.runtime,{...event,eventId:randomUUID()});
   await processApprovalInbox(app.runtime,approval.id);
   expect(ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval.progress).toEqual({total:2,registered:1,remaining:1});
+ });
+ it('R05-1 结单和撤销同步更新待处理、分页总数和审计，保留实际登记进度',async()=>{
+  const {approval}=await fixture(),url='/approvals/'+approval.id+'/closure';
+  const page=async(query:string)=>ApprovalsResponseSchema.parse((await read('/approvals?'+query)).json());
+  const before=await page('needsAttention=true&limit=1');
+  const key=randomUUID(),input={expectedVersion:approval.version,closed:true,note:'其余人员不来了'};
+  expect((await write(url,input,cleaner)).statusCode).toBe(403);
+  const response=await write(url,input,front,'POST',key);
+  expect(response.statusCode,response.body).toBe(200);
+  const closed=ApprovalResponseSchema.parse(response.json()).approval;
+  expect(closed).toMatchObject({needsAttention:false,closedAt:expect.any(String),progress:approval.progress,allowedActions:['REOPEN']});
+  expect((await write(url,input,front,'POST',key)).json()).toEqual(response.json());
+  expect((await write(url,input)).statusCode).toBe(409);
+  const audit=await app.runtime.db.selectFrom('audit_event').select(['before_after','actor_id'])
+   .where('action','=','approval.closed').where('entity_id','=',approval.id).execute();
+  expect(audit).toEqual([{actor_id:staff.front,before_after:expect.objectContaining({
+   note:input.note,before:expect.objectContaining({closedAt:null}),after:expect.objectContaining({closedAt:closed.closedAt}),
+  })}]);
+  const pending=await page('needsAttention=true&limit=100');
+  expect(pending.pendingCount).toBe(before.pendingCount-1);
+  expect(pending.approvals.some(row=>row.id===approval.id)).toBe(false);
+  expect((await page('needsAttention=false&limit=100')).approvals.find(row=>row.id===approval.id))
+   .toMatchObject({closedAt:closed.closedAt,needsAttention:false});
+  expect((await write('/card-batches',{recipientName:'合成结单',approvalInboxId:approval.id,headcount:1,
+   cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'})).statusCode).toBe(409);
+  const reopened=await write(url,{closed:false,expectedVersion:closed.version});
+  expect(ApprovalResponseSchema.parse(reopened.json()).approval).toMatchObject({
+   closedAt:null,needsAttention:true,allowedActions:expect.arrayContaining(['REGISTER','CLOSE']),
+  });
+  expect((await page('needsAttention=true&limit=1')).pendingCount).toBe(before.pendingCount);
+  expect(await app.runtime.db.selectFrom('audit_event').select('id').where('entity_id','=',approval.id)
+   .where('action','=','approval.reopened').execute()).toHaveLength(1);
+ });
+ it('R05-1 已建单审批可以无备注结单，保留订单关联',async()=>{
+  const {approval}=await fixture(false),reservation=await attachLegacyReservation(approval.id);
+  const result=await write('/approvals/'+approval.id+'/closure',{expectedVersion:approval.version,closed:true});
+  expect(result.statusCode,result.body).toBe(200);
+  expect(ApprovalResponseSchema.parse(result.json()).approval).toMatchObject({
+   reservation,processingState:'CREATED',needsAttention:false,closedAt:expect.any(String),
+   allowedActions:expect.arrayContaining(['OPEN_RESERVATION','REOPEN']),
+  });
+ });
+ it('R05-2 登记和批次人数变更同步汇总，未知人数不按零计算',async()=>{
+  const {approval}=await fixture(false);
+  const counts=()=>app.runtime.db.selectFrom('approval_inbox').select(['effective_total','registered_count'])
+   .where('id','=',approval.id).executeTakeFirstOrThrow();
+  expect(await counts()).toEqual({effective_total:2,registered_count:0});
+  const result=await write('/card-batches',{recipientName:'合成计数',approvalInboxId:approval.id,headcount:1,
+   cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'});
+  const {batch}=CardBatchResponseSchema.parse(result.json());
+  expect(await counts()).toEqual({effective_total:2,registered_count:1});
+  for (const headcount of [null,2,1]) {
+   await app.runtime.db.updateTable('card_batch').set({headcount}).where('id','=',batch.id).execute();
+   expect(await counts()).toEqual({effective_total:2,registered_count:headcount});
+   const detail=ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval;
+   expect(detail.progress?.remaining).toBe(headcount===null?null:2-headcount);
+   if(headcount!==null)expect(detail.needsAttention).toBe(headcount<2);
+  }
+ });
+ it('R05-2 一条坏修订不阻断其他回填，列表、计数和首页提醒均不解密',async()=>{
+  const bad=(await fixture(false)).approval,good=(await fixture(false)).approval,db=app.runtime.db;
+  const inbox=await db.selectFrom('approval_inbox').selectAll().where('id','=',bad.id).executeTakeFirstOrThrow();
+  const original=await db.selectFrom('approval_payload_revision').selectAll()
+   .where('id','=',inbox.normalized_revision_id!).executeTakeFirstOrThrow();
+  const id=randomUUID();
+  // 密文绑定修订编号，复制到新编号模拟无法解密的历史数据。
+  await db.insertInto('approval_payload_revision').values({id,inbox_id:bad.id,kind:'NORMALIZED',
+   version:original.version+1,payload_encrypted:original.payload_encrypted}).execute();
+  await db.updateTable('approval_inbox').set({normalized_revision_id:id,effective_total:null}).where('id','=',bad.id).execute();
+  await db.updateTable('approval_inbox').set({effective_total:null}).where('id','=',good.id).execute();
+  await backfillApprovalTotals(app.runtime);
+  expect((await read('/approvals/'+bad.id)).json()).toMatchObject({code:'APPROVAL_DETAILS_UNAVAILABLE'});
+  expect((await read('/approvals/'+good.id)).statusCode).toBe(200);
+  const decrypt=vi.spyOn(app.runtime.approvals!.vault,'decrypt');
+  try {
+   const page=ApprovalsResponseSchema.parse((await read('/approvals?limit=100')).json());
+   expect(page.approvals.find(row=>row.id===bad.id)?.progress?.total).toBeNull();
+   expect(page.approvals.find(row=>row.id===good.id)?.progress?.total).toBe(2);
+   const home=ApprovalsResponseSchema.parse((await read('/approvals?needsAttention=true&limit=1')).json());
+   expect(home.pendingCount).toBe(page.approvals.filter(row=>row.needsAttention).length);
+   expect(home.approvals).toHaveLength(1);
+   expect(home.nextCursor).not.toBeNull();
+   const next=ApprovalsResponseSchema.parse((await read('/approvals?needsAttention=true&limit=1&cursor='+home.nextCursor)).json());
+   expect(next.pendingCount).toBe(home.pendingCount);
+   expect(next.approvals[0]?.id).not.toBe(home.approvals[0]?.id);
+   expect(decrypt).not.toHaveBeenCalled();
+  } finally {decrypt.mockRestore();}
  });
  it('R04-7 pending and non-pending pages agree with registration progress and parsing issues',async()=>{
   const pending=await fixture(false),complete=await fixture(false),problem=await fixture(),revoked=await fixture(false),waiting=await fixture(false);

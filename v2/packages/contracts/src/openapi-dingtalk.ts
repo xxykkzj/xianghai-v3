@@ -28,6 +28,7 @@ export const dingTalkPaths={
  '/api/approvals/{id}/correction-drafts':{post:write('createApprovalCorrection',approvalManage,'CreateApprovalCorrection','ApprovalCorrectionResponse','ApprovalError',[id('id')],'201',['200'])},
  '/api/approval-correction-drafts/{draftId}':{get:read('readApprovalCorrection',approvalManage,'ApprovalCorrectionResponse','ApprovalError',[id('draftId')]),put:write('saveApprovalCorrection',approvalManage,'SaveApprovalCorrection','ApprovalCorrectionResponse','ApprovalError',[id('draftId')])},
  '/api/approvals/{id}/retry':{post:{...write('retryApproval',approvalManage,'ApprovalRetry','ApprovalResponse','ApprovalError',[id('id')],'202'),description:'重新核验当前启用映射。因未接入模板而忽略的实例须先配置映射，再通过补拉恢复；普通重试不采集其原文。'}},
+ '/api/approvals/{id}/closure':{post:write('setApprovalClosure',approvalManage,'ApprovalClosure','ApprovalResponse','ApprovalError',[id('id')])},
  '/api/approvals/{id}/ignore':{post:write('ignoreApproval',approvalManage,'ApprovalIgnore','ApprovalResponse','ApprovalError',[id('id')])},
  '/api/approval-mappings':{get:read('listApprovalMappings','approval.mappings.manage','ApprovalMappingsResponse','ApprovalError')},
  '/api/approval-mappings/{id}':{put:write('saveApprovalMapping','approval.mappings.manage','SaveApprovalMapping','ApprovalMappingResponse','ApprovalError',[id('id')])},

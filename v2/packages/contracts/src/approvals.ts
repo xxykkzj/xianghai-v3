@@ -41,8 +41,9 @@ export const ApprovalIssueSchema = z.strictObject({
 export const ApprovalProcessingStateSchema=z.enum(['RECEIVED','PROCESSING','NEEDS_ACTION','CREATED','IGNORED','REVOKED']);
 export const ApprovalSourceViewSchema=z.strictObject({state:z.enum(['UNKNOWN','RUNNING','AGREED','REFUSED','REVOKED']),revokedAt:z.iso.datetime({offset:true}).nullable()});
 export const ApprovalRowViewSchema=z.strictObject({rowId:IdSchema,originalRowNumber:z.number().int().positive(),memberId:IdSchema.nullable(),name:personalText(100),gender:PersonGenderSchema.nullable(),phone:PhoneSchema.nullable(),document:ProtectedDocumentSchema});
-export const ApprovalActionSchema=z.enum(['CORRECT','REGISTER','RETRY_FETCH','RETRY_PARSE','IGNORE','OPEN_RESERVATION']);
+export const ApprovalActionSchema=z.enum(['CORRECT','REGISTER','RETRY_FETCH','RETRY_PARSE','IGNORE','OPEN_RESERVATION','CLOSE','REOPEN']);
 export const ApprovalSummarySchema=z.strictObject({
+ closedAt:z.iso.datetime({offset:true}).nullable().optional(),
  progress:z.strictObject({registered:z.int().nonnegative().nullable(),total:z.int().nonnegative().nullable(),remaining:z.int().nonnegative().nullable()}).optional(),
  id:IdSchema,version:VersionSchema,instanceReference:z.string().min(1).max(200),templateId:z.string().min(1).max(200),source:ApprovalSourceViewSchema,
  processingState:ApprovalProcessingStateSchema,needsAttention:z.boolean(),reservation:z.strictObject({id:IdSchema,reference:z.string().min(1).max(100)}).nullable(),
@@ -58,7 +59,7 @@ export const ApprovalDetailSchema=ApprovalSummarySchema.safeExtend({
  mappingVersion:VersionSchema.nullable(),parsed:z.strictObject({during:DateRangeSchema,computedNights:z.number().int().positive(),declaredDuration:z.number().int().nonnegative().nullable(),referrer:personalText(100).nullable(),approvalLink:z.url().max(2000).refine(value=>new URL(value).protocol==='https:','审批链接必须使用 HTTPS。').nullable()}).nullable(),
  rows:z.array(ApprovalRowViewSchema).max(500),issues:z.array(ApprovalIssueSchema).max(2008),attempts:z.array(ApprovalAttemptSchema).max(100),
 });
-export const ApprovalsResponseSchema=z.strictObject({approvals:z.array(ApprovalSummarySchema).max(100),nextCursor:z.string().max(1000).nullable()});
+export const ApprovalsResponseSchema=z.strictObject({pendingCount:z.int().nonnegative(),approvals:z.array(ApprovalSummarySchema).max(100),nextCursor:z.string().max(1000).nullable()});
 export const ApprovalResponseSchema=z.strictObject({approval:ApprovalDetailSchema});
 export const ApprovalCorrectionRowInputSchema=z.strictObject({rowId:IdSchema,name:personalText(100),gender:PersonGenderSchema.nullable(),phone:PhoneSchema.nullable(),document:DocumentActionSchema});
 const CorrectionFields={startDate:BusinessDateSchema.nullable(),lastNight:BusinessDateSchema.nullable(),declaredDuration:z.number().int().nonnegative().max(3650000).nullable(),referrer:personalText(100).nullable()};
@@ -68,6 +69,7 @@ export const CreateApprovalCorrectionSchema=z.strictObject({draftId:IdSchema,exp
 export const SaveApprovalCorrectionSchema=z.strictObject({expectedInboxVersion:VersionSchema,expectedDraftVersion:VersionSchema,payload:ApprovalCorrectionInputSchema});
 export const ApprovalCorrectionResponseSchema=z.strictObject({draft:z.strictObject({id:IdSchema,version:VersionSchema,inboxId:IdSchema,inboxVersion:VersionSchema,sourceRevisionId:IdSchema,mappingVersion:VersionSchema,payload:ApprovalCorrectionViewSchema}),issues:z.array(ApprovalIssueSchema).max(2008),canCreate:z.boolean()});
 export const ApprovalRetrySchema=z.strictObject({expectedVersion:VersionSchema,phase:z.enum(['FETCH','PARSE'])});
+export const ApprovalClosureSchema=z.strictObject({expectedVersion:VersionSchema,closed:z.boolean(),note:personalText(500).optional()});
 export const ApprovalIgnoreSchema=z.strictObject({expectedVersion:VersionSchema,reason:personalText(500).min(1)});
 export const ApprovalSelectorSchema=z.strictObject({key:z.string().min(1).max(200).optional(),label:personalText(100).min(1).optional()}).refine(value=>(value.key===undefined)!==(value.label===undefined),'映射必须且只能指定一个字段编号或名称。');
 /** Existing separately mapped fields remain valid without a migration or added discriminator. */
@@ -110,6 +112,7 @@ export type CreateApprovalCorrection=z.infer<typeof CreateApprovalCorrectionSche
 export type SaveApprovalCorrection=z.infer<typeof SaveApprovalCorrectionSchema>;
 export type ApprovalCorrectionResponse=z.infer<typeof ApprovalCorrectionResponseSchema>;
 export type ApprovalRetry=z.infer<typeof ApprovalRetrySchema>;
+export type ApprovalClosure=z.infer<typeof ApprovalClosureSchema>;
 export type ApprovalIgnore=z.infer<typeof ApprovalIgnoreSchema>;
 export type ApprovalSelector=z.infer<typeof ApprovalSelectorSchema>;
 export type ApprovalSeparateFields=z.infer<typeof ApprovalSeparateFieldsSchema>;
