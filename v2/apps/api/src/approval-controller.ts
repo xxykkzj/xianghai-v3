@@ -1,9 +1,8 @@
 import { Body, Controller, Get, Inject, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { RouteConfig } from '@nestjs/platform-fastify';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { sql } from 'kysely';
 import { z } from 'zod';
-import { IdSchema, ApprovalProcessingStateSchema, ApprovalsResponseSchema, CreateApprovalCorrectionSchema, SaveApprovalCorrectionSchema, ApprovalRetrySchema, ApprovalIgnoreSchema, SaveApprovalMappingSchema, CreateApprovalBackfillSchema } from '@hms/contracts';
+import { IdSchema, ApprovalProcessingStateSchema, ApprovalsResponseSchema, CreateApprovalCorrectionSchema, SaveApprovalCorrectionSchema, ApprovalRetrySchema, ApprovalIgnoreSchema, SaveApprovalMappingSchema, CreateApprovalBackfillSchema, type ApprovalSummary } from '@hms/contracts';
 import { RUNTIME, type Runtime } from './runtime.js';
 import { Access } from './policy.js';
 import { ApiFailure } from './errors.js';
@@ -22,11 +21,23 @@ export class ApprovalController {
  receipt(@Param('key')key:string,@Req()request:FastifyRequest){return approvalReceipt(this.runtime,request,uuid(key));}
  @Get('approvals') @Access('approvals.read')
  async list(@Query()query:unknown){const input=parse(QuerySchema,query);return this.runtime.db.transaction().setIsolationLevel('repeatable read').execute(async db=>{
-  let q=db.selectFrom('approval_inbox').selectAll().where('scope_id','=',requireApprovals(this.runtime).scopeId);if(input.cursor)q=q.where('id','>',input.cursor);if(input.state)q=q.where('processing_state','=',input.state);else q=q.where('processing_state','!=','IGNORED');
-  if(input.needsAttention){const attention=sql<boolean>`(approval_inbox.processing_state <> 'IGNORED' and jsonb_array_length(approval_inbox.issues)>0 and exists(select 1 from approval_mapping m where m.scope_id=approval_inbox.scope_id and m.template_id=approval_inbox.template_id and m.enabled))`;q=q.where(attention,'=',input.needsAttention==='true');}
-  const rows=await q.orderBy('id').limit(input.limit+1).execute(),page=rows.slice(0,input.limit);
-  const progress=await approvalProgress(db,page.map(row=>row.id));
-  return ApprovalsResponseSchema.parse({approvals:await Promise.all(page.map(row=>approvalSummary(db,row,progress.get(row.id)))),nextCursor:rows.length>input.limit?page.at(-1)!.id:null});
+  let q=db.selectFrom('approval_inbox').selectAll().where('scope_id','=',requireApprovals(this.runtime).scopeId);
+  if(input.state)q=q.where('processing_state','=',input.state);else q=q.where('processing_state','!=','IGNORED');
+  if(input.needsAttention==='true')q=q.where('source_state','=','AGREED');
+  const approvals:ApprovalSummary[]=[];
+  const batchSize=input.needsAttention===undefined?input.limit+1:Math.max(50,input.limit+1);
+  let cursor=input.cursor;
+  // Encrypted rosters are counted before matching and slicing the requested page.
+  while(approvals.length<=input.limit){
+   const rows=await (cursor?q.where('id','>',cursor):q).orderBy('id').limit(batchSize).execute();
+   const progress=await approvalProgress(db,this.runtime,rows);
+   const summaries=await Promise.all(rows.map(row=>approvalSummary(db,row,progress.get(row.id)!)));
+   approvals.push(...summaries.filter(summary=>input.needsAttention===undefined||summary.needsAttention===(input.needsAttention==='true')));
+   if(rows.length<batchSize)break;
+   cursor=rows.at(-1)!.id;
+  }
+  const page=approvals.slice(0,input.limit);
+  return ApprovalsResponseSchema.parse({approvals:page,nextCursor:approvals.length>input.limit?page.at(-1)!.id:null});
  });}
 
  @Get('approvals/:id') @Access('approvals.read')

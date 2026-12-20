@@ -11,10 +11,10 @@ const initial = props.approval?.registration;
 const arrivalOn = ref(initial?.arrivalOn ?? '');
 const departureOn = ref(initial?.departureOn ?? '');
 if (props.approval) {
-  const remaining = props.approval.progress?.remaining;
+  const remaining = props.approval.progress?.remaining ?? 0;
   fields.recipientName = initial?.recipientName ?? '';
   fields.teamName = initial?.teamName ?? '';
-  fields.headcount = remaining ? String(remaining) : '';
+  fields.headcount = remaining > 0 ? String(remaining) : '';
   fields.remarks = '审批编号：' + props.approval.instanceReference;
   fields.expiresOn = initial?.expiresOn ?? '';
 }
