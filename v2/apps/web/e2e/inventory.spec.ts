@@ -338,8 +338,10 @@ test('KEY-01 T19：补齐跨楼层的门锁代号后可切换设备模式', asyn
   await login(page);
   await page.goto('/inventory');
   const newMode = page.getByLabel('新楼栋房卡模式', { exact: true });
+  const newDeviceMode = newMode.locator('option[value="DEVICE"]');
   await expect(newMode).toBeEnabled();
-  await expect(newMode.locator('option[value="DEVICE"]')).toBeDisabled();
+  await expect(newDeviceMode).toHaveJSProperty('disabled', true);
+  await expect(newDeviceMode).toBeDisabled();
   await expect(page.getByText('先建楼栋、填门锁代号，再切换', { exact: true })).toBeVisible();
   const buildingName = `合成设备试点楼-${info.project.name}`;
   await page.getByLabel('新楼栋名称').fill(buildingName);
@@ -369,6 +371,7 @@ test('KEY-01 T19：补齐跨楼层的门锁代号后可切换设备模式', asyn
   const mode = page.getByLabel('房卡模式', { exact: true });
   const saveBuilding = page.getByRole('button', { name: '保存楼栋', exact: true });
   const roomCheck = page.getByRole('status').filter({ hasText: '未填门锁代号的客房' });
+  await expect(mode.locator('option[value="DEVICE"]')).toBeEnabled();
   await mode.selectOption({ label: '设备制卡（试点）' });
   await expect(roomCheck).toContainText('未填门锁代号的客房 1 间（201）');
   await expect(roomCheck).toContainText('暂无启用且在线的桌位覆盖本楼栋。');

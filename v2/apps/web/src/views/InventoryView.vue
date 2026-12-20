@@ -214,7 +214,9 @@ onBeforeUnmount(() => { ++catalogSequence; ++floorSequence; ++roomSequence; floo
             <label>新楼栋名称<input v-model="newBuilding" required maxlength="100" aria-label="新楼栋名称" /></label>
             <label>新楼栋房卡模式
               <select v-model="newBuildingKeyMode" aria-label="新楼栋房卡模式" aria-describedby="new-building-device-hint">
-                <option v-for="(label, mode) in keyModeLabels" :key="mode" :value="mode" :disabled="mode === 'DEVICE'">{{ label }}</option>
+                <option value="NONE">{{ keyModeLabels.NONE }}</option>
+                <option value="MANUAL">{{ keyModeLabels.MANUAL }}</option>
+                <option value="DEVICE" disabled>{{ keyModeLabels.DEVICE }}</option>
               </select>
             </label>
             <small id="new-building-device-hint">先建楼栋、填门锁代号，再切换</small>
