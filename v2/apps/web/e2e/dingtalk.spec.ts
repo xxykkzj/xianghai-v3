@@ -348,6 +348,15 @@ test('LED-08：审批带入登记，前台修改后首页显示关联批次', as
     await expect(page.getByText('已登记 0 人 / 共 6 人，剩余 6 人')).toBeVisible();
     await expect(page.getByRole('link', { name: /^打开已有订单/ })).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath('shots', 'approval-detail.png') });
+    await page.getByLabel('结单备注（选填）').fill('其余人员不来了');
+    await page.getByRole('button', { name: '登记完毕', exact: true }).click();
+    await expect(page.getByRole('button', { name: '撤销结单' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('已登记完毕，其余人员不再登记。')).toBeVisible();
+    await expect(page.getByRole('button', { name: '带入登记', exact: true })).toBeDisabled();
+    await page.screenshot({ path: test.info().outputPath('shots', 'approval-closed.png') });
+    await page.getByRole('button', { name: '撤销结单' }).click();
+    await expect(page.getByRole('button', { name: '带入登记', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: '带入登记', exact: true }).click();
     const form = page.getByRole('dialog', { name: '登记房卡', exact: true });
     await expect(form.getByLabel('领卡人')).toHaveValue('合成代提人');

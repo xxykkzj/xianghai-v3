@@ -10,7 +10,7 @@ vi.mock('../api', async original => ({ ...await original<typeof import('../api')
 const scopes: ReturnType<typeof effectScope>[] = [];
 const id = '00000000-0000-4000-8000-000000000001', secondId = '00000000-0000-4000-8000-000000000002';
 function approval(value: string): ApprovalSummary {
-  return ApprovalsResponseSchema.parse({ approvals: [{ id: value, version: 1, instanceReference: `合成审批${value}`, templateId: 'synthetic', source: { state: 'AGREED', revokedAt: null }, processingState: 'NEEDS_ACTION', needsAttention: true, reservation: null, receivedAt: '2026-10-11T00:00:00Z', updatedAt: '2026-10-11T00:00:00Z', issueCounts: { blocking: 1, warning: 0 }, allowedActions: ['CORRECT'] }], nextCursor: null }).approvals[0]!;
+  return ApprovalsResponseSchema.parse({ pendingCount: 1, approvals: [{ id: value, version: 1, instanceReference: `合成审批${value}`, templateId: 'synthetic', source: { state: 'AGREED', revokedAt: null }, processingState: 'NEEDS_ACTION', needsAttention: true, reservation: null, receivedAt: '2026-10-11T00:00:00Z', updatedAt: '2026-10-11T00:00:00Z', issueCounts: { blocking: 1, warning: 0 }, allowedActions: ['CORRECT'] }], nextCursor: null }).approvals[0]!;
 }
 function setup() { const scope = effectScope(); scopes.push(scope); return scope.run(useApprovalPages)!; }
 beforeEach(() => { setActivePinia(createPinia()); mock.request.mockReset(); const session = useSession(); session.acceptLogin(SessionResponseSchema.parse({ staff: { id, name: '合成员工', status: 'ACTIVE' }, roles: ['ADMIN'], capabilities: capabilitiesForRoles(['ADMIN']), csrfToken: 'T'.repeat(43) }), session.epoch); });

@@ -4,6 +4,7 @@ import type { OptionalTimestamp } from './inventory-types.js';
 export type ApprovalProcessingState='RECEIVED'|'PROCESSING'|'NEEDS_ACTION'|'CREATED'|'IGNORED'|'REVOKED';
 export type ApprovalSourceState='UNKNOWN'|'RUNNING'|'AGREED'|'REFUSED'|'REVOKED';
 export interface ApprovalInboxTable {
+ effective_total:Generated<number|null>;registered_count:Generated<number|null>;closed_at:OptionalTimestamp;
  id:string;scope_id:string;instance_id:string;template_id:string;version:Generated<number>;
  source_state:Generated<ApprovalSourceState>;processing_state:Generated<ApprovalProcessingState>;
  reservation_id:Generated<string|null>;revoked_at:OptionalTimestamp;received_at:DefaultTimestamp;updated_at:DefaultTimestamp;
