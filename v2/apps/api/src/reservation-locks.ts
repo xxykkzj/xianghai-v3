@@ -31,14 +31,16 @@ export function withRoomClearance(change: ReservationChange, roomIds: string[]):
   return { ...change, audit: { ...(change.audit as Record<string, JsonValue>), confirmRoomCardsCleared: true, confirmedRoomIds: roomIds } };
 }
 
-export async function requireLedgerClearance(db: ReservationTransaction, stayIds: readonly string[], confirmed: readonly string[] = []) {
+export async function requireLedgerClearance(db: ReservationTransaction, stayIds: readonly string[],
+  confirmed: readonly string[] = [], departingBatchId?: string) {
   if (!stayIds.length) return [];
   // 批次只记累计张数，不能推断哪间房的卡已收回。
   const pending = await db.selectFrom('card_batch_room as l').innerJoin('card_batch as b', 'b.id', 'l.batch_id')
     .innerJoin('room as r', 'r.id', 'l.room_id')
     .select(['b.id as batchId', 'l.room_id as roomId', 'l.stay_id as stayId', 'r.number as roomNumber'])
     .where('l.stay_id', 'in', stayIds).where('l.removed_at', 'is', null)
-    .whereRef('b.returned_count', '<', 'b.card_count').execute();
+    .whereRef('b.returned_count', '<', 'b.card_count')
+    .$if(departingBatchId !== undefined, query => query.where('b.id', '!=', departingBatchId!)).execute();
   const blocked = pending.filter(row => !confirmed.includes(row.stayId!));
   if (blocked.length) throw new ApiFailure(409, 'CARD_RETURN_REQUIRED', {
     batches: blocked, reason: '请确认这间房的卡已收回或已在必达按房退房。',

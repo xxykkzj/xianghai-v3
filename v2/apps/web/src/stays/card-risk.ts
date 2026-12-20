@@ -42,7 +42,7 @@ export function useCardRiskConfirmation(operation: Operation, sameKey = false) {
         pending.value = null; confirmed.value = false; stale.value = false;
         const field = sameKey ? 'confirmCardRisk' : 'cardRiskConfirmation';
         await operation.run(original.url, { ...original.body, [field]: { snapshot, confirmed: true } },
-            original.schema, original.method, sameKey ? original.key : undefined);
+            original.schema, original.method, undefined, sameKey ? original.key : undefined);
         settle();
     }
     function cancel() { if (!operation.blocked.value) clear(); }

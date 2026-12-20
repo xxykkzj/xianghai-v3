@@ -12,6 +12,8 @@ import TodaySummary from '../components/home/TodaySummary.vue';
 import AdminNeedsAttention from '../components/home/AdminNeedsAttention.vue';
 import HousekeepingHome from '../components/HousekeepingHome.vue';
 import CardLedger from '../components/home/CardLedger.vue';
+import StayHistorySearch from '../components/people/StayHistorySearch.vue';
+import { canReadStayHistory } from '../history/query';
 const store = useSession();
 const router = useRouter();
 const pending = computed(() => store.roles.length === 0);
@@ -62,6 +64,7 @@ async function createUnregistered() {
       </header>
       <template v-if="frontdesk">
         <CardLedger v-if="store.has('reservations.read')" :key="`ledger:${store.epoch}`" />
+        <StayHistorySearch v-if="frontdesk && canReadStayHistory(store.has)" :key="`history:${store.epoch}`" />
         <section v-if="canVisit('/reports', store.has)" data-testid="home-today-statistics" aria-labelledby="home-today-heading">
           <h2 id="home-today-heading">今日统计</h2>
           <TodaySummary :key="`today:${store.epoch}`" @business-date="businessDate = $event" />

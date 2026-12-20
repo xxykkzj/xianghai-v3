@@ -72,7 +72,7 @@ const operation = useProtectedOperation('card-ledger', async body => {
   }
   if (!page) throw new Error('Card ledger refresh failed');
   operation.success.value = `已保存批次 · ${batch.recipientName}`;
-});
+}, { recoverCard: true });
 const risk = useCardRiskConfirmation(operation, true);
 const operationBlocked = computed(() => !canManage.value || operation.blocked.value || reader.loading.value);
 const writeBlocked = computed(() => operationBlocked.value || risk.pending.value !== null);
@@ -184,7 +184,10 @@ watch(operation.failure, failure => {
 async function reload() {
   if (await refresh()) denied.value = false;
 }
-onMounted(reload);
+onMounted(async () => {
+  await reload();
+  await risk.noticeOperation.reconcileOnOpen();
+});
 </script>
 
 <template>

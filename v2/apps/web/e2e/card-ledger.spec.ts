@@ -145,7 +145,7 @@ test('LED-01/04 360px 登记无房混合用途团队 37 张，部分收回再两
   await row.getByRole('button', { name: '收回', exact: true }).click();
   await collect.getByRole('button', { name: '确认收回' }).click();
   await expect(row).toHaveCount(0);
-  await ledger(page).getByLabel('状态', { exact: true }).selectOption('returned');
+  await ledger(page).getByRole('combobox', { name: '状态', exact: true }).selectOption('returned');
   await expect(row).toContainText('已收齐');
   expect((await batches(page, name))[0]).toMatchObject({ returnedCount: 37, markedDisabledInLock: false, rooms: [] });
   await row.getByRole('button', { name: '补记注销', exact: true }).click();
@@ -173,9 +173,11 @@ test('LED-02 房间冲突可只登记待核对，随后补加、移除误录房�
   await form.getByLabel('领卡人').fill(name);
   await form.getByLabel('房号', { exact: true }).fill(occupied.label);
   await form.getByRole('button', { name: '保存登记' }).click();
-  await expect(form.getByRole('alert')).toContainText(/已有住宿安排|冲突/);
+  const outcome = form.locator('.outcome-notice');
+  await expect(outcome).toContainText(/已有住宿安排|冲突/);
+  await expect(outcome.locator('.conflict-list')).toContainText('101');
   await expect(form.getByRole('button', { name: '只登记不占房' })).toBeVisible();
-  await form.getByRole('alert').scrollIntoViewIfNeeded();
+  await outcome.scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath('shots', 'room-conflict.png') });
   expect(await batches(page, name)).toEqual([]);
   await form.getByRole('button', { name: '只登记不占房' }).click();
@@ -293,17 +295,17 @@ test('LED-03 默认在用含逾期，按用途和到期日服务端筛选', asyn
   const overdue = await createBatch(page, marker + '旧', { expiresOn: expired });
   await createBatch(page, marker + '新', { purpose: 'GUEST' });
   await findBatch(page, overdue.recipientName);
-  await expect(ledger(page).getByLabel('状态', { exact: true })).toHaveValue('in_use');
+  await expect(ledger(page).getByRole('combobox', { name: '状态', exact: true })).toHaveValue('in_use');
   await expect(batchRow(page, overdue.id)).toContainText('逾期未收');
   await ledger(page).getByLabel('领卡人、团队或房号').fill(marker);
   await ledger(page).getByText('更多筛选', { exact: true }).click();
-  await ledger(page).getByLabel('用途', { exact: true }).selectOption('VISITOR');
+  await ledger(page).getByRole('combobox', { name: '用途', exact: true }).selectOption('VISITOR');
   await ledger(page).getByLabel('到期日起').fill(expired);
   await ledger(page).getByLabel('到期日止').fill(expired);
   await ledger(page).getByRole('button', { name: '筛选', exact: true }).click();
   await expect(batchRow(page, overdue.id)).toBeVisible();
   await expect(ledger(page).getByText(marker + '新', { exact: true })).toHaveCount(0);
-  await ledger(page).getByLabel('状态', { exact: true }).selectOption('overdue');
+  await ledger(page).getByRole('combobox', { name: '状态', exact: true }).selectOption('overdue');
   await expect(batchRow(page, overdue.id)).toBeVisible();
 });
 

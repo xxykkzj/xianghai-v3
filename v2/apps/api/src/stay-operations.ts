@@ -50,11 +50,13 @@ async function markReturnRequired(db:ReservationTransaction,stay:StayRow,cardIds
  if(ids.length)await db.updateTable('key_card').set({return_required_at:at,return_reason:'CHECKOUT',version:sql<number>`version+1`,updated_at:new Date()}).where('id','in',ids).execute();
 }
 /** Used by manual commands and optional overdue processing; actual people and room capacity stay distinct. */
-export async function checkOutStays(db:ReservationTransaction,id:string,actor:string|null,input:z.infer<typeof CheckOutSchema>,now?:Date):Promise<ReservationChange>{
+export async function checkOutStays(db:ReservationTransaction,id:string,actor:string|null,input:z.infer<typeof CheckOutSchema>,now?:Date,
+ options?:{departingBatchId:string}):Promise<ReservationChange>{
  const context=await lockStayContext(db,id,input.expectedVersion);now=await stayClock(db,now);const at=occurrenceAt(input.occurrence,now);const day=businessDateAt(at);
  const selections=input.selections.map(s=>({...selectStay(context,s,'CHECK_OUT'),input:s}));
  const cleared = await requireLedgerClearance(db, selections.map(s => s.stay.id),
-   selections.filter(s => actor && s.input.scope === 'ROOM' && s.input.confirmRoomCardsCleared).map(s => s.stay.id));
+   selections.filter(s => actor && s.input.scope === 'ROOM' && s.input.confirmRoomCardsCleared).map(s => s.stay.id),
+   options?.departingBatchId);
  prepareStayReasons(db,actor,input);
  const departures:{roomId:string;eventId:string}[]=[];
  for(const {stay,occupants,input:selection} of selections){

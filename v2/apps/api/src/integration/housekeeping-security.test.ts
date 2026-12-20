@@ -47,6 +47,27 @@ async function fixture(type: 'CLEANING' | 'INSPECTION' | 'MAINTENANCE' = 'CLEANI
 beforeAll(async () => { f = await teamFixture(); });
 afterAll(async () => { await f?.app.close(); });
 describe('HK-03 HK-06 IAM-03 task receipt stable identity and current authority', () => {
+  it.each(['seal-first', 'write-first', 'concurrent'] as const)('T11 serializes mini completion and sealing within the same binding (%s)', async order => {
+    const who = await employee(), bound = await mini(who), x = await fixture(), key = randomUUID();
+    const taskPath = `/tasks/${x.task}`, receiptPath = taskPath + '/operations/' + key;
+    const seal = () => native(bound.token, receiptPath + '/abandon', {}, key);
+    const submit = () => native(bound.token, taskPath + '/complete', { expectedVersion: x.version, confirmed: true }, key);
+    expect((await native(bound.token, receiptPath)).json()).toEqual({ state: 'NOT_FOUND' });
+    const [closed, sent] = order === 'seal-first' ? [await seal(), await submit()] : order === 'write-first'
+      ? await submit().then(async response => [await seal(), response] as const) : await Promise.all([seal(), submit()]);
+    expect(closed.statusCode, closed.body).toBe(200);
+    expect(closed.json()).toEqual({ state: 'COMPLETED', status: sent.statusCode, body: sent.json() });
+    const next = await mini(who, bound.bindingId);
+    expect((await native(next.token, receiptPath)).json()).toEqual(closed.json());
+    expect((await f.read(receiptPath, who)).json()).toEqual({ state: 'NOT_FOUND' });
+    expect((await seal()).json()).toEqual(closed.json());
+    expect((await submit()).json()).toEqual(sent.json());
+    const succeeded = sent.statusCode === 200;
+    if (order !== 'concurrent') expect(succeeded).toBe(order === 'write-first');
+    if (!succeeded) expect(sent.json()).toMatchObject({ code: 'OPERATION_ABANDONED' });
+    const row = await f.app.runtime.db.selectFrom('task').select(['status', 'version']).where('id', '=', x.task).executeTakeFirstOrThrow();
+    expect(row).toEqual({ status: succeeded ? 'DONE' : 'PENDING', version: x.version + (succeeded ? 1 : 0) });
+  });
   it('HK-03 same employee Web re-login recovers a create receipt without creating another task', async () => {
     const who = await employee('FRONT_DESK'), x = await fixture('INSPECTION'), key = randomUUID();
     const input = { roomId: x.room, expectedRoomVersion: 1, type: 'INSPECTION', description: '合成重登后核对', closure: null };

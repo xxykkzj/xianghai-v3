@@ -11,6 +11,7 @@ import type { ReservationChange, ReservationTransaction } from './reservation-co
 import { stayClock } from './stay-common.js';
 import { loadBatch } from './ledger-read.js';
 import { addBatchRooms, removeBatchRoom } from './ledger-rooms.js';
+import { departBatchRooms } from './ledger-departures.js';
 
 function snapshot(batch: CardBatch) {
   return {
@@ -20,15 +21,20 @@ function snapshot(batch: CardBatch) {
   };
 }
 
-function change(before: CardBatch | null, batch: CardBatch, manualFallback = false): ReservationChange {
+function change(before: CardBatch | null, batch: CardBatch, options: {
+  manualFallback?: boolean | undefined;
+  departedRooms?: Awaited<ReturnType<typeof departBatchRooms>> | undefined;
+} = {}): ReservationChange {
+  const { manualFallback = false, departedRooms } = options;
   const rooms = [...(before?.rooms ?? []), ...batch.rooms];
   return {
     status: before ? 200 : 201, entityType: 'card_batch', entityId: batch.id, notify: false,
-    body: asJson(CardBatchResponseSchema.parse({ batch })),
+    body: asJson(CardBatchResponseSchema.parse({ batch, ...(departedRooms ? { departedRooms } : {}) })),
     audit: {
       manualFallback,
       roomIds: [...new Set(rooms.map(r => r.roomId))],
       stayIds: [...new Set(rooms.flatMap(r => r.stayId ? [r.stayId] : []))],
+      ...(departedRooms ? { type: 'CHECKED_OUT', affectedStayIds: departedRooms.map(room => room.stayId) } : {}),
       before: before ? snapshot(before) : {}, after: snapshot(batch),
     },
   };
@@ -50,22 +56,24 @@ export async function createBatch(db: ReservationTransaction, runtime: Runtime, 
   if (input.cardNumbers.length) await db.insertInto('card_batch_number').values(
     input.cardNumbers.map((number, i) => ({ batch_id: id, position: i + 1, printed_number: number })),
   ).execute();
-  return withCardRiskAudit(change(null, await loadBatch(db, id, businessDateAt(now)), input.manualFallback), proof);
+  return withCardRiskAudit(change(null, await loadBatch(db, id, businessDateAt(now)), { manualFallback: input.manualFallback }), proof);
 }
 
-export async function returnCards(db: ReservationTransaction, id: string, input: ReturnCards) {
+export async function returnCards(db: ReservationTransaction, actor: string, id: string, input: ReturnCards) {
   const today = businessDateAt(await stayClock(db));
   const before = await loadBatch(db, id, today);
-  const total = ledgerReturnTotal(before.cardCount, before.returnedCount, input.count, input.markedDisabledInLock);
+  const total = input.count === 0 && input.confirmDeparture ? before.returnedCount
+    : ledgerReturnTotal(before.cardCount, before.returnedCount, input.count, input.markedDisabledInLock);
   if (total === null) throw new ApiFailure(409, 'VALIDATION_ERROR', {
     remaining: before.cardCount - before.returnedCount,
     fields: [{ field: 'count', message: '本次收回张数超过未收张数。' }],
   });
+  const departedRooms = input.confirmDeparture ? await departBatchRooms(db, actor, before, input.departureLinkIds) : undefined;
   const disabled = before.markedDisabledInLock || input.markedDisabledInLock === true;
   await db.updateTable('card_batch').set({ returned_count: total, marked_disabled_in_lock: disabled })
     .where('id', '=', id).execute();
   return change(before, { ...before, returnedCount: total, markedDisabledInLock: disabled,
-    status: ledgerStatus(before.cardCount, total, before.expiresOn, today) });
+    status: ledgerStatus(before.cardCount, total, before.expiresOn, today) }, { departedRooms });
 }
 
 export async function editBatchRooms(db: ReservationTransaction, runtime: Runtime, actor: string, id: string, input: EditCardBatchRooms) {
@@ -86,7 +94,7 @@ export async function editBatchRooms(db: ReservationTransaction, runtime: Runtim
   after.manualFallback ||= fallback;
   await db.updateTable('card_batch').set({ needs_review: after.needsReview, manual_fallback: after.manualFallback })
     .where('id', '=', id).execute();
-  const result = withCardRiskAudit(change(before, after, fallback), proof);
+  const result = withCardRiskAudit(change(before, after, { manualFallback: fallback }), proof);
   if (removal) {
     result.protectedReason = removal.protectedReason;
     result.auditEventId = removal.protectedReason.eventId;
