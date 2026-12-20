@@ -6,7 +6,6 @@ import { staff } from './team-test-fixtures.js';
 import { ReservationDraftInputSchema, DraftResponseSchema, TeamRosterImportPreviewResponseSchema } from '@hms/contracts';
 import { resolveProtectedDraft } from '@hms/domain/server';
 import { teamFixture, teamPayload } from './team-test-fixtures.js';
-import { createApprovalReservation } from '../reservation-orders.js';
 let f:Awaited<ReturnType<typeof teamFixture>>;
 beforeAll(async()=>{f=await teamFixture();});afterAll(async()=>{await f?.app.close();});
 const identity=()=> 'SYNTHDOC'+randomUUID().replaceAll('-','').slice(0,10).toUpperCase();
@@ -25,14 +24,6 @@ it('IDC-04 known current identity is protected even when an owned person uses CL
  const r=await f.write('/reservation-drafts/'+id,{expectedVersion:0,payload},f.front,'PUT');
  expect(r.statusCode,r.body).toBe(400);expect(r.body).not.toContain(number);expect(await f.app.runtime.db.selectFrom('reservation_draft').select('id').where('id','=',id).execute()).toHaveLength(0);
 });
-it('IDC-04 APR-03 worker common creation rejects copied passport atomically',async()=>{
- const number=identity(),input=resolveProtectedDraft(ReservationDraftInputSchema.parse({...teamPayload(1,'PERSON'),source:'DINGTALK',members:[{id:randomUUID(),personId:null,name:'合成审批姓名',gender:'MALE',phone:null,document:{action:'SET',type:'PASSPORT',number}}]}));
- input.remarks='核对 '+number;
- await expect(f.app.runtime.db.transaction().execute(db=>createApprovalReservation(db,f.app.runtime,input,{inboxId:randomUUID(),actorId:null,requestId:randomUUID()}))).rejects.toMatchObject({status:400,code:'VALIDATION_ERROR'});
- expect(await f.app.runtime.db.selectFrom('reservation').select('id').where('remarks','=',input.remarks).execute()).toHaveLength(0);
- expect(await f.app.runtime.db.selectFrom('reservation_member').select('id').where('id','=',input.members[0]!.id).execute()).toHaveLength(0);
-});
-
 function withDocument(number:string){const payload=ReservationDraftInputSchema.parse(teamPayload(1,'PERSON'));payload.members[0]!.document={action:'SET',type:'PASSPORT',number};return payload;}
 async function workbook(rows:unknown[][]){const book=new ExcelJS.Workbook(),sheet=book.addWorksheet('名单');sheet.addRow(['姓名','性别','身份证号','联系电话']);for(const row of rows)sheet.addRow(row);return Buffer.from(await book.xlsx.writeBuffer()).toString('base64');}
 it('IDC-04 cross-member copied identity is a safe 400 under same-key replay and receipt lookup',async()=>{

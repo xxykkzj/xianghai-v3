@@ -1,8 +1,8 @@
 import { integrationPersonalDataConfig } from './personal-data-test-config.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
-import { ApprovalResponseSchema, ApprovalCorrectionResponseSchema, ApprovalOperationReceiptSchema, ApprovalBackfillResponseSchema, ReservationResponseSchema, ReservationsResponseSchema } from '@hms/contracts';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { CardBatchListSchema, CardBatchResponseSchema, ApprovalResponseSchema, ApprovalCorrectionResponseSchema, ApprovalOperationReceiptSchema, ApprovalBackfillResponseSchema, ReservationResponseSchema, ReservationsResponseSchema } from '@hms/contracts';
 import type { ProviderApprovalEvent, ProviderApprovalForm, ApprovalProvider } from '@hms/contracts/server';
 import { syntheticApprovalForm, syntheticApprovalMapping } from '../../../../packages/domain/test/helpers/approval-form.js';
 import { createDevelopmentApplication } from '../dev-application.js';
@@ -26,17 +26,14 @@ async function fixture(invalid=true){const {form}=syntheticApprovalForm([{name:'
 async function draft(inbox:Awaited<ReturnType<typeof fixture>>['approval']){const r=await write(`/approvals/${inbox.id}/correction-drafts`,{draftId:randomUUID(),expectedInboxVersion:inbox.version});expect(r.statusCode,r.body).toBe(201);return ApprovalCorrectionResponseSchema.parse(r.json());}
 function fixedPayload(d:Awaited<ReturnType<typeof draft>>){return{...d.draft.payload,rows:d.draft.payload.rows.map((row,i)=>({rowId:row.rowId,name:row.name,gender:i?'FEMALE':'MALE',phone:row.phone,document:{action:'KEEP'}}))};}
 describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
- it('APR-04 APR-05 corrected complete roster creates once, re-login restores safe receipt, no room is allocated',async()=>{
+ it('APR-04 APR-05 corrected roster stays a draft, re-login restores safe receipt, no room is allocated',async()=>{
   const {approval}=await fixture(),d=await draft(approval),key=randomUUID();
-  const saved=await write(`/approval-correction-drafts/${d.draft.id}`,{expectedInboxVersion:d.draft.inboxVersion,expectedDraftVersion:d.draft.version,payload:fixedPayload(d)},front,'PUT');expect(saved.statusCode,saved.body).toBe(200);const ready=ApprovalCorrectionResponseSchema.parse(saved.json());expect(ready.canCreate).toBe(true);
+  const saved=await write(`/approval-correction-drafts/${d.draft.id}`,{expectedInboxVersion:d.draft.inboxVersion,expectedDraftVersion:d.draft.version,payload:fixedPayload(d)},front,'PUT',key);expect(saved.statusCode,saved.body).toBe(200);const ready=ApprovalCorrectionResponseSchema.parse(saved.json());expect(ready.canCreate).toBe(true);
   const audit=await app.runtime.db.selectFrom('audit_event').selectAll().where('action','=','approval.correction.saved').where('entity_id','=',d.draft.id).execute();expect(audit).toHaveLength(1);expect(audit[0]?.before_after).toMatchObject({before:{version:1,rowCount:2},after:{version:2,rowCount:2,rowIds:d.draft.payload.rows.map(row=>row.rowId)}});expect(JSON.stringify(audit[0]?.before_after)).not.toContain('合成审批甲');
-  const payload={expectedInboxVersion:ready.draft.inboxVersion,draftId:ready.draft.id,draftVersion:ready.draft.version},url=`/approvals/${approval.id}/create-reservation`;
-  const result=await write(url,payload,front,'POST',key);expect(result.statusCode,result.body).toBe(201);const linked=ApprovalResponseSchema.parse(result.json()).approval;expect(linked.rows).toHaveLength(2);expect(linked.reservation).not.toBeNull();
-  const replay=await write(url,payload,front,'POST',key);expect(replay.json()).toEqual(result.json());expect((await write(url,payload)).statusCode).toBe(200);
-  const refreshed=await login(staff.front),receipt=await read('/approvals/operations/'+key,refreshed);expect(receipt.statusCode,receipt.body).toBe(200);expect(ApprovalOperationReceiptSchema.parse(receipt.json())).toMatchObject({state:'COMPLETED',status:201,body:result.json()});
-  expect((await read('/approvals/operations/'+key,admin)).json()).toEqual({state:'NOT_FOUND'});expect((await read('/approvals/'+approval.id,cleaner)).statusCode).toBe(403);
-  expect(await app.runtime.db.selectFrom('room_stay').select('id').where('reservation_id','=',linked.reservation!.id).execute()).toHaveLength(0);
-  expect(await app.runtime.db.selectFrom('audit_event').select('id').where('action','=','reservation.created.from_approval').where('entity_id','=',linked.reservation!.id).execute()).toHaveLength(1);
+  const receipt=await read('/approvals/operations/'+key,await login(staff.front));
+  expect(ApprovalOperationReceiptSchema.parse(receipt.json())).toMatchObject({state:'COMPLETED',status:200,body:ready});
+  expect((await read('/approvals/operations/'+key,admin)).json()).toEqual({state:'NOT_FOUND'});
+  expect((await read('/approvals/'+approval.id,cleaner)).statusCode).toBe(403);
  });
  it('APR-04 a source revision arriving after a correction draft rejects stale save without replacing either source or draft',async()=>{
   const {approval,event}=await fixture(),d=await draft(approval);await acceptApprovalEvent(app.runtime,{...event,eventId:randomUUID()});
@@ -45,8 +42,10 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
  });
  it('APR-07 revocation after creation preserves detail and paginated list provenance beyond 200 orders',async()=>{
   const {approval,event}=await fixture(false);
-  expect(approval.reservation).not.toBeNull();
-  const reservationId=approval.reservation!.id;
+  const reservationId=randomUUID();
+  const reference='SYNTH-LEGACY-'+reservationId;
+  await app.runtime.db.insertInto('reservation').values({id:reservationId,reference,source:'DINGTALK',mode:'PERSON',during:'[2026-10-03,2026-10-05)',created_by:null}).execute();
+  await app.runtime.db.updateTable('approval_inbox').set({reservation_id:reservationId,processing_state:'CREATED'}).where('id','=',approval.id).execute();
   // These independent synthetic orders force the approval outside the first UUID-ordered page.
   const olderIds=Array.from({length:201},(_,index)=>`00000000-0000-4000-8000-${(0xa70000+index).toString(16).padStart(12,'0')}`);
   expect(olderIds.every(id=>id<reservationId)).toBe(true);
@@ -59,7 +58,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
    const revoked=ApprovalResponseSchema.parse(revokedResponse.json()).approval;
    expect(revoked.processingState).toBe('CREATED');
    expect(revoked.source.state).toBe('REVOKED');
-   expect(revoked.reservation).toEqual(approval.reservation);
+   expect(revoked.reservation).toEqual({id:reservationId,reference});
    expect(revoked.issues.map(issue=>issue.code)).toContain('SOURCE_REVOKED');
    const expected={inboxId:approval.id,instanceReference:event.instanceId,sourceState:'REVOKED',revokedAt:expect.any(String),approvalLink:link};
    const detailResponse=await read('/reservations/'+reservationId);
@@ -93,11 +92,49 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
    await app.runtime.db.deleteFrom('reservation').where('id','in',olderIds).execute();
   }
  });
- it('APR-04 INV-H queue failure on corrected create rolls back order, member rows and draft consumption; same key can retry',async()=>{
-  const {approval}=await fixture(),d=await draft(approval);const saved=await write(`/approval-correction-drafts/${d.draft.id}`,{expectedInboxVersion:d.draft.inboxVersion,expectedDraftVersion:d.draft.version,payload:fixedPayload(d)},front,'PUT');const ready=ApprovalCorrectionResponseSchema.parse(saved.json()),key=randomUUID(),payload={expectedInboxVersion:ready.draft.inboxVersion,draftId:ready.draft.id,draftVersion:ready.draft.version};
-  const send=vi.spyOn(app.runtime.boss,'send').mockRejectedValueOnce(new Error('SYNTHETIC_QUEUE_FAILURE'));try{expect((await write(`/approvals/${approval.id}/create-reservation`,payload,front,'POST',key)).statusCode).toBe(500);expect(send).toHaveBeenCalled();}finally{send.mockRestore();}
-  expect((await app.runtime.db.selectFrom('approval_inbox').select('reservation_id').where('id','=',approval.id).executeTakeFirstOrThrow()).reservation_id).toBeNull();expect((await app.runtime.db.selectFrom('approval_correction_draft').select('consumed_at').where('id','=',d.draft.id).executeTakeFirstOrThrow()).consumed_at).toBeNull();
-  expect(await app.runtime.db.selectFrom('reservation_member').select('id').where('id','in',d.draft.payload.rows.map(row=>row.rowId)).execute()).toHaveLength(0);expect((await write(`/approvals/${approval.id}/create-reservation`,payload,front,'POST',key)).statusCode).toBe(201);
+ it('LED-08 old receipts remain readable without offering retired actions',async()=>{
+  const {approval}=await fixture(false),key=randomUUID();
+  const response=asJson({approval:{...approval,allowedActions:['RETRY_FETCH','CREATE','RECOMMEND']}});
+  await app.runtime.db.insertInto('idempotency').values({actor_id:staff.front,operation:'approval.retry:'+approval.id,key,
+   request_hash:app.runtime.approvals!.vault.fingerprint({key}),response,status_code:202}).execute();
+  const receipt=await read('/approvals/operations/'+key);
+  expect(receipt.statusCode,receipt.body).toBe(200);
+  expect(receipt.json()).toMatchObject({body:{approval:{allowedActions:['RETRY_FETCH']}}});
+  expect((await app.runtime.db.selectFrom('idempotency').select('response').where('key','=',key).executeTakeFirstOrThrow()).response).toEqual(response);
+ });
+ it('LED-08 registers multiple batches against one approval and flags outstanding cards on revocation',async()=>{
+  const {approval,event}=await fixture(false);
+  const detail=async()=>ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval;
+  expect(approval.reservation).toBeNull();
+  expect(approval.progress).toEqual({registered:0,total:2,remaining:2});
+  expect(approval.allowedActions).toContain('REGISTER');
+  expect(approval.registration).toMatchObject({recipientName:'合成代提人',arrivalOn:'2026-10-03',departureOn:'2026-10-05',expiresOn:'2026-10-04'});
+  const recipientName='合成带入'+randomUUID().slice(0,8);
+  const input={recipientName,approvalInboxId:approval.id,headcount:1,cardCount:2,purpose:'VISITOR',
+   arrivalOn:'2099-11-01',departureOn:'2099-11-03',expiresOn:'2099-11-02',teamName:'合成团队',remarks:'前台已修改'};
+  expect((await write('/card-batches',input,cleaner)).statusCode).toBe(403);
+  const key=randomUUID(),first=await write('/card-batches',input,front,'POST',key);
+  expect(first.statusCode,first.body).toBe(201);
+  const batch=CardBatchResponseSchema.parse(first.json()).batch;
+  expect(batch).toMatchObject({...input,approvalRevoked:false});
+  expect((await write('/card-batches',input,front,'POST',key)).json()).toEqual(first.json());
+  expect((await detail()).progress).toEqual({registered:1,total:2,remaining:1});
+  const audit=await app.runtime.db.selectFrom('audit_event').select('before_after').where('entity_id','=',batch.id).executeTakeFirstOrThrow();
+  expect(audit.before_after).toMatchObject({after:{approvalInboxId:approval.id}});
+  expect((await write('/card-batches/'+batch.id+'/returns',{count:2})).statusCode).toBe(200);
+  expect((await write('/card-batches',input)).statusCode).toBe(201);
+  const complete=await detail();
+  expect(complete.progress).toEqual({registered:2,total:2,remaining:0});
+  expect(complete.batches).toHaveLength(2);
+  expect(complete.allowedActions).toContain('REGISTER');
+  expect((await write('/card-batches',input)).statusCode).toBe(201);
+  expect((await detail()).progress).toEqual({registered:3,total:2,remaining:0});
+  await acceptApprovalEvent(app.runtime,{...event,eventId:randomUUID(),action:'REVOKE'});
+  expect((await detail()).allowedActions).not.toContain('REGISTER');
+  expect((await write('/card-batches',input)).statusCode).toBe(409);
+  const ledger=CardBatchListSchema.parse((await read('/card-batches?status=all&q='+encodeURIComponent(recipientName))).json());
+  expect(ledger.items).toHaveLength(3);
+  for(const item of ledger.items)expect(item).toMatchObject({approvalInboxId:approval.id,approvalRevoked:item.id!==batch.id,returnedCount:item.id===batch.id?2:0});
  });
  it('APR-04 rejects an unknown source row with a safe conflict instead of a server error',async()=>{
   const {approval}=await fixture(),d=await draft(approval),payload=fixedPayload(d);payload.rows[0]!.rowId=randomUUID();const r=await write(`/approval-correction-drafts/${d.draft.id}`,{expectedInboxVersion:d.draft.inboxVersion,expectedDraftVersion:d.draft.version,payload},front,'PUT');expect(r.statusCode,r.body).toBe(409);expect(r.json()).toMatchObject({code:'APPROVAL_DRAFT_STALE'});
@@ -110,11 +147,6 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
  it('APR-04 mapping version changes make an old corrected draft non-creatable without consuming it',async()=>{
   const {approval}=await fixture(),d=await draft(approval);const mapping=await app.runtime.db.selectFrom('approval_mapping').selectAll().where('id','=',mappingId).executeTakeFirstOrThrow();const changed=await write('/approval-mappings/'+mappingId,{expectedVersion:mapping.version,mapping:syntheticApprovalMapping},admin,'PUT');expect(changed.statusCode,changed.body).toBe(200);
   const r=await write(`/approval-correction-drafts/${d.draft.id}`,{expectedInboxVersion:d.draft.inboxVersion,expectedDraftVersion:d.draft.version,payload:fixedPayload(d)},front,'PUT');expect(r.statusCode,r.body).toBe(409);expect(r.json()).toMatchObject({code:'APPROVAL_DRAFT_STALE'});expect((await app.runtime.db.selectFrom('approval_correction_draft').select('consumed_at').where('id','=',d.draft.id).executeTakeFirstOrThrow()).consumed_at).toBeNull();
- });
- it('APR-04 two independently owned correction drafts race to one original reservation without overwriting each other',async()=>{
-  const {approval}=await fixture(),frontDraft=await draft(approval);const created=await write(`/approvals/${approval.id}/correction-drafts`,{draftId:randomUUID(),expectedInboxVersion:approval.version},admin);expect(created.statusCode,created.body).toBe(201);const adminDraft=ApprovalCorrectionResponseSchema.parse(created.json());
-  const pairs=[{who:front,d:frontDraft},{who:admin,d:adminDraft}];const ready=await Promise.all(pairs.map(async pair=>{const saved=await write(`/approval-correction-drafts/${pair.d.draft.id}`,{expectedInboxVersion:pair.d.draft.inboxVersion,expectedDraftVersion:pair.d.draft.version,payload:fixedPayload(pair.d)},pair.who,'PUT');expect(saved.statusCode,saved.body).toBe(200);return{who:pair.who,d:ApprovalCorrectionResponseSchema.parse(saved.json()).draft};}));
-  const results=await Promise.all(ready.map(pair=>write(`/approvals/${approval.id}/create-reservation`,{expectedInboxVersion:pair.d.inboxVersion,draftId:pair.d.id,draftVersion:pair.d.version},pair.who)));expect(results.map(r=>r.statusCode).sort()).toEqual([200,201]);const ids=results.map(r=>ApprovalResponseSchema.parse(r.json()).approval.reservation!.id);expect(new Set(ids).size).toBe(1);expect(await app.runtime.db.selectFrom('reservation_member').select('id').where('reservation_id','=',ids[0]!).execute()).toHaveLength(2);
  });
  it('APR-04 IAM-02 completed receipts and same-key retries recheck the current employee role',async()=>{
   const {approval}=await fixture(),key=randomUUID(),input={draftId:randomUUID(),expectedInboxVersion:approval.version},url=`/approvals/${approval.id}/correction-drafts`;expect((await write(url,input,front,'POST',key)).statusCode).toBe(201);

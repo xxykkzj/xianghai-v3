@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseApprovalPayload, resolveApprovalCorrection, toSafeApprovalProjection, toReservationPayload } from '../src/server/approval-parser.js';
+import { parseApprovalPayload, resolveApprovalCorrection, toSafeApprovalProjection } from '../src/server/approval-parser.js';
 import { syntheticApprovalForm, syntheticApprovalMapping, approvalTestId } from './helpers/approval-form.js';
 import type { ApprovalCorrectionInput } from '@hms/contracts';
 const male=['999999','20000101','001','1'].join('');
@@ -7,11 +7,11 @@ const female=['999999','20000101','002','X'].join('');
 const parse=(rows?:Record<string,string|number|boolean|null>[])=>{const fixture=syntheticApprovalForm(rows);return parseApprovalPayload(fixture.form,syntheticApprovalMapping,fixture.identities);};
 const correction=(parsed:ReturnType<typeof parse>)=>({startDate:parsed.startDate,lastNight:parsed.lastNight,declaredDuration:parsed.declaredDuration,referrer:parsed.referrer,rows:parsed.rows.map(row=>({rowId:row.rowId,name:row.name,gender:row.gender,phone:row.phone,document:{action:'KEEP' as const}}))});
 describe('independent approval parser and correction',()=>{
- it('[APR-03][APR-04][APR-05] produces a valid protected reservation with date conversion and configurable referrer, ignores department',()=>{
-  const fixture=syntheticApprovalForm([{name:'合成男性',document:male,gender:'男',phone:''}]);fixture.form.fields.push({key:'department',label:'部门',componentType:'TextField',value:'不进入订单'});
+ it('[APR-03][APR-04][APR-05] produces a valid protected inbox with date conversion and configurable referrer, reads department',()=>{
+  const fixture=syntheticApprovalForm([{name:'合成男性',document:male,gender:'男',phone:''}]);fixture.form.fields.push({key:'department',label:'部门',componentType:'TextField',value:'合成部门'});
   const result=parseApprovalPayload(fixture.form,{...syntheticApprovalMapping,referrerSource:'ON_BEHALF_SUBJECT'},fixture.identities);
   expect(result.canCreate).toBe(true);expect(result.during).toEqual({from:'2026-10-03',to:'2026-10-05'});expect(result.referrer).toBe('合成被代提人');
-  const reservation=toReservationPayload(result);expect(reservation).toMatchObject({source:'DINGTALK',mode:'PERSON',referrer:'合成被代提人'});expect(JSON.stringify(reservation)).not.toContain('不进入订单');
+  expect(result.teamName).toBe('合成部门');
   expect(toSafeApprovalProjection(result).rows[0]?.document).toEqual({protected:true,type:'CN_ID',masked:'999999********0011'});
  });
  it('[APR-04] requires declared gender and validates CN gender before normalized storage, never infers passport gender',()=>{
@@ -44,7 +44,7 @@ describe('independent approval parser and correction',()=>{
   expect(()=>parse([...rows,rows[0]!])).toThrow();
  });
  it('[APR-02][APR-07] unknown template or revoked source cannot be converted into a reservation',()=>{
-  const fixture=syntheticApprovalForm();const unknown=parseApprovalPayload({...fixture.form,templateId:'other'},syntheticApprovalMapping,fixture.identities);expect(unknown.canCreate).toBe(false);expect(()=>toReservationPayload(unknown)).toThrow();
+  const fixture=syntheticApprovalForm();const unknown=parseApprovalPayload({...fixture.form,templateId:'other'},syntheticApprovalMapping,fixture.identities);expect(unknown.canCreate).toBe(false);
   const revoked=parseApprovalPayload({...fixture.form,finalAction:'REVOKE'},syntheticApprovalMapping,fixture.identities);expect(revoked.canCreate).toBe(false);
  });
 });
@@ -57,10 +57,10 @@ it('[APR-01][APR-03][IDC-04] running and refused instances validate protected do
   const result=parseApprovalPayload({...fixture.form,finalAction},syntheticApprovalMapping,fixture.identities);
   expect(result.canCreate).toBe(false);expect(result.issues).toEqual([]);
   expect(result.rows[0]?.documentStatus).toBe('VALID');
-  expect(()=>toReservationPayload(result)).toThrow();
+
   const complete=syntheticApprovalForm([{name:'合成访客',document:'',gender:'女',phone:''}]);
   const waiting=parseApprovalPayload({...complete.form,finalAction},syntheticApprovalMapping,complete.identities);
-  expect(waiting.canCreate).toBe(false);expect(()=>toReservationPayload(waiting)).toThrow();
+  expect(waiting.canCreate).toBe(false);
  }
  const agreed=parseApprovalPayload(fixture.form,syntheticApprovalMapping,fixture.identities);
  expect(agreed.issues.map(issue=>issue.code)).toContain('APPROVAL_DOCUMENT_GENDER_MISMATCH');
@@ -78,7 +78,7 @@ describe('approval known document text boundaries',()=>{
   expect(result.issues).toContainEqual(expect.objectContaining({...safeIssue,field:'name',rowId:approvalTestId(1),originalRowNumber:1}));
   expect(result.issues).toContainEqual(expect.objectContaining({...safeIssue,field:'referrer',rowId:null}));
   const view=JSON.stringify(toSafeApprovalProjection(result));expect(view).not.toContain(oldNumber);expect(view).not.toContain(otherNumber);
-  expect(JSON.stringify(result.issues)).not.toContain(oldNumber);expect(JSON.stringify(value.form)).toBe(raw);expect(()=>toReservationPayload(result)).toThrow();
+  expect(JSON.stringify(result.issues)).not.toContain(oldNumber);expect(JSON.stringify(value.form)).toBe(raw);
  });
  it.each(['KEEP','CLEAR','SET_OLD','SET_NEW','REMOVED'] as const)('[IDC-04][APR-05] %s correction sanitizes old/new identities in another row and referrer',mode=>{
   const previous=parsed(),input:ApprovalCorrectionInput=correction(previous),raw=mode==='SET_NEW'?newNumber:oldNumber;
@@ -89,12 +89,12 @@ describe('approval known document text boundaries',()=>{
   expect(result.rows.at(-1)?.name).toBe('');expect(result.referrer).toBeNull();expect(result.canCreate).toBe(false);
   expect(result.issues).toContainEqual(expect.objectContaining({...safeIssue,field:'name',rowId:approvalTestId(2)}));
   expect(result.issues).toContainEqual(expect.objectContaining({...safeIssue,field:'referrer'}));
-  expect(()=>toReservationPayload(result)).toThrow();
+
  });
  it('[IDC-04][APR-05] legacy projection hides known fields and revalidates even a persisted canCreate true',()=>{
   const legacy=parsed();legacy.rows[0]!.name=`合成 ${otherNumber}`;legacy.referrer=`合成 ${oldNumber}`;
   const original=JSON.stringify(legacy),view=toSafeApprovalProjection(legacy);
-  expect(view.rows[0]?.name).toBe('');expect(view.referrer).toBeNull();expect(()=>toReservationPayload(legacy)).toThrow();expect(JSON.stringify(legacy)).toBe(original);
+  expect(view.rows[0]?.name).toBe('');expect(view.referrer).toBeNull();expect(JSON.stringify(legacy)).toBe(original);
  });
  it('[IDC-04][APR-04] invalid dedicated input stays exclusively in the source rather than being copied into a name',()=>{
   const number='SYNTHETIC-INVALID-PRIVATE';const value=syntheticApprovalForm([{name:`合成 ${number}`,document:number,gender:'男',phone:''}]);
@@ -105,11 +105,18 @@ describe('approval known document text boundaries',()=>{
   const legacy=parsed();legacy.rows[0]!.name=`合成 ${otherNumber}`;
   const unsafe=resolveApprovalCorrection(correction(legacy),legacy),input:ApprovalCorrectionInput=correction(unsafe);input.rows[0]!.name='合成更正姓名';input.referrer='合成推荐人';
   const fixed=resolveApprovalCorrection(input,unsafe);expect(fixed.canCreate).toBe(true);expect(fixed.issues.some(i=>i.code===safeIssue.code)).toBe(false);
-  expect(toReservationPayload(fixed).members[0]?.document?.number).toBe(oldNumber);
+  expect(fixed.rows[0]?.document?.number).toBe(oldNumber);
  });
  it.each(['START','OTHER','REFUSE'] as const)('[IDC-04][APR-01] %s still hides copied identities without creating actionable issues',finalAction=>{
   const value=syntheticApprovalForm([{name:`合成 ${oldNumber}`,document:oldNumber,gender:'男',phone:''}]);value.form.finalAction=finalAction;
   const result=parseApprovalPayload(value.form,{...syntheticApprovalMapping,documentType:'PASSPORT'},value.identities);
   expect(result.rows[0]?.name).toBe('');expect(result.issues).toEqual([]);expect(result.canCreate).toBe(false);
  });
+});
+
+it('LED-08 部门字段不会带出名单内的证件号码',()=>{
+ const f=syntheticApprovalForm([{name:'合成来宾',document:'SYNTHPASSPORT001',gender:'女',phone:''}]);
+ f.form.fields.push({key:'team',label:'团队或部门',componentType:'TextField',value:'合成组 SYNTHPASSPORT001'});
+ const parsed=parseApprovalPayload(f.form,{...syntheticApprovalMapping,documentType:'PASSPORT'},f.identities);
+ expect(parsed.teamName).toBeUndefined();
 });

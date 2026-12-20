@@ -284,7 +284,7 @@ test('RES-01 RES-06 Q12：按房建单丢响应后用原UUID找回，不产生�
     expect(result.mode).toBe('ROOM_BLOCK');
 });
 
-test('APR-02 APR-04 APR-05：第二行缺性别，安全修正可选证件，保存丢响应后刷新建单', async ({ page }, info) => {
+test('APR-02 APR-04 APR-05：第二行缺性别，安全修正可选证件，保存丢响应后刷新核对', async ({ page }, info) => {
     await page.setViewportSize({ width: 360, height: 780 });
     await login(page, '合成前台');
     const inbox = await fixtureApproval(page, info, 'missing-gender');
@@ -317,21 +317,16 @@ test('APR-02 APR-04 APR-05：第二行缺性别，安全修正可选证件，保
     await page.reload();
     await page.getByRole('button', { name: '用原请求核对', exact: true }).click();
     await expect(page.getByLabel('第 1 行证件号码', { exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: '确认生成订单', exact: true }).click();
-    const link = page.getByRole('link', { name: /^打开已有订单/ });
-    await expect(link).toBeVisible();
-    await link.click();
-    await expect(page.getByTestId('reservation-summary')).toContainText('待分房 3 人');
+    await expect(page.getByRole('button', { name: '带入登记' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('APR-04：重复证件逐行阻止，确认移除后保留其余原行号并只建一次订单', async ({ page }, info) => {
+test('APR-04：重复证件逐行阻止，确认移除后保留其余原行号', async ({ page }, info) => {
     await login(page, '合成前台');
     const inbox = await fixtureApproval(page, info, 'duplicate-identity');
     await page.goto(`/approvals/${inbox.id}`);
     await expect(page.getByText('此证件在审批名单中重复，请核对或移除重复行。').first()).toBeVisible();
     await page.getByRole('button', { name: '建立修正草稿', exact: true }).click();
-    await expect(page.getByRole('button', { name: '确认生成订单', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: '移除原第 2 行', exact: true }).click();
     await expect(page.getByTestId('approval-row-2')).toBeVisible();
     await page.getByRole('button', { name: '保留这一行', exact: true }).click();
@@ -342,32 +337,41 @@ test('APR-04：重复证件逐行阻止，确认移除后保留其余原行号�
     await expect(page.getByTestId('approval-row-1')).toBeVisible();
     await expect(page.getByTestId('approval-row-3')).toBeVisible();
     await page.getByRole('button', { name: '保存审批修正', exact: true }).click();
-    await expect(page.getByRole('button', { name: '确认生成订单', exact: true })).toBeEnabled();
-    await page.getByRole('button', { name: '确认生成订单', exact: true }).click();
-    await page.getByRole('link', { name: /^打开已有订单/ }).click();
-    await expect(page.getByTestId('reservation-members').locator('tbody tr')).toHaveCount(2);
-    const original = page.url();
-    await page.goto(`/approvals/${inbox.id}`);
-    await expect(page.getByRole('link', { name: /^打开已有订单/ })).toHaveAttribute('href', new URL(original).pathname);
+    await expect(page.getByText('修正草稿已保护保存。')).toBeVisible();
     await expect(page.getByRole('button', { name: '确认生成订单', exact: true })).toHaveCount(0);
 });
 
-test('APR-03：房间不足仍保留六人待分房订单，不提供再次建单', async ({ page }, info) => {
+test('LED-08：审批带入登记，前台修改后首页显示关联批次', async ({ page }, info) => {
     await login(page, '合成前台');
     const inbox = await fixtureApproval(page, info, 'shortage');
     await page.goto(`/approvals/${inbox.id}`);
-    await expect(page.getByText('暂无足够合适房间', { exact: false })).toBeVisible();
-    await expect(page.getByRole('button', { name: '确认生成订单', exact: true })).toHaveCount(0);
-    await page.getByRole('link', { name: /^打开已有订单/ }).click();
-    await expect(page.getByTestId('reservation-summary')).toContainText('待分房 6 人');
-    await expect(page.getByTestId('reservation-members').locator('tbody tr')).toHaveCount(6);
+    await expect(page.getByText('已登记 0 人 / 共 6 人，剩余 6 人')).toBeVisible();
+    await expect(page.getByRole('link', { name: /^打开已有订单/ })).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('shots', 'approval-detail.png') });
+    await page.getByRole('button', { name: '带入登记', exact: true }).click();
+    const form = page.getByRole('dialog', { name: '登记房卡', exact: true });
+    await expect(form.getByLabel('领卡人')).toHaveValue('合成代提人');
+    await expect(form.getByLabel('人数')).toHaveValue('6');
+    await expect(form.getByLabel('到达日期')).toHaveValue('2099-11-01');
+    await expect(form.getByLabel('离开日期')).toHaveValue('2099-11-03');
+    await expect(form.getByLabel('到期日')).toHaveValue('2099-11-02');
+    await expect(form.getByLabel('团队或部门')).toHaveValue('合成客堂');
+    await expect(form.getByLabel('备注')).toHaveValue('审批编号：' + inbox.instanceReference);
+    const name = '合成登记' + info.project.name;
+    await form.getByLabel('领卡人').fill(name);
+    await page.screenshot({ path: test.info().outputPath('shots', 'approval-registration.png') });
+    await form.getByRole('button', { name: '保存登记' }).click();
+    await expect(page.getByTestId('card-ledger').getByText(name, { exact: true })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('shots', 'approval-batch.png') });
+    await page.goto('/approvals');
+    await page.locator('[data-approval-id="' + inbox.id + '"]').getByRole('button', { name: '再登记一批' }).click();
+    await expect(form.getByLabel('人数')).toHaveValue('');
 });
 
 test('APR-04 PPL-03：只标记第三位黑名单，不使其他访客名单失效', async ({ page }, info) => {
     await login(page, '合成前台');
     const inbox = await fixtureApproval(page, info, 'blacklist');
     await page.goto(`/approvals/${inbox.id}`);
-    await expect(page.getByText('只阻止此人分房', { exact: false })).toBeVisible();
     await page.getByRole('link', { name: /^打开已有订单/ }).click();
     const thirdName = `合成${info.project.name}blacklist访客3`;
     const rows = page.getByTestId('reservation-members').locator('tbody tr');
@@ -439,11 +443,12 @@ test('APR-04 PPL-03：只标记第三位黑名单，不使其他访客名单失�
 test('APR-01 APR-07：重复事件只见一条，来源撤销仍链接原订单且不自动释放', async ({ page }, info) => {
     await login(page, '合成前台');
     const duplicate = await fixtureApproval(page, info, 'duplicate');
-    expect(duplicate.reservation).not.toBeNull();
+    expect(duplicate.reservation).toBeNull();
     const revoked = await fixtureApproval(page, info, 'revoked');
     expect(revoked.reservation).not.toBeNull();
     await page.goto(`/approvals/${revoked.id}`);
     await expect(page.getByText('来源 已撤销', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: '带入登记' })).toBeDisabled();
     await expect(page.getByRole('link', { name: /^打开已有订单/ })).toHaveAttribute(
         'href',
         `/reservations/${revoked.reservation?.id}`,
@@ -457,7 +462,7 @@ test('APR-01 APR-07：重复事件只见一条，来源撤销仍链接原订单�
     const reread = ApprovalResponseSchema.parse(
         await (await page.request.get(`/api/approvals/${duplicate.id}`)).json(),
     ).approval;
-    expect(reread.reservation?.id).toBe(duplicate.reservation?.id);
+    expect(reread.reservation).toBeNull();
 });
 
 test('NTF-02：未知与已确认送达不普通重发，失败明确仅重试失败接收人', async ({ page }, info) => {
@@ -532,7 +537,7 @@ test('NTF-01 NTF-03 IAM-02：模板合成预览不发送，非法敏感变量拒
 });
 
 for (const kind of ['unknown', 'disabled'] as const) {
-    test(`APR-01 APR-04 APR-05 APR-08 IDC-04 NTF-01：${kind === 'unknown' ? '未配置' : '停用'}模板默认隐藏，启用后真实补拉保留原记录并只建一单`, async ({ page }, info) => {
+    test(`APR-01 APR-04 APR-05 APR-08 IDC-04 NTF-01：${kind === 'unknown' ? '未配置' : '停用'}模板默认隐藏，启用后真实补拉保留原记录且不建单`, async ({ page }, info) => {
         await page.setViewportSize({ width: 360, height: 780 });
         await login(page);
         const reference = `synthetic-e2e-${info.project.name}-template-${kind}`;
@@ -571,7 +576,7 @@ for (const kind of ['unknown', 'disabled'] as const) {
         await page.getByRole('option', { name: '已忽略', exact: true }).click();
         const row = page.locator(`[data-approval-id="${inbox.id}"]`);
         await expect(row).toContainText('已忽略');
-        await expect(row).toContainText('阻止建单或分房 0 项 · 提醒 0 项');
+        await expect(row).toContainText('需核对 0 项 · 提醒 0 项');
         await expect(row).not.toContainText('待处理提醒');
         await expect(row.getByRole('link', { name: /^打开已有订单/ })).toHaveCount(0);
         await row.getByRole('link', { name: reference, exact: true }).click();
@@ -598,7 +603,6 @@ for (const kind of ['unknown', 'disabled'] as const) {
         await page.getByRole('button', { name: '保存字段映射', exact: true }).click();
         await expect(page.getByRole('status')).toContainText('字段映射已保存');
         const month = info.project.name === 'chromium' ? (kind === 'unknown' ? '01' : '02') : (kind === 'unknown' ? '07' : '08');
-        let reservationId: string | null = null;
         for (let pass = 0; pass < 2; pass++) {
             await page.getByLabel('补漏开始时间', { exact: true }).fill(`2021-${month}-14T00:00`);
             await page.getByLabel('补漏结束时间', { exact: true }).fill(`2021-${month}-17T00:00`);
@@ -612,13 +616,11 @@ for (const kind of ['unknown', 'disabled'] as const) {
             await page.getByRole('button', { name: '查询补漏进度', exact: true }).click();
             await expect(page.getByText('补漏状态：已完成', { exact: true })).toBeVisible();
             await expect(page.getByText('已扫描 1 条 · 接收 1 条', { exact: true })).toBeVisible();
-            await expect.poll(async () => ApprovalResponseSchema.parse(await (await page.request.get(`/api/approvals/${inbox.id}`)).json()).approval.processingState).toBe('CREATED');
+            await expect.poll(async () => ApprovalResponseSchema.parse(await (await page.request.get(`/api/approvals/${inbox.id}`)).json()).approval.processingState).toBe('NEEDS_ACTION');
             const recovered = ApprovalResponseSchema.parse(await (await page.request.get(`/api/approvals/${inbox.id}`)).json()).approval;
             expect(recovered.id).toBe(inbox.id);
             expect(recovered.instanceReference).toBe(reference);
-            expect(recovered.reservation).not.toBeNull();
-            if (pass === 0) reservationId = recovered.reservation!.id;
-            expect(recovered.reservation!.id).toBe(reservationId);
+            expect(recovered.reservation).toBeNull();
             expect(recovered.rows.map((item) => item.name)).toEqual([guest]);
             expect(recovered.parsed?.during).toEqual({ from: '2099-12-10', to: '2099-12-12' });
         }
@@ -626,14 +628,9 @@ for (const kind of ['unknown', 'disabled'] as const) {
         expect(visible.approvals.filter((item) => item.instanceReference === reference).map((item) => item.id)).toEqual([inbox.id]);
         const remainingIgnored = ApprovalsResponseSchema.parse(await (await page.request.get('/api/approvals?state=IGNORED&limit=100')).json());
         expect(remainingIgnored.approvals.filter((item) => item.instanceReference === reference)).toEqual([]);
-        const order = ReservationResponseSchema.parse(await (await page.request.get(`/api/reservations/${reservationId}`)).json()).reservation;
-        expect(order.members.map((member) => member.name)).toEqual([guest]);
-        expect(order.during).toEqual({ from: '2099-12-10', to: '2099-12-12' });
         await page.goto('/approvals');
         const recoveredRow = page.locator(`[data-approval-id="${inbox.id}"]`);
-        await expect(recoveredRow.getByRole('link', { name: /^打开已有订单/ })).toHaveAttribute('href', `/reservations/${reservationId}`);
-        await recoveredRow.getByRole('link', { name: /^打开已有订单/ }).click();
-        await expect(page.getByRole('heading', { name: '预订详情', exact: true })).toBeVisible();
+        await expect(recoveredRow.getByRole('button', { name: '带入登记' })).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     });
 }
@@ -692,23 +689,18 @@ test('APR-05 APR-03：日期区间控件改正映射后解析字符串时长，�
     await page.goto(`/approvals/${inbox.id}`);
     await page.getByRole('button', { name: '重新解析审批', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('操作已接收，请刷新核对处理进度。');
-    await expect.poll(async () => ApprovalResponseSchema.parse(await (await page.request.get(`/api/approvals/${inbox.id}`)).json()).approval.processingState).toBe('CREATED');
+    await expect.poll(async () => ApprovalResponseSchema.parse(await (await page.request.get(`/api/approvals/${inbox.id}`)).json()).approval.processingState).toBe('NEEDS_ACTION');
     await page.getByRole('button', { name: '刷新审批状态', exact: true }).click();
     await expect(page.getByText('2099-12-01 到店 · 2099-12-03 离店 · 2 晚', { exact: false })).toBeVisible();
     const resolved = ApprovalResponseSchema.parse(await (await page.request.get(`/api/approvals/${inbox.id}`)).json()).approval;
-    expect(resolved.processingState).toBe('CREATED');
+    expect(resolved.processingState).toBe('NEEDS_ACTION');
     expect(resolved.parsed).toMatchObject({ during: { from: '2099-12-01', to: '2099-12-03' }, computedNights: 2, declaredDuration: 2 });
     expect(resolved.issues.filter((issue) => issue.code.startsWith('DURATION_'))).toHaveLength(0);
-    expect(resolved.reservation).not.toBeNull();
-    const link = page.getByRole('link', { name: /^打开已有订单/ });
-    await expect(link).toHaveAttribute('href', `/reservations/${resolved.reservation!.id}`);
-    await page.reload();
-    await expect(page.getByRole('link', { name: /^打开已有订单/ })).toHaveAttribute('href', `/reservations/${resolved.reservation!.id}`);
-    const order = ReservationResponseSchema.parse(await (await page.request.get(`/api/reservations/${resolved.reservation!.id}`)).json()).reservation;
-    expect(order.during).toEqual({ from: '2099-12-01', to: '2099-12-03' });
+    expect(resolved.reservation).toBeNull();
+    await expect(page.getByRole('button', { name: '带入登记' })).toBeVisible();
 });
 
-test('APR-05 APR-04：日期区间未提供时长只提醒核对，手机仍可打开已建订单', async ({ page }, info) => {
+test('APR-05 APR-04：日期区间未提供时长只提醒核对，手机仍可带入登记', async ({ page }, info) => {
     await page.setViewportSize({ width: 360, height: 780 });
     await login(page, '合成前台');
     const inbox = await fixtureApproval(page, info, 'range-no-duration');
@@ -716,10 +708,10 @@ test('APR-05 APR-04：日期区间未提供时长只提醒核对，手机仍可�
     await expect(page.getByText('住宿时长：审批未提供住宿时长，按开始日期和最后住宿的一晚计算。', { exact: true })).toBeVisible();
     await expect(page.getByText('2099-12-01 到店 · 2099-12-03 离店 · 2 晚', { exact: false })).toBeVisible();
     const detail = ApprovalResponseSchema.parse(await (await page.request.get(`/api/approvals/${inbox.id}`)).json()).approval;
-    expect(detail.processingState).toBe('CREATED');
+    expect(detail.processingState).toBe('NEEDS_ACTION');
     expect(detail.parsed?.declaredDuration).toBeNull();
     expect(detail.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'DURATION_MISSING', severity: 'WARNING', blocks: 'NONE' })]));
-    await expect(page.getByRole('link', { name: /^打开已有订单/ })).toHaveAttribute('href', `/reservations/${detail.reservation!.id}`);
+    await expect(page.getByRole('button', { name: '带入登记' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -733,7 +725,7 @@ test('APR-05 APR-08 RES-06：管理员新增字段映射丢响应可找回，并
     await page.getByLabel('证件（可不映射）映射', { exact: true }).fill('');
     await page.getByLabel('证件（可不映射）定位方式', { exact: true }).selectOption('key');
     await page.getByLabel('证件（可不映射）映射', { exact: true }).fill('synthetic-document-column');
-    await page.getByLabel('推荐人来源', { exact: true }).selectOption('ON_BEHALF_SUBJECT');
+    await page.getByLabel('领卡人来源', { exact: true }).selectOption('ON_BEHALF_SUBJECT');
     await page.route(
         '**/api/approval-mappings/*',
         async (route) => {

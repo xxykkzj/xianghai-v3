@@ -25,7 +25,7 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
       '/api/device-commands', '/api/device-commands/{id}', '/api/device-commands/operations/{key}', '/api/key-cards/{cardId}/printed-number',
       '/api/reports/dashboard', '/api/reports/usage', '/api/reports/exports', '/api/reports/exports/{key}/file', '/api/reports/operations/{key}',
       '/api/auth/dingtalk/config','/api/auth/dingtalk/challenges','/api/auth/dingtalk/exchange',
-      '/api/approvals','/api/approvals/{id}','/api/approvals/operations/{key}','/api/approvals/{id}/correction-drafts','/api/approval-correction-drafts/{draftId}','/api/approvals/{id}/create-reservation','/api/approvals/{id}/retry','/api/approvals/{id}/ignore',
+      '/api/approvals','/api/approvals/{id}','/api/approvals/operations/{key}','/api/approvals/{id}/correction-drafts','/api/approval-correction-drafts/{draftId}','/api/approvals/{id}/retry','/api/approvals/{id}/ignore',
       '/api/approval-mappings','/api/approval-mappings/{id}','/api/approval-backfills','/api/approval-backfills/{id}',
       '/api/notifications','/api/notifications/{id}','/api/notifications/{id}/retry','/api/notifications/operations/{key}','/api/notification-settings','/api/notification-templates','/api/notification-templates/{topic}','/api/notification-templates/{topic}/preview',
       '/api/audit/{entityType}/{id}', '/api/health/live', '/api/health/ready', '/api/logout',
