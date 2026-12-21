@@ -12,11 +12,11 @@ async function order(page:Page,members:{name:string;phone?:string;personId?:stri
 async function assertStorage(page:Page,forbidden:string[]){const stored=await page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage}}));for(const value of forbidden)expect(stored).not.toContain(value);}
 async function safePeopleSearch(page:Page,name:string){return PeopleResponseSchema.parse(await reportWrite(page,'/people/search',{query:name,archived:false}));}
 
-test('PPL-01 IDC-02：前台无证建档丢响应刷新仅核对一次，搜索不进URL',async({page},testInfo)=>{
+test('PPL-01 IDC-02：前台无证建档丢响应刷新仅核对一次，搜索不进URL',async({page})=>{
  await reportLogin(page,'合成前台');await page.setViewportSize({width:360,height:780});const name=`合成无证客${unique()}`;await page.goto('/people/new');await page.getByLabel('姓名',{exact:true}).fill(name);await page.getByLabel('偏好标签（用顿号分隔）').fill('安静、素食');
  let created:string|undefined;const path='**/api/people';await page.route(path,async route=>{if(route.request().method()!=='POST'){await route.continue();return;}const response=await route.fetch();created=PersonWriteResponseSchema.parse(await response.json()).personId;await route.abort('connectionfailed');});
  await page.getByRole('button',{name:'建立客档',exact:true}).click();await expect(page.getByRole('alert')).toContainText('结果待核对');await assertStorage(page,[name,'安静','素食']);await page.unroute(path);await page.reload();await page.getByRole('button',{name:'用原请求核对'}).click();await expect(page).toHaveURL(new RegExp(`/people/${created}$`));await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();await expect(page.getByLabel('偏好标签（用顿号分隔）')).toHaveValue('安静、素食');expect((await safePeopleSearch(page,name)).items).toHaveLength(1);
- await page.goto('/people');await page.getByLabel('搜索姓名或联系电话').fill(name);await page.getByRole('button',{name:'查询客档',exact:true}).click();await expect(page.getByRole('link',{name,exact:true})).toBeVisible();expect(page.url()).not.toContain(name);await assertStorage(page,[name]);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:testInfo.outputPath('people-360.png'),fullPage:true});
+ await page.goto('/people');await page.getByLabel('搜索姓名或联系电话').fill(name);await page.getByRole('button',{name:'查询客档',exact:true}).click();await expect(page.getByRole('link',{name,exact:true})).toBeVisible();expect(page.url()).not.toContain(name);await assertStorage(page,[name]);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
 test('PPL-01：编辑归档恢复客档不改历史名单与来寺记录',async({page})=>{

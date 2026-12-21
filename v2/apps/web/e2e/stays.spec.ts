@@ -357,7 +357,7 @@ test('STAY-02：整房退房明确提示结束同房待到安排，确认后确�
 });
 
 
-test('KEY-02 KEY-03 KEY-07 Q5：人工首张按实际增制，同房另一订单新制及后续新制均保留旧卡', async ({ page }) => {
+test('KEY-02 KEY-03 KEY-07：人工首张按实际增制，同房另一订单新制及后续新制均保留旧卡', async ({ page }) => {
   await login(page); const fixture = await setup(page, 'MANUAL', true);
   const firstStay = fixture.reservation.stays.find(stay => stay.roomId === fixture.rooms[0]!.id)!;
   const firstNumber = syntheticPrintedCardNumber(test.info(), 21);

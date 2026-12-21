@@ -1,0 +1,31 @@
+// Expectations are written out rather than derived from navigation.ts; the router inventory test below catches forgotten pages.
+export const frontPages = [
+    ['/history', '入住历史查询'],
+    ['/reservations', '预订与分房'],
+    ['/approvals', '住宿审批'],
+    ['/key-cards', '房卡清单'],
+    ['/devices', '设备与桌位'],
+    ['/device-commands/new', '读取房卡'],
+    ['/rooms', '楼层房态'],
+    ['/tasks', '清扫与维修任务'],
+    ['/people', '客档'],
+    ['/people/new', '建立客档'],
+    ['/reports', '住宿统计'],
+] as const;
+export const managementPages = [
+    ['/inventory', '房源维护'],
+    ['/inventory/import', '校验后再导入'],
+    ['/team-categories', '团队类别'],
+    ['/stay-settings', '房卡失效时间'],
+    ['/staff', '员工与岗位'],
+    ['/wechat-bindings', '微信绑定'],
+    ['/notifications', '通知中心'],
+    ['/notification-settings', '通知接收人与模板'],
+    ['/approval-settings', '审批映射与补漏'],
+    ['/people/settings', '资料保留与密钥轮换'],
+    ['/audit', '操作审计'],
+    ['/operations', '运行与恢复'],
+    ['/blacklists', '黑名单'],
+    ['/blacklists/import', '导入黑名单'],
+    ['/card-ledger/import', '导入旧房卡汇总'],
+] as const;

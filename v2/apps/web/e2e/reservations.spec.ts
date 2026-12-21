@@ -217,14 +217,7 @@ test('RES-04 RES-05：取消释放未来房间，恢复前重新核查库存', a
   expect(await roomState()).toMatchObject({ baseState: 'HELD', heldBeds: ownRoom.bedCount, occupiedBeds: 0 });
 });
 
-test('IAM-02 RES-01：保洁不能读取预订名单', async ({ page }) => {
-  await login(page, '合成保洁');
-  await expect(page.getByRole('link', { name: '预订与分房', exact: true })).toHaveCount(0);
-  await page.goto('/reservations');
-  await expect(page.getByRole('heading', { name: '当前岗位无权查看此页面' })).toBeVisible();
-});
-
-test('手机真实订单前三字段、完整订单号复制与原 UUID 详情导航', async ({ page, context }) => {
+test('RES-01 手机真实订单前三字段、完整订单号复制与原 UUID 详情导航', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await login(page); await newDraft(page, [`合成表格访客${crypto.randomUUID().slice(0, 8)}`], '2031-06-01', '2031-06-03'); await create(page);
@@ -263,7 +256,7 @@ test('手机真实订单前三字段、完整订单号复制与原 UUID 详情�
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('契约夹具：200 行按服务端顺序追加 full after，未知人数与来源撤销可核对', async ({ page }) => {
+test('RES-01 APR-07 契约夹具：200 行按服务端顺序追加 full after，未知人数与来源撤销可核对', async ({ page }) => {
   await login(page);
   const { ReservationsResponseSchema } = await import('@hms/contracts');
   const original = ReservationsResponseSchema.parse(await (await page.request.get('/api/reservations')).json()).reservations[0];
@@ -308,7 +301,7 @@ async function inventoryFixture(page: Page, suffix: string, keyMode: 'NONE' | 'M
   const floor = FloorResponseSchema.parse(await post('/floors', { buildingId: building.id, name: '合成一层', sortOrder: 1 })).floor;
   const type = RoomTypeResponseSchema.parse(await post('/room-types', { name: `合成分房型${suffix}`, defaultBedCount: 1, genderPolicy: 'ANY', referencePriceCents: null })).roomType;
   const rooms = [];
-  for (const [number, bedCount, genderPolicyOverride] of [['单甲', 1, null], ['单乙', 1, null], ['单丙', 1, null], ['三人', 3, null], ['四人', 4, null], ['双甲', 2, null], ['双乙', 2, null], ['女众', 3, 'FEMALE']] as const) {
+  for (const [number, bedCount, genderPolicyOverride] of [['单甲', 1, null], ['单乙', 1, null], ['单丙', 1, null], ['三人', 3, null], ['双甲', 2, null], ['双乙', 2, null], ['女众', 3, 'FEMALE']] as const) {
     rooms.push(RoomResponseSchema.parse(await post('/rooms', { buildingId: building.id, floorId: floor.id, roomTypeId: type.id, kind: 'GUEST', number, bedCount, genderPolicyOverride, lockCode: null, tags: [], position: null })).room);
   }
   return { rooms };
@@ -326,31 +319,11 @@ async function manualRows(page: Page, rows: { roomId: string; members: string[];
   }
 }
 
-test('ALLOC-01 ALLOC-03：三访客四种安排、包房拼房及男女与容量拒绝', async ({ page }) => {
-  test.setTimeout(90_000); await login(page, '合成管理员');
-  const fixture = await inventoryFixture(page, `${test.info().project.name}-四方案`);
+test('ALLOC-01 ALLOC-02 ALLOC-03：核查容量与性别后改为包房和拼房混排', async ({ page }) => {
+  test.setTimeout(60_000); await login(page, '合成管理员');
+  const fixture = await inventoryFixture(page, `${test.info().project.name}-混排`);
   const room = (number: string) => { const found = fixture.rooms.find((item) => item.number === number); if (!found) throw new Error('Missing synthetic room'); return found.id; };
   const names = ['合成安排甲', '合成安排乙', '合成安排丙'];
-  const scenarios = [
-    [{ roomId: room('单甲'), members: [names[0]!] }, { roomId: room('单乙'), members: [names[1]!] }, { roomId: room('单丙'), members: [names[2]!] }],
-    [{ roomId: room('三人'), members: names }],
-    [{ roomId: room('四人'), members: names }],
-    [{ roomId: room('四人'), members: names, shared: true }],
-    [{ roomId: room('双甲'), members: names.slice(0, 2) }, { roomId: room('双乙'), members: names.slice(2), shared: true }],
-  ];
-  for (const [index, scenario] of scenarios.entries()) {
-    await newDraft(page, names, `2028-0${index + 1}-01`, `2028-0${index + 1}-03`); await create(page);
-    await page.getByRole('button', { name: '安排房间', exact: true }).click(); await manualRows(page, scenario);
-    await page.getByRole('button', { name: '核查分房方案', exact: true }).click();
-    await expect(page.getByTestId('allocation-preview')).toContainText('可以确认');
-    await page.getByRole('button', { name: '确认分房', exact: true }).click();
-    await expect(page.getByTestId('reservation-summary')).toContainText('待分房 0 人');
-    const { ReservationResponseSchema } = await import('@hms/contracts');
-    const data = ReservationResponseSchema.parse(await (await page.request.get(`/api/reservations/${page.url().split('/').at(-1)}`)).json()).reservation;
-    expect(data.stays.filter((stay) => stay.status === 'RESERVED')).toHaveLength(scenario.length);
-    expect(data.members).toHaveLength(3);
-    if (index === 2 || index === 3) expect(data.stays[0]?.heldBedIds).toHaveLength(index === 2 ? 4 : 3);
-  }
   await newDraft(page, [...names, '合成安排丁'], '2028-07-01', '2028-07-03'); await create(page);
   await page.getByRole('button', { name: '安排房间', exact: true }).click();
   await manualRows(page, [{ roomId: room('三人'), members: [...names, '合成安排丁'] }]);
@@ -360,6 +333,23 @@ test('ALLOC-01 ALLOC-03：三访客四种安排、包房拼房及男女与容量
   await page.getByLabel('第 1 间房间', { exact: true }).selectOption(room('女众'));
   await page.getByRole('button', { name: '核查分房方案', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('这是女众房，请为男众选择其他房间');
+
+  await newDraft(page, names, '2028-05-01', '2028-05-03');
+  await create(page);
+  await page.getByRole('button', { name: '安排房间', exact: true }).click();
+  await manualRows(page, [
+    { roomId: room('双甲'), members: names.slice(0, 2) },
+    { roomId: room('双乙'), members: names.slice(2), shared: true },
+  ]);
+  await page.getByRole('button', { name: '核查分房方案', exact: true }).click();
+  await expect(page.getByTestId('allocation-preview')).toContainText('可以确认');
+  await page.getByRole('button', { name: '确认分房', exact: true }).click();
+  await expect(page.getByTestId('reservation-summary')).toContainText('待分房 0 人');
+  const { ReservationResponseSchema } = await import('@hms/contracts');
+  const data = ReservationResponseSchema.parse(await (await page.request.get(`/api/reservations/${page.url().split('/').at(-1)}`)).json()).reservation;
+  expect(data.members).toHaveLength(3);
+  expect(data.stays.filter(stay => stay.status === 'RESERVED')).toHaveLength(2);
+  expect(data.stays.find(stay => stay.roomId === room('双乙'))?.heldBedIds).toHaveLength(1);
 });
 
 test('RES-02：无房卡楼栋一步办完成功，人工卡条件未满足时整单拒绝', async ({ page }) => {

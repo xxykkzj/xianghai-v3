@@ -50,7 +50,7 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
    payload: { action, ...input } });
  }
 
- it('R05-3 住宿、原卡和整房注销预览返回同一楼栋房号', async () => {
+ it('KEY-09 住宿、原卡和整房注销预览返回同一楼栋房号', async () => {
   const f = await arrived();
   const room = { roomId: f.room, roomNumber: '合成住宿操作', buildingName: syntheticLabel(f.building) };
   const order = ReservationResponseSchema.parse((await read('/reservations/' + f.id)).json()).reservation;
@@ -122,7 +122,7 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
   expect(applied.json()).not.toHaveProperty('checkoutWarning');
  });
 
- it.each(['create', 'add'] as const)('R05-5 %s 注销已回报结果未知，处理回报后仍提示重制', async action => {
+ it.each(['create', 'add'] as const)('LED-02 KEY-09 %s 注销已回报结果未知，处理回报后仍提示重制', async action => {
   const f = await arrived(), d = await device(f.building);
   await leave(f, undefined, d.desk.id);
   const command = (await claimCommandOnce(handle.db, d.authorization, randomUUID(), true)).command!;

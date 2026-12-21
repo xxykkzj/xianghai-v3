@@ -21,8 +21,11 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    { name: 'msedge', use: { ...devices['Desktop Edge'], channel: 'msedge',
+    ...(process.env['V2_TEST_SHOTS'] === 'true' ? [
+      { name: 'shots', grep: /@shots\b/, use: { ...devices['Desktop Chrome'] } },
+    ] : []),
+    { name: 'chromium', grepInvert: /@shots\b/, use: { ...devices['Desktop Chrome'] } },
+    { name: 'msedge', grepInvert: /@shots\b/, use: { ...devices['Desktop Edge'], channel: 'msedge',
       ...(process.env['V2_TEST_EDGE_EXECUTABLE'] ? { launchOptions: { executablePath: process.env['V2_TEST_EDGE_EXECUTABLE'] } } : {}),
     } },
   ],

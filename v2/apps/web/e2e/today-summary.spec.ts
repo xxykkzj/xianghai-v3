@@ -60,7 +60,7 @@ async function homeSnapshot(page: Page, action: () => Promise<unknown>, expected
   return snapshot;
 }
 
-test('上海跨日刷新后问候日期与真实统计快照一致，失败和旧迟到响应不推进或覆盖日期', async ({ page }) => {
+test('RPT-01 上海跨日刷新后问候日期与真实统计快照一致，失败和旧迟到响应不推进或覆盖日期', async ({ page }) => {
   const previousDate = day(-1), currentDate = day();
   const dateLabel = (date: string) => new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', weekday: 'long',
@@ -133,7 +133,7 @@ test('上海跨日刷新后问候日期与真实统计快照一致，失败和�
 });
 
 for (const width of [1440, 390]) {
-  test(`${width}px 今日六数字来自真实同一快照，未登记保留原因，抽屉键盘返回且读取不写住宿`, async ({ page }) => {
+  test(`RPT-01 INV-J ${width}px 今日六数字来自真实同一快照，未登记保留原因，抽屉键盘返回且读取不写住宿`, async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
     await reportLogin(page);
@@ -189,7 +189,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('今日统计读取失败清旧值，403重新核验身份，恢复仍读真实今日快照', async ({ page }) => {
+test('RPT-01 IAM-04 今日统计读取失败清旧值，403重新核验身份，恢复仍读真实今日快照', async ({ page }) => {
   await reportLogin(page);
   await homeSnapshot(page, () => page.goto('/'));
   const summary = homeSummary(page);

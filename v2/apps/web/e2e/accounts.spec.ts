@@ -1,3 +1,4 @@
+import { shot, testWithShots } from './helpers/shots.js';
 import { expect, test, type Page } from '@playwright/test';
 import { createApiError } from '@hms/contracts';
 import { reportLogin, reportWrite } from './helpers/reports.js';
@@ -60,7 +61,7 @@ test.describe('formal accounts', () => {
   test.skip(!formalAccounts, 'Requires the formal-account fixture.');
   test.describe.configure({ timeout: 60_000 });
 
-  test('create in browser and complete first sign-in', async ({ page, browser }) => {
+  test('IAM-02 create in browser and complete first sign-in', async ({ page, browser }) => {
     const data = newWorker();
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.name));
@@ -101,7 +102,7 @@ test.describe('formal accounts', () => {
     } finally { await context.close(); }
   });
 
-  test('change the initial password and return to the requested page', async ({ page }) => {
+  test('IAM-02 change the initial password and return to the requested page', async ({ page }) => {
     const worker = await createWorker(page);
     await completeNickname(page, worker);
     await page.goto('/history?from=t37#main-content');
@@ -113,7 +114,7 @@ test.describe('formal accounts', () => {
     await expectPasswordsAbsentFromStorage(page);
   });
 
-  test('logout on one device leaves the other signed in until logout-all', async ({ page, browser }) => {
+  test('IAM-04 logout on one device leaves the other signed in until logout-all', async ({ page, browser }) => {
     const worker = await createWorker(page);
     await signInWithChangedPassword(page, worker);
     await page.goto('/');
@@ -137,7 +138,7 @@ test.describe('formal accounts', () => {
     } finally { await context.close(); }
   });
 
-  test('disable an employee and reject their active session', async ({ page, browser }) => {
+  test('IAM-04 disable an employee and reject their active session', async ({ page, browser }) => {
     const data = await createWorker(page);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.name));
@@ -167,7 +168,7 @@ test.describe('formal accounts', () => {
   });
 });
 
-test('T37 初始密码登录的管理员保存称呼后改密并回到台账', async ({ page, browser }) => {
+testWithShots('IAM-02 LED-03 初始密码登录的管理员保存称呼后改密并回到台账', async ({ page, browser }) => {
   test.skip(!formalAccounts, 'Requires the formal-account fixture.');
   await login(page, 'synthetic-formal-admin', 'Synthetic-browser-formal-021');
   const suffix = crypto.randomUUID().slice(0, 8);
@@ -188,7 +189,7 @@ test('T37 初始密码登录的管理员保存称呼后改密并回到台账', a
     const submit = worker.getByRole('button', { name: '修改密码', exact: true });
     await expect(worker.getByRole('heading', { name: '修改密码', exact: true })).toBeInViewport({ ratio: 1 });
     await expect(submit).toBeInViewport({ ratio: 1 });
-    await worker.screenshot({ path: test.info().outputPath('shots', 't37-initial-password.png') });
+    await shot(worker, 't37-initial-password.png');
 
     await worker.goto('/');
     await expect(worker).toHaveURL(/\/my(?:\?|$)/u);
@@ -210,11 +211,11 @@ test('T37 初始密码登录的管理员保存称呼后改密并回到台账', a
     await expect(ledger.getByRole('heading', { name: '房卡汇总', exact: true })).toBeVisible();
     await expect(ledger.getByRole('button', { name: '登记房卡', exact: true })).toBeEnabled();
     await expect(ledger.getByRole('alert')).toHaveCount(0);
-    await worker.screenshot({ path: test.info().outputPath('shots', 't37-card-ledger.png') });
+    await shot(worker, 't37-card-ledger.png');
   } finally { await context.close(); }
 });
 
-test('T37 台账收到改密错误时从页面顶部提示并带到我的账号', async ({ page }) => {
+test('IAM-02 LED-03 台账收到改密错误时从页面顶部提示并带到我的账号', async ({ page }) => {
   test.skip(formalAccounts, 'Requires the default fixture.');
   await reportLogin(page);
   const ledger = page.getByTestId('card-ledger');

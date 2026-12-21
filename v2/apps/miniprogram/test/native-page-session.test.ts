@@ -237,7 +237,7 @@ it('HK-03 cancelling list completion leaves the row actionable and sends no requ
   list.onUnload();
 });
 
-it('T16 an unknown completion locks only its row and reconciliation reuses its original key', async () => {
+it('HK-03 an unknown completion locks only its row and reconciliation reuses its original key', async () => {
   const env = await environment();
   const otherRoom = { ...pendingTask.room, number: '合成102' };
   env.control.listResult = taskPage([pendingTask, { ...pendingTask, id: nextTaskId, room: otherRoom }]);
@@ -277,7 +277,7 @@ it('T16 an unknown completion locks only its row and reconciliation reuses its o
   list.onUnload();
 });
 
-it('T16 a DONE receipt for another task rereads the list without removing either row', async () => {
+it('HK-03 a DONE receipt for another task rereads the list without removing either row', async () => {
   const env = await environment();
   const other = { ...pendingTask, id: nextTaskId };
   env.control.listResult = taskPage([pendingTask, other]);
@@ -298,7 +298,7 @@ it('T16 a DONE receipt for another task rereads the list without removing either
   list.onUnload();
 });
 
-it('T16 completing the first 100 of 101 tasks loads the last row automatically', async () => {
+it('HK-03 completing the first 100 of 101 tasks loads the last row automatically', async () => {
   const env = await environment();
   const tasks = Array.from({ length: 101 }, (_, index) => ({
     ...pendingTask,
@@ -328,7 +328,7 @@ it('T16 completing the first 100 of 101 tasks loads the last row automatically',
   list.onUnload();
 });
 
-it('T16 reopening the list retains both unresolved keys and labels even without visible rows', async () => {
+it('HK-03 reopening the list retains both unresolved keys and labels even without visible rows', async () => {
   const env = await environment();
   const prefix = `hms:mini:task:${staff.id}:${session.bindingId}:`;
   env.stored.set(prefix + taskId, taskId);
@@ -347,7 +347,7 @@ it('T16 reopening the list retains both unresolved keys and labels even without 
   list.onUnload();
 });
 
-it.each(['receipt','replay','seal'] as const)('T11 reopening the task list recovers an absent row through %s', async route => {
+it.each(['receipt','replay','seal'] as const)('HK-03 INV-G reopening the task list recovers an absent row through %s', async route => {
   const env = await environment();
   const key = '00000000-0000-4000-8000-000000000001';
   const storedKey = `hms:mini:task:${staff.id}:${session.bindingId}:${taskId}`;

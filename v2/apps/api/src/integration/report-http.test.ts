@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import type { z } from 'zod';
 import { sql } from 'kysely';
-import { DashboardReportResponseSchema, UsageReportResponseSchema, ReservationResponseSchema, ReportExportResponseSchema } from '@hms/contracts';
+import { DashboardReportResponseSchema, UsageReportResponseSchema, ReservationResponseSchema, ReportExportResponseSchema, SessionResponseSchema } from '@hms/contracts';
 import { teamFixture, type Identity } from './team-test-fixtures.js';
 
 let fixture: Awaited<ReturnType<typeof teamFixture>>;
@@ -160,11 +160,17 @@ it('PPL-04 INV-L IAM-04: exports remain actor-owned across relogin and recheck r
   expect((await fixture.read(`/reports/operations/${key}`, relogged)).json()).toEqual({ state: 'COMPLETED', status: 201, body: receipt });
   expect((await fixture.read(`/reports/exports/${key}/file`, relogged)).statusCode).toBe(200);
   const frontRole = await fixture.write('/staff/' + id + '/access', { enabled: true, roles: ['FRONT_DESK'] }, fixture.admin, 'PUT'); expect(frontRole.statusCode, frontRole.body).toBe(200);
+  const front = SessionResponseSchema.parse((await fixture.read('/session', relogged)).json());
+  expect(front.capabilities).toEqual(expect.arrayContaining(['reports.read', 'reports.export']));
   expect((await fixture.read(dashboardUrl(), relogged)).statusCode).toBe(200);
   expect((await fixture.read(`/reports/exports/${key}/file`, relogged)).statusCode).toBe(200);
   expect((await fixture.read(`/reports/operations/${key}`, relogged)).json()).toEqual({ state: 'COMPLETED', status: 201, body: receipt });
   expect((await fixture.write('/reports/exports', input, relogged, 'POST', key)).statusCode).toBe(201);
   const revoked = await fixture.write('/staff/' + id + '/access', { enabled: true, roles: ['HOUSEKEEPING'] }, fixture.admin, 'PUT'); expect(revoked.statusCode, revoked.body).toBe(200);
+  const cleaner = SessionResponseSchema.parse((await fixture.read('/session', relogged)).json());
+  expect(cleaner.roles).toEqual(['HOUSEKEEPING']);
+  expect(cleaner.capabilities).not.toContain('reports.read');
+  expect(cleaner.capabilities).not.toContain('reports.export');
   expect((await fixture.read(dashboardUrl(), relogged)).statusCode).toBe(403);
   expect((await fixture.read(usageUrl(), relogged)).statusCode).toBe(403);
   expect((await fixture.read(`/reports/exports/${key}/file`, relogged)).statusCode).toBe(403);

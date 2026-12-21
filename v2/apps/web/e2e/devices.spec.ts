@@ -27,7 +27,7 @@ async function deniedWrite(page: Page, path: string, data: object) {
     const result = await page.request.post(path, { data, headers: { origin: 'http://127.0.0.1:5173', 'x-csrf-token': session.csrfToken, 'idempotency-key': crypto.randomUUID() } });
     expect(result.status()).toBe(403); expect(await result.json()).toMatchObject({ code: 'FORBIDDEN' });
 }
-test('DEV-02 DEV-04 DEV-05：管理员维护桌位配对吊销，前台仅自身设备，保洁无设备入口', async ({ page, browser }, info) => {
+test('DEV-02 DEV-04 DEV-05：管理员维护桌位配对吊销，前台仅自身设备，保洁无设备入口', async ({ page, browser }) => {
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await reportLogin(page);
     const firstBuilding = await building(page), secondBuilding = await building(page);
@@ -82,7 +82,6 @@ test('DEV-02 DEV-04 DEV-05：管理员维护桌位配对吊销，前台仅自身
         expect((await front.request.get('/api/devices/operations/' + crypto.randomUUID())).status()).toBe(403);
         await deniedWrite(front, '/api/devices/' + bridge.device.id + '/revoke', { expectedVersion: bridge.device.version, reason: '合成无权拒绝' });
         expect(await front.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth }))).toEqual({ width: 360, scroll: 360 });
-        await front.screenshot({ path: '.runtime/m8-device-web/' + info.project.name + '-front-mobile.png', fullPage: true });
         await deskCard.getByRole('button', { name: '编辑桌位', exact: true }).click();
         await editor.getByLabel('合成前台', { exact: true }).uncheck();
         await editor.getByRole('button', { name: '保存桌位', exact: true }).click();

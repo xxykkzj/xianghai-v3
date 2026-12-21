@@ -104,7 +104,7 @@ it('HK-01 HK-02 HK-03 HK-04 IAM-03: native controllers bind, filter, confirm and
   await recovered.load(); expect(recovered.failure?.status).toBe(401); expect(recovered.failure?.code).toBe('SESSION_EXPIRED'); expect(recovered.value).toBeNull(); expect(list.tasks).toEqual([]); expect(n.api.hasToken()).toBe(false); expect(n.auth.state).toBe('SIGNED_OUT'); expect(n.auth.session).toBeNull();
   recovered.dispose(); list.dispose();
 });
-it.each(['claim','start'] as const)('T16 the list rereads after a lost detail-page %s reply and still allows completion', async action => {
+it.each(['claim','start'] as const)('HK-03 INV-G the list rereads after a lost detail-page %s reply and still allows completion', async action => {
   const n = await native(), room = await occupiedRoom();
   const principal = `${n.staffId}:${n.auth.session!.bindingId}`;
   const list = new NativeTasks(n.api, () => {});

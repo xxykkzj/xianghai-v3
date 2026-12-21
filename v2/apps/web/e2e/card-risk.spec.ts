@@ -27,7 +27,7 @@ async function choosePersonRoom(page: Page, roomId: string, preview = true) {
   expect(value).toBeTruthy(); await select.selectOption(value!);
   if (preview) { await page.getByRole('button', { name: '核查分房方案', exact: true }).click(); await expect(page.getByTestId('allocation-preview')).toContainText('可以确认'); }
 }
-test('KEY-09 Q11 ALLOC-08：360px 分房旧卡变化须重新勾选，确认丢响应沿原编号恢复', async ({ page }) => {
+test('KEY-09 ALLOC-08：360px 分房旧卡变化须重新勾选，确认丢响应沿原编号恢复', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 }); const errors: string[] = []; page.on('pageerror', error => errors.push(error.message)); await login(page);
   const printed = syntheticPrintedCardNumber(test.info(), 9001), f = await riskSetup(page, printed), order = await riskOrder(page);
   const path = '/api/reservations/' + order.id + '/allocation/commit', keys: string[] = [], bodies: unknown[] = [];
@@ -43,7 +43,6 @@ test('KEY-09 Q11 ALLOC-08：360px 分房旧卡变化须重新勾选，确认丢�
   await expect(panel.getByRole('button', { name: '确认风险并继续分房', exact: true })).toBeDisabled();
   expect((await riskLatest(page, order.id)).stays).toHaveLength(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth)).toBe(true);
-  await page.screenshot({ path: '.runtime/m8-card-risk-web/risk-mobile-' + test.info().project.name + '.png', fullPage: true });
   await page.route('**' + path, async route => { const result = await route.fetch(); expect(result.status()).toBe(200); await route.abort('connectionfailed'); }, { times: 1 });
   await confirm(page, '分房'); await expect(page.getByRole('alert')).toContainText('结果待核对');
   expect(keys).toHaveLength(3); expect(new Set(keys).size).toBe(3);
@@ -54,7 +53,7 @@ test('KEY-09 Q11 ALLOC-08：360px 分房旧卡变化须重新勾选，确认丢�
   expect((await riskLatest(page, order.id)).stays).toHaveLength(1);
   expect((await riskCards(page, f.old.id))[0]).toMatchObject({ id: f.card.id, state: 'LOST' }); expect(errors).toEqual([]);
 });
-test('KEY-09 Q11 STAY-01：按房批量入住逐项核对旧卡，未确认保持待入住', async ({ page }) => {
+test('KEY-09 STAY-01：按房批量入住逐项核对旧卡，未确认保持待入住', async ({ page }) => {
   await login(page); const printed = syntheticPrintedCardNumber(test.info(), 9002), f = await riskSetup(page, printed), order = await riskOrder(page);
   const placed = ReservationResponseSchema.parse(await acknowledgeSetupRisk(page, '/reservations/' + order.id + '/allocation/commit', await riskPlacement(page, order, f.rooms[0]!.id))).reservation;
   await page.goto('/reservations/' + order.id); await page.getByText('按房间批量办理', { exact: true }).click();
@@ -63,7 +62,7 @@ test('KEY-09 Q11 STAY-01：按房批量入住逐项核对旧卡，未确认保�
   await confirm(page, '办理入住'); await expect(page.getByTestId('stay-' + placed.stays[0]!.id)).toContainText('在住 1 人');
   expect(await riskCards(page, f.old.id)).toEqual([f.card]);
 });
-test('KEY-09 Q11 STAY-04：换入有旧卡房间须明确核对，不改原卡事实', async ({ page }) => {
+test('KEY-09 STAY-04：换入有旧卡房间须明确核对，不改原卡事实', async ({ page }) => {
   await login(page); const printed = syntheticPrintedCardNumber(test.info(), 9003), f = await riskSetup(page, printed), order = await riskOrder(page);
   const placed = ReservationResponseSchema.parse(await riskWriteOk(page, '/reservations/' + order.id + '/allocation/commit', await riskPlacement(page, order, f.rooms[1]!.id))).reservation;
   const stay = placed.stays[0]!;
@@ -77,7 +76,7 @@ test('KEY-09 Q11 STAY-04：换入有旧卡房间须明确核对，不改原卡�
   expect((await riskLatest(page, order.id)).stays.some(row => row.roomId === f.rooms[0]!.id && row.status === 'IN_HOUSE')).toBe(true);
   expect(await riskCards(page, f.old.id)).toEqual([f.card]);
 });
-test('KEY-09 Q11 TEAM-04：团队加房旧卡核对不改变团队名单', async ({ page }) => {
+test('KEY-09 TEAM-04：团队加房旧卡核对不改变团队名单', async ({ page }) => {
   await login(page); const printed = syntheticPrintedCardNumber(test.info(), 9004), f = await riskSetup(page, printed), order = await riskOrder(page, 'TEAM');
   await page.goto('/reservations/' + order.id); await page.getByRole('button', { name: '给本团加房', exact: true }).click(); await page.getByRole('button', { name: '手动添加团队房间', exact: true }).click();
   await page.getByLabel('团队第 1 间房间', { exact: true }).selectOption(f.rooms[0]!.id); await page.getByLabel('团队第 1 间性别', { exact: true }).selectOption('MALE');
@@ -87,7 +86,7 @@ test('KEY-09 Q11 TEAM-04：团队加房旧卡核对不改变团队名单', async
   await expect(page.getByRole('status').filter({ hasText: '已增加 1 间房' })).toBeVisible();
   const saved = await riskLatest(page, order.id); expect(saved.stays).toHaveLength(1); expect(saved.members).toEqual(order.members); expect(await riskCards(page, f.old.id)).toEqual([f.card]);
 });
-test('KEY-09 Q11 RES-02：散客一步入住取消风险后保留草稿，再确认才建单入住', async ({ page }) => {
+test('KEY-09 RES-02：散客一步入住取消风险后保留草稿，再确认才建单入住', async ({ page }) => {
   await login(page); const printed = syntheticPrintedCardNumber(test.info(), 9005), f = await riskSetup(page, printed), draft = await riskDraft(page);
   await page.goto('/reservations/drafts/' + draft.id); await page.getByRole('checkbox', { name: '散客一步办完：建单、分房与入住一并提交' }).check(); await choosePersonRoom(page, f.rooms[0]!.id, false);
   await page.getByRole('button', { name: '确认一步办完', exact: true }).click(); await review(page, '散客一步入住', printed);

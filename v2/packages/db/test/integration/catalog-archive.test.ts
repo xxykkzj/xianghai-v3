@@ -29,8 +29,8 @@ async function isolated(body: (client: PoolClient) => Promise<void>) {
   finally { await client.query('ROLLBACK'); client.release(); }
 }
 
-describe('INV-01 R1 archived catalog names can be reused without reusing identity', () => {
-  it.each(kinds)('INV-01 R1 %s keeps archived rows while a new UUID reuses its name', async (kind) => isolated(async (client) => {
+describe('INV-01 archived catalog names can be reused without reusing identity', () => {
+  it.each(kinds)('INV-01 %s keeps archived rows while a new UUID reuses its name', async (kind) => isolated(async (client) => {
     const value = await fixture(client, kind), newId = randomUUID();
     await insert(client, value, newId);
     await client.query('SET CONSTRAINTS ALL IMMEDIATE');
@@ -41,7 +41,7 @@ describe('INV-01 R1 archived catalog names can be reused without reusing identit
     await expect(client.query(`UPDATE ${kind} SET archived_at=NULL WHERE id=$1`, [value.oldId])).rejects.toMatchObject({ code: '23505' });
   }));
 
-  it.each(kinds)('INV-01 R1 five independent connections create only one active %s with the archived name', async (kind) => {
+  it.each(kinds)('INV-01 five independent connections create only one active %s with the archived name', async (kind) => {
     const setup = await handle.pool.connect(); let value: CatalogCase;
     try { await setup.query('BEGIN'); value = await fixture(setup, kind); await setup.query('COMMIT'); }
     finally { setup.release(); }
@@ -62,7 +62,7 @@ describe('INV-01 R1 archived catalog names can be reused without reusing identit
     } finally { for (const client of clients) client.release(); }
   });
 
-  it('INV-F R1 old bed and closure references stay on the archived room UUID', async () => isolated(async (client) => {
+  it('INV-F old bed and closure references stay on the archived room UUID', async () => isolated(async (client) => {
     const value = await fixture(client, 'room'), closure = randomUUID(), fresh = randomUUID(), bed = randomUUID();
     await client.query("INSERT INTO bed(id,room_id,label,active) VALUES($1,$2,'退役历史床',false)", [bed, value.oldId]);
     await client.query("INSERT INTO room_closure(id,room_id,during,type,reason,active,cancelled_at,cancel_reason) VALUES($1,$2,'[2099-01-01,2099-01-02)','OTHER','合成历史',false,now(),'合成已取消')", [closure, value.oldId]);

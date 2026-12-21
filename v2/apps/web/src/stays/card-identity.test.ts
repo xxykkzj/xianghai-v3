@@ -19,7 +19,7 @@ it('KEY-02 芯片号精确保留且不假填卡面号，补填后仍可按两种
   expect(device.chipSerial).toBe('00aBc031');
 });
 
-it('R05-3 按清单显示的楼栋和房号查找同号原卡', () => {
+it('KEY-09 按清单显示的楼栋和房号查找同号原卡', () => {
   const card = { serial: '合成卡', printedCardNumber: null, chipSerial: null, roomNumber: '101' };
   expect(cardMatchesSearch({ ...card, buildingName: '合成东楼' }, '合成东楼/101')).toBe(true);
   expect(cardMatchesSearch({ ...card, buildingName: '合成西楼' }, '合成东楼/101')).toBe(false);

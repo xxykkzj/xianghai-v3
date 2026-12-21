@@ -19,7 +19,6 @@ test('KEY-04 KEY-07 DEV-03：前台批量制卡丢创建响应恢复，部分成
   await expect(front.getByTestId('command-card-counts')).toContainText('已确认 2 张');await expect(front.getByTestId('command-card-counts')).toContainText('本批未写成 1 张');await expect(front.getByTestId('device-command-result')).toContainText('换一张卡');
   await expect(front.getByTestId('physical-card-0')).toContainText(first.chipSerial);await expect(front.getByTestId('physical-card-1')).toContainText(second.chipSerial);expect(await f.cards()).toHaveLength(2);
   expect(await front.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))).toEqual({width:360,scroll:360});
-  await front.screenshot({path:'.runtime/m8-command-web/partial-mobile-'+info.project.name+'.png',fullPage:true});
   await front.getByRole('link',{name:'另行填写需要补发的数量',exact:true}).click();await expect(front.getByLabel('制卡数量',{exact:true})).toHaveValue('1');await front.getByRole('checkbox').check();await front.getByRole('button',{name:'提交制卡命令',exact:true}).click();
   await expect(front).not.toHaveURL(new RegExp(originalId));await expect(front).toHaveURL(/\/device-commands\/[a-f0-9-]{36}$/);const secondId=front.url().split('/').at(-1)!;expect(creates).toBe(2);
   const copy=await f.claim(secondId);expect(copy.payload).toMatchObject({kind:'ISSUE',amount:1,issueKind:'COPY'});await f.report(secondId,{kind:'ISSUE',outcome:'SUCCESS',errorCode:null,cards:[written(copy,'00fEd-SYNTH-'+info.project.name+'-C')]});

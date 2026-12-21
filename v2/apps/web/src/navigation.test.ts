@@ -1,3 +1,4 @@
+import { frontPages, managementPages } from '../e2e/fixtures/work-pages';
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { capabilitiesForRoles, type Role } from '@hms/contracts';
@@ -94,4 +95,17 @@ it('详情归属不暴露无权访问的入口，保洁仍可从任务详情找�
     expect(housekeeping, path).not.toContain(activeItem(path)?.path);
   }
   expect(housekeeping).toContain(activeItem('/tasks/example')?.path);
+});
+
+it('IAM-02 静态工作页验收清单覆盖当前原始路由', () => {
+    const source = readFileSync(new URL('./router.ts', import.meta.url), 'utf8');
+    const omitted = new Set(['/', '/login', '/auth/dingtalk/callback', '/forbidden', '/:pathMatch(.*)*']);
+    const paths = [...source.matchAll(/\{ path: '([^']+)'/gu)]
+        .map(match => match[1]!)
+        .map(path => path.replace(/\/:id\?$/u, ''))
+        .filter(path => !omitted.has(path) && !path.includes(':'));
+    expect(paths.sort()).toEqual([
+        ...frontPages.map(page => page[0]), ...managementPages.map(page => page[0]),
+        '/my', '/accounts',
+    ].sort());
 });

@@ -100,6 +100,9 @@ describe('ALLOC-01/03 four manual arrangements through real HTTP and PostgreSQL'
     for (const mode of ['EXCLUSIVE', 'SHARED'] as const) {
       const f = await catalog([4]), first = await create(), outsider = await create(1), room = f.rooms[0]!;
       const saved = await allocate(first, [placement(room, first.members.map((member) => member.id), mode)]);
+      expect(activeStays(saved)).toHaveLength(1);
+      expect(saved.members).toHaveLength(3);
+      expect(activeStays(saved)[0]?.heldBedIds).toHaveLength(mode === 'EXCLUSIVE' ? 4 : 3);
       const attempted = await write(`/reservations/${outsider.id}/allocation/commit`, { expectedVersion: outsider.version, placements: [placement(room, [outsider.members[0]!.id], 'SHARED')] });
       if (mode === 'EXCLUSIVE') { expect(attempted.statusCode, attempted.body).toBe(409); expect(attempted.json()).toMatchObject({ code: 'ALLOCATION_CONFLICT' }); await assertClaims(saved, 3, 4); }
       else { expect(attempted.statusCode, attempted.body).toBe(200); await assertClaims(ReservationResponseSchema.parse(attempted.json()).reservation, 1, 1); await assertClaims(saved, 3, 3); }
@@ -288,7 +291,7 @@ describe('ALLOC-08 five independent authenticated front desks', () => {
   });
 });
 
-it('RES-01 Q12 ALLOC-03: an empty FRONT_DESK room block has no invented people and exclusively holds every bed', async()=>{
+it('RES-01 ALLOC-03: an empty FRONT_DESK room block has no invented people and exclusively holds every bed', async()=>{
  const {rooms}=await catalog([3]);const room=rooms[0]!;const draftId=randomUUID();
  const peopleBefore=await app.runtime.db.selectFrom('person').select(({fn})=>fn.countAll<string>().as('count')).executeTakeFirstOrThrow();
  const input={source:'FRONT_DESK',mode:'ROOM_BLOCK',during,team:null,contact:null,referrer:null,remarks:'',members:[]};

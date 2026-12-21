@@ -15,13 +15,13 @@ async function intents(f:Awaited<ReturnType<typeof commandFixture>>){return Room
 async function selectDeparture(f:Awaited<ReturnType<typeof commandFixture>>){const page=f.staff;await page.getByLabel(f.roomLabel+'整房退房桌位',{exact:true}).selectOption(f.desk.id);await page.getByRole('checkbox',{name:'确认'+f.roomLabel+'离店后整房门锁退房',exact:true}).check();}
 async function completeCheckout(f:Awaited<ReturnType<typeof commandFixture>>){const pending=(await intents(f))[0]!;expect(pending.state).toBe('PENDING');expect(pending.deskId).toBe(f.desk.id);const lease=await f.claim(pending.commandId!);expect(lease.payload).toEqual({kind:'CHECKOUT',lockCode:f.room.lockCode});await f.report(lease.id,{kind:'CHECKOUT',outcome:'SUCCESS',errorCode:null});expect((await intents(f))[0]?.state).toBe('COMPLETED');}
 
-test('KEY-09：单房最后实际离开可明确选择整房退房，补登不显示，360px登记与设备结果分开',async({page,browser},info)=>{
+test('KEY-09：单房最后实际离开可明确选择整房退房，补登不显示，360px登记与设备结果分开',async({page,browser})=>{
  await reportLogin(page);const f=await occupied(page,browser),front=f.staff,errors:string[]=[];front.on('pageerror',e=>errors.push(e.message));
  try{
   await front.goto('/reservations/'+f.order.id);await front.getByTestId('stay-'+f.order.stays[0]!.id).getByRole('button',{name:'办理退房',exact:true}).click();
   await expect(front.getByRole('heading',{name:'离店后的整房门锁退房（可选）',exact:true})).toBeVisible();
   await front.getByLabel('补登记过去实际发生的操作',{exact:true}).check();await expect(front.getByTestId('departure-device-panel')).toHaveCount(0);await front.getByLabel('补登记过去实际发生的操作',{exact:true}).uncheck();
-  await selectDeparture(f);await front.setViewportSize({width:360,height:780});expect(await front.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))).toEqual({width:360,scroll:360});await front.screenshot({path:'.runtime/m8-departure-device-web/departure-mobile-'+info.project.name+'.png',fullPage:true});
+  await selectDeparture(f);await front.setViewportSize({width:360,height:780});expect(await front.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))).toEqual({width:360,scroll:360});
   const result=front.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/stays/check-out'));await front.getByRole('button',{name:'确认办理退房',exact:true}).click();const response=await result;expect(response.status()).toBe(200);expect(response.request().postDataJSON()).toMatchObject({deviceCheckouts:[{roomId:f.room.id,deskId:f.desk.id}]});
   await expect(front.getByTestId('stay-'+f.order.stays[0]!.id)).toContainText('已退房');expect((await f.cards())[0]?.state).toBe('ISSUED');await completeCheckout(f);expect((await f.cards())[0]?.state).toBe('REVOKED');expect(errors).toEqual([]);
  }finally{await f.close();}

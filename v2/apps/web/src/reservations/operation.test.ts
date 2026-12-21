@@ -85,7 +85,7 @@ it('IAM-04 a session change prevents late business results and old operation rep
   expect(recovered).not.toHaveBeenCalled();expect(storage.size).toBe(1);await operation.reconcile();expect(mocks.request).toHaveBeenCalledTimes(1);
 });
 
-describe('T11 card registration after reopening the browser', () => {
+describe('INV-G KEY-03 card registration after reopening the browser', () => {
   const cardId = '00000000-0000-4000-8000-000000000123';
   const url = `/api/key-cards/${cardId}/record-return`;
   const original = { expectedVersion: 4, occurrence: { kind: 'NOW' }, confirmedReturned: true };

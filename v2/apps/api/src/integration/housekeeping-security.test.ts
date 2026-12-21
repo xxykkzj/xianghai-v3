@@ -47,7 +47,7 @@ async function fixture(type: 'CLEANING' | 'INSPECTION' | 'MAINTENANCE' = 'CLEANI
 beforeAll(async () => { f = await teamFixture(); });
 afterAll(async () => { await f?.app.close(); });
 describe('HK-03 HK-06 IAM-03 task receipt stable identity and current authority', () => {
-  it.each(['seal-first', 'write-first', 'concurrent'] as const)('T11 serializes mini completion and sealing within the same binding (%s)', async order => {
+  it.each(['seal-first', 'write-first', 'concurrent'] as const)('INV-G HK-03 serializes mini completion and sealing within the same binding (%s)', async order => {
     const who = await employee(), bound = await mini(who), x = await fixture(), key = randomUUID();
     const taskPath = `/tasks/${x.task}`, receiptPath = taskPath + '/operations/' + key;
     const seal = () => native(bound.token, receiptPath + '/abandon', {}, key);
