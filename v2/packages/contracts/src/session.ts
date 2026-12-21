@@ -13,6 +13,7 @@ export const sessionSchema = z.strictObject({
   roles: rolesSchema,
   capabilities: z.array(capabilitySchema).max(CAPABILITIES.length),
   csrfToken: z.string().min(32).max(256),
+  accountSetup: z.strictObject({ profileCompleted: z.boolean(), mustChangePassword: z.boolean() }).optional(),
 });
 export type SessionDto = z.infer<typeof sessionSchema>;
 

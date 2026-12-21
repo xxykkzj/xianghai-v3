@@ -8,7 +8,7 @@ import { digest, equalDigest } from './security.js';
 export const SESSION_COOKIE = 'hms_session';
 export const CSRF_COOKIE = 'hms_csrf';
 export interface Actor { id: string; sessionId: string; name: string; roles: Role[]; csrf: string }
-declare module 'fastify' { interface FastifyRequest { actor?: Actor; auditPrincipal?: string } }
+declare module 'fastify' { interface FastifyRequest { actor?: Actor; auditPrincipal?: string; accountSetup?: SessionDto['accountSetup'] } }
 export async function authenticate(db: Kysely<Database>, request: FastifyRequest, mode: 'active' | 'logout' = 'active'): Promise<Actor> {
   const token = request.cookies[SESSION_COOKIE];
   const csrf = request.cookies[CSRF_COOKIE];
@@ -23,6 +23,6 @@ export async function authenticate(db: Kysely<Database>, request: FastifyRequest
   const roles = await db.selectFrom('staff_role').select('role').where('staff_id', '=', session.id).orderBy('role').execute();
   return { id: session.id, sessionId: session.sessionId, name: session.name, roles: roles.map((r) => r.role), csrf };
 }
-export function sessionDto(actor: Actor): SessionDto {
+export function sessionDto(actor: Actor): Omit<SessionDto, 'accountSetup'> {
   return { staff: { id: actor.id, name: redactSensitiveText(actor.name), status: 'ACTIVE' }, roles: actor.roles, capabilities: capabilitiesForRoles(actor.roles), csrfToken: actor.csrf };
 }

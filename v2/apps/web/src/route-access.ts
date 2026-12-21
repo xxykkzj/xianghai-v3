@@ -5,6 +5,21 @@ export function routePath(path: string): string {
     return path.split(/[?#]/, 1)[0]?.replace(/\/$/, '').toLowerCase() || '/';
 }
 
+export function accountReturnPath(value: unknown, has: (capability: Capability) => boolean): string {
+    if (typeof value !== 'string' || !/^\/(?![/\\])/u.test(value)) return '/';
+    const base = 'https://hms.invalid';
+    let url: URL;
+    try { url = new URL(value, base); } catch { return '/'; }
+    if (url.origin !== base || url.pathname.startsWith('//')) return '/';
+    const path = routePath(url.pathname);
+    if (['/my', '/login', '/auth/dingtalk/callback', '/forbidden'].includes(path) || !canVisit(path, has)) return '/';
+    return url.pathname + url.search + url.hash;
+}
+
+export function passwordChangeLocation(returnTo: string) {
+    return { path: '/my', query: { password: 'required', returnTo }, replace: true };
+}
+
 /** Shared by navigation and already-open pages after a role change. */
 export function canVisit(location: string, has: (capability: Capability) => boolean): boolean {
     const path = routePath(location);

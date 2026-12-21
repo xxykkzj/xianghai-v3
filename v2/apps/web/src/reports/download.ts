@@ -1,5 +1,5 @@
-import { ApiErrorSchema, type ReportExportResponseSchema } from '@hms/contracts';
-import { RequestFailure } from '../api';
+import type { ReportExportResponseSchema } from '@hms/contracts';
+import { readRequestFailure, RequestFailure } from '../api';
 import { exportPath } from './presentation';
 type ExportResult = ReturnType<typeof ReportExportResponseSchema.parse>;
 const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -10,6 +10,7 @@ export async function downloadReport(
     signal?: AbortSignal,
 ): Promise<boolean> {
     if (!active()) return false;
+    const readFailure = readRequestFailure();
     const response = await fetch(exportPath(result), {
         credentials: 'same-origin',
         cache: 'no-store',
@@ -17,16 +18,8 @@ export async function downloadReport(
         headers: { Accept: mime },
     });
     if (!active()) return false;
-    if (!response.ok) {
-        const error = ApiErrorSchema.safeParse(await response.json().catch(() => null));
-        throw new RequestFailure(
-            response.status >= 500 ? 'unknown' : 'rejected',
-            error.success ? error.data.code : 'REPORT_DOWNLOAD_DENIED',
-            error.success ? error.data.message : '无法下载报表，请重新核对权限或快照有效期。',
-            error.success ? error.data.requestId : undefined,
-            response.status,
-        );
-    }
+    if (!response.ok) throw readFailure(response.status, await response.json().catch(() => null),
+        new RequestFailure(response.status >= 500 ? 'unknown' : 'rejected', 'REPORT_DOWNLOAD_DENIED', '无法下载报表，请重新核对权限或快照有效期。', undefined, response.status));
     if (!response.headers.get('content-type')?.toLowerCase().startsWith(mime))
         throw new RequestFailure(
             'rejected',

@@ -33,7 +33,8 @@ export class AccessGuard implements CanActivate {
     if ('public' in policy) return true;
     const actor = await authenticate(this.runtime.db, request, 'logout' in policy && policy.logout ? 'logout' : 'active');
     request.actor = actor;
-    const account = await this.runtime.db.selectFrom('employee_account').select('must_change_password').where('staff_id','=',actor.id).executeTakeFirst();
+    const account = await this.runtime.db.selectFrom('employee_account').select(['must_change_password', 'profile_completed']).where('staff_id','=',actor.id).executeTakeFirst();
+    if (account) request.accountSetup = { profileCompleted: account.profile_completed, mustChangePassword: account.must_change_password };
     const passwordSetupRoutes = ['/api/session','/api/logout','/api/account','/api/account/name','/api/account/password','/api/account/sessions','/api/account/logout-all'];
     if (account?.must_change_password && !passwordSetupRoutes.includes(request.routeOptions.url ?? '')) throw new ApiFailure(403,'ACCOUNT_PASSWORD_REQUIRED');
     if (!capabilitiesForRoles(actor.roles).includes(policy.capability)) throw new ApiFailure(403, 'FORBIDDEN');

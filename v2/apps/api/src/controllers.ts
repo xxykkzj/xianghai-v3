@@ -17,7 +17,10 @@ export class FoundationController {
   @Get('health/ready') @PublicEndpoint()
   async ready() { await sql`select 1`.execute(this.runtime.db); return { status: 'ok' }; }
   @Get('session') @Access('session.read')
-  session(@Req() request: FastifyRequest) { if (!request.actor) throw new ApiFailure(401, 'AUTH_REQUIRED'); return sessionDto(request.actor); }
+  session(@Req() request: FastifyRequest) {
+    if (!request.actor) throw new ApiFailure(401, 'AUTH_REQUIRED');
+    return { ...sessionDto(request.actor), ...(request.accountSetup ? { accountSetup: request.accountSetup } : {}) };
+  }
   @Get('staff') @Access('staff.read')
   async staff() {
     const rows = await this.runtime.db.selectFrom('staff').leftJoin('staff_role', 'staff_role.staff_id', 'staff.id')
