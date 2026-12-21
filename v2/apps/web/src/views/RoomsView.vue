@@ -101,7 +101,7 @@ function openDetail(room: Summary, batch: string | null = null) {
   void selectRoom(room);
 }
 function restoreFocus() {
-  previousFocus?.focus();
+  previousFocus?.focus({ preventScroll: true });
   previousFocus = null;
 }
 function trapFocus(event: KeyboardEvent) {
@@ -109,8 +109,8 @@ function trapFocus(event: KeyboardEvent) {
   if (event.key !== 'Tab') return;
   const controls = drawer.value?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex="0"]');
   const first = controls?.[0]; const last = controls?.[controls.length - 1];
-  if (event.shiftKey && (document.activeElement === first || document.activeElement === drawer.value)) { event.preventDefault(); last?.focus(); }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  if (event.shiftKey && (document.activeElement === first || document.activeElement === drawer.value)) { event.preventDefault(); last?.focus({ preventScroll: true }); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus({ preventScroll: true }); }
 }
 async function refreshAfterClosure() {
   const room = detail.value;
@@ -119,7 +119,7 @@ async function refreshAfterClosure() {
 }
 watch(() => !!selected.value, async (open) => {
   document.body.style.overflow = open ? 'hidden' : '';
-  if (open) { await nextTick(); drawer.value?.focus(); }
+  if (open) { await nextTick(); drawer.value?.focus({ preventScroll: true }); }
   else restoreFocus();
 });
 watch(buildingId, loadFloors);

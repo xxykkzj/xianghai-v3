@@ -30,13 +30,13 @@ const intake = useLatestRead(ApprovalResponseSchema);
 const intakeError = ref('');
 const columns: DataTableColumn[] = [
   { key: 'recipientName', label: '领卡人', mobile: true, minWidth: 90 },
-  { key: 'teamName', label: '团队或部门', minWidth: 100 },
-  { key: 'headcount', label: '人数', width: 76, mobile: true },
-  { key: 'rooms', label: '房间', minWidth: 156, mobile: true },
-  { key: 'purpose', label: '用途', minWidth: 105 },
-  { key: 'expiresOn', label: '到期日', width: 108, mobile: true },
-  { key: 'count', label: '未收 / 总卡数', width: 114, mobile: true },
-  { key: 'status', label: '状态', minWidth: 105, mobile: true },
+  { key: 'teamName', label: '团队或部门', minWidth: 90 },
+  { key: 'headcount', label: '人数', width: 68, mobile: true },
+  { key: 'rooms', label: '房间', minWidth: 120, mobile: true },
+  { key: 'purpose', label: '用途', minWidth: 90 },
+  { key: 'expiresOn', label: '到期日', width: 104, mobile: true },
+  { key: 'count', label: '未收 / 总卡数', width: 104, mobile: true },
+  { key: 'status', label: '状态', minWidth: 90, mobile: true },
 ];
 const states: Record<CardBatchQuery['status'], string> = {
   in_use: '在用（含逾期）', overdue: '逾期未收', returned: '已收齐', all: '全部',
@@ -51,10 +51,18 @@ function updateMobileScreen() {
 }
 const filters = reactive({ q: '', purpose: '' as CardBatch['purpose'] | '', expiresFrom: '', expiresTo: '' });
 const query = shallowRef<CardBatchQuery>({ status: 'in_use', page: 1, pageSize });
+const hasBatchLink = computed(() => route.query['batch'] !== undefined);
+const batchId = computed(() => {
+  const id = IdSchema.safeParse(route.query['batch']);
+  return id.success ? id.data.toLowerCase() : null;
+});
+const ready = ref(false);
+let openedBatch: string | null = null;
 const filterError = ref('');
 const reader = useLatestRead(CardBatchListSchema);
 const rows = computed(() => reader.value.value?.items ?? []);
-const emptyText = computed(() => reader.failure.value ? '暂时无法读取房卡批次。' : '当前条件下没有房卡批次。');
+const emptyText = computed(() => reader.failure.value ? '暂时无法读取房卡批次。'
+  : hasBatchLink.value ? '未找到此房卡批次。' : '当前条件下没有房卡批次。');
 const lastPage = computed(() => Math.max(1, Math.ceil((reader.value.value?.total ?? 0) / pageSize)));
 const session = useSession();
 const denied = ref(false);
@@ -110,15 +118,26 @@ function resetRoomOptions() {
   roomClearanceRequired.value = false;
 }
 
-function closeDrawer() {
+function resetDrawer() {
   closing.value = false;
   risk.cancel();
   intake.value.value = null;
-  if (route.query['approval']) void router.replace('/');
   mode.value = null;
   selected.value = null;
   resetRoomOptions();
   occupationAttempt = false;
+}
+
+function exitBatchLink() {
+  const query = { ...route.query };
+  delete query['batch'];
+  void router.replace({ query, hash: route.hash });
+}
+
+function closeDrawer() {
+  if (hasBatchLink.value && mode.value === 'return') exitBatchLink();
+  else if (route.query['approval']) void router.replace('/');
+  resetDrawer();
 }
 
 function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
@@ -137,6 +156,11 @@ function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
 
 async function refresh() {
   reader.value.value = null;
+  if (hasBatchLink.value) {
+    if (batchId.value) return reader.load(cardBatchListUrl({ batchId: batchId.value, status: 'all', page: 1, pageSize }));
+    reader.invalidate();
+    return null;
+  }
   const page = await reader.load(cardBatchListUrl(query.value));
   if (page && page.page > 1 && (page.page - 1) * page.pageSize >= page.total) {
     query.value = { ...query.value, page: Math.max(1, Math.ceil(page.total / page.pageSize)) };
@@ -208,12 +232,28 @@ watch(operation.failure, failure => {
 async function reload() {
   if (await refresh()) denied.value = false;
 }
+watch(() => route.query['batch'], () => {
+  if (route.path !== '/') return;
+  if (openedBatch && mode.value === 'return') resetDrawer();
+  openedBatch = null;
+  void reload();
+});
+watch([ready, batchId, rows, writeBlocked, mode, intake.loading], () => {
+  const id = batchId.value;
+  if (!ready.value || !id || openedBatch === id || writeBlocked.value || mode.value || intake.loading.value) return;
+  const batch = rows.value.find(row => row.id === id);
+  if (!batch || (remainingCards(batch) === 0 && !departureRooms(batch).length && batch.markedDisabledInLock)) return;
+  openDrawer('return', batch);
+  if (mode.value === 'return') openedBatch = id;
+});
 onMounted(async () => {
   mobileScreen = window.matchMedia('(max-width: 767px)');
   updateMobileScreen();
   mobileScreen.addEventListener('change', updateMobileScreen);
   await reload();
   await risk.noticeOperation.reconcileOnOpen();
+  ready.value = true;
+  if (hasBatchLink.value) return;
   const id = IdSchema.safeParse(route.query['approval']);
   if (!id.success || !canManage.value || !session.has('approvals.read')) return;
   const result = await intake.load('/api/approvals/' + id.data);
@@ -235,7 +275,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
   <section class="inventory-panel card-ledger" data-testid="card-ledger" aria-labelledby="card-ledger-heading">
     <div class="ledger-heading">
       <h2 id="card-ledger-heading">房卡汇总</h2>
-      <div v-if="canManage" class="ledger-actions">
+      <div v-if="canManage && !hasBatchLink" class="ledger-actions">
         <el-button type="primary" :disabled="writeBlocked" @click="openDrawer('create')">登记房卡</el-button>
         <el-button :disabled="writeBlocked" @click="openDrawer('team')">登记团队</el-button>
       </div>
@@ -245,7 +285,11 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
     <OutcomeNotice v-if="reader.failure.value" :failure="reader.failure.value" />
     <OutcomeNotice v-if="intake.failure.value" :failure="intake.failure.value" />
     <p v-if="intakeError" role="alert">{{ intakeError }}</p>
-    <form class="ledger-filters" @submit.prevent="applyFilters">
+    <div v-if="hasBatchLink" class="ledger-actions">
+      <el-button @click="exitBatchLink">退出批次查看</el-button>
+      <el-button :loading="reader.loading.value" @click="reload">刷新台账</el-button>
+    </div>
+    <form v-show="!hasBatchLink" class="ledger-filters" @submit.prevent="applyFilters">
       <label class="ledger-search">
         <span v-if="!mobile">领卡人、团队或楼栋房号</span>
         <input v-model="filters.q" maxlength="200" :aria-label="mobile ? '领卡人、团队或楼栋房号' : undefined"
@@ -273,7 +317,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
         </div>
       </details>
     </form>
-    <p v-if="filterError" class="verification-note" role="alert">{{ filterError }}</p>
+    <p v-if="!hasBatchLink && filterError" class="verification-note" role="alert">{{ filterError }}</p>
     <section v-if="mobile" aria-label="房卡批次" :aria-busy="reader.loading.value">
       <p v-if="reader.loading.value" role="status">正在读取…</p>
       <ul v-else-if="rows.length" class="ledger-rows" role="list">
@@ -296,10 +340,10 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
             {{ roomLabel(room) }}<template v-if="roomOccupancyLabel(room)">（{{ roomOccupancyLabel(room) }}）</template>
           </div>
         </template>
-        <template v-else-if="column.key === 'purpose'">{{ purposeLabels[batch.purpose] }}</template>
+        <div v-else-if="column.key === 'purpose'" class="ledger-purpose">{{ purposeLabels[batch.purpose] }}</div>
         <time v-else-if="column.key === 'expiresOn'" :datetime="batch.expiresOn">{{ batch.expiresOn }}</time>
         <template v-else-if="column.key === 'count'">{{ remainingCards(batch) }} / {{ batch.cardCount }}</template>
-        <div v-else class="ledger-actions">
+        <div v-else class="ledger-actions ledger-status">
           <StatusBadge v-for="badge in batchBadges(batch)" :key="badge.label" :state="badge.state" :label="badge.label" />
         </div>
       </template>
@@ -342,7 +386,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
 </template>
 
 <style scoped>
-.ledger-room { white-space: normal; word-break: normal; overflow-wrap: anywhere; }
+.ledger-room, .ledger-purpose, .ledger-status { white-space: normal; word-break: normal; overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   .card-ledger { gap: var(--space-2); }
   .ledger-heading .el-button { min-height: 36px; padding-inline: 8px; }

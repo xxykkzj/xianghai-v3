@@ -54,7 +54,7 @@ async function close(row: Row, event: KeyboardEvent) {
   event.preventDefault(); event.stopPropagation();
   toggle(row);
   await nextTick();
-  toggles.get(props.rowKey(row))?.focus();
+  toggles.get(props.rowKey(row))?.focus({ preventScroll: true });
 }
 function rowClick(row: Row, _column: unknown, event: MouseEvent) {
   // A link or independent control keeps its own navigation/write behavior.

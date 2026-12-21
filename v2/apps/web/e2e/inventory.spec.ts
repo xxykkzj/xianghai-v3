@@ -500,6 +500,9 @@ async function floorScenario(page: Page) {
   })).batch;
   const active = await issue(rooms[0]!.id, '合成领卡人甲');
   await reportWrite(page, '/card-batches/' + active.id + '/returns', { count: 1, expectedReturnedCount: 0 });
+  const other = CardBatchResponseSchema.parse(await reportWrite(page, '/card-batches', {
+    recipientName: '合成领卡人丙', cardCount: 3, expiresOn, purpose: 'GUEST',
+  })).batch;
   const departed = await issue(rooms[5]!.id, '合成领卡人乙');
   const link = departed.rooms[0]!;
   await reportWrite(page, '/card-batches/' + departed.id + '/returns', {
@@ -514,14 +517,14 @@ async function floorScenario(page: Page) {
   await reportWrite(page, '/rooms/' + rooms[2]!.id + '/closures', {
     expectedVersion: rooms[2]!.version, during: { from: date(0), to: expiresOn }, type: 'MAINTENANCE', reason: '合成检修',
   });
-  return { building, floor, active, expiresOn, departureOn: date(3), task };
+  return { building, floor, active, other, expiresOn, departureOn: date(3), task };
 }
 
-testWithShots('INV-05 LED-04 HK-03 电脑平面图、在住批次、清扫负责人和改派', async ({ page }) => {
+testWithShots('INV-05 LED-03 LED-04 HK-03 电脑平面图、按批次收卡、清扫负责人和改派', async ({ page }) => {
   test.setTimeout(60000);
   await page.setViewportSize({ width: 1366, height: 768 });
   await reportLogin(page);
-  const { building, floor, active, expiresOn, departureOn, task } = await floorScenario(page);
+  const { building, floor, active, other, expiresOn, departureOn, task } = await floorScenario(page);
   await page.goto('/rooms');
   await page.getByLabel('楼栋', { exact: true }).selectOption(building.id);
   await page.getByLabel('楼层', { exact: true }).selectOption(floor.id);
@@ -570,14 +573,29 @@ testWithShots('INV-05 LED-04 HK-03 电脑平面图、在住批次、清扫负责
   await selectFloorA(page);
   await page.goBack();
   await expect(balance).toHaveAttribute('aria-expanded', 'false');
-  const filtered = page.waitForRequest(request => {
-    const { pathname, searchParams } = new URL(request.url());
-    return pathname === '/api/card-batches' && searchParams.get('q') === '321'
-      && searchParams.get('expiresFrom') === expiresOn && searchParams.get('expiresTo') === expiresOn;
-  });
-  await drawer.getByRole('button', { name: '去收卡' }).click();
-  await filtered;
-  await expect(page.getByTestId('ledger-batch-' + active.id).getByRole('button', { name: '收回' })).toBeFocused();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await drawer.getByRole('link', { name: '去收卡' }).click();
+  await expect(page).toHaveURL(new RegExp('/\\?batch=' + active.id + '$'));
+  const ledger = page.getByTestId('card-ledger');
+  const batch = ledger.getByTestId('ledger-batch-' + active.id);
+  await expect(ledger.getByTestId(/^ledger-batch-/)).toHaveCount(1);
+  await expect(batch).toBeVisible();
+  const collect = page.getByRole('dialog', { name: '收回房卡' });
+  await expect(collect).toContainText('合成领卡人甲 · 未收 2 张');
+  await expect.poll(() => ledger.evaluate(element => {
+    const headers = [...element.querySelectorAll('.el-table__header thead th:not(.gutter)')];
+    const cells = [...element.querySelectorAll('.el-table__row > td')];
+    const scroll = element.querySelector('.el-table__body-wrapper .el-scrollbar__wrap');
+    return headers.length > 0 && headers.length === cells.length
+      && headers.every((header, index) => Math.abs(header.getBoundingClientRect().left - cells[index]!.getBoundingClientRect().left) < 2)
+      && scroll !== null && scroll.scrollWidth <= scroll.clientWidth;
+  })).toBe(true);
+  await collect.locator('.el-drawer__close-btn').click();
+  await expect(collect).toBeHidden();
+  await expect(page).not.toHaveURL(/batch=/);
+  await expect(ledger.locator('#ledger-status-filter select')).toHaveValue('in_use');
+  await expect(ledger.getByTestId('ledger-batch-' + other.id)).toBeVisible();
+  await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/tasks');
   await page.getByLabel('筛选楼栋', { exact: true }).selectOption(building.id);
   await page.getByLabel('筛选楼层', { exact: true }).selectOption(floor.id);

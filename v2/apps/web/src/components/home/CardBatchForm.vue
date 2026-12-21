@@ -20,13 +20,15 @@ if (props.approval) {
   fields.expiresOn = initial?.expiresOn ?? '';
 }
 const selection = ref<RoomSelection>({ rooms: [] });
+const revealRoomIssue = ref(false);
 const error = ref<FieldIssue>();
 const manualFallback = ref(false);
 const requestedTime = ref(false);
 const showTime = computed(() => requestedTime.value || manualFallback.value);
 const actualTime = ref('');
 const timeBounds = ref(batchTimeBounds());
-const blocker = computed(() => selection.value.issue ?? (props.allowManualFallback && !manualFallback.value
+const roomIssue = computed(() => !selection.value.deferIssue || revealRoomIssue.value ? selection.value.issue : undefined);
+const blocker = computed(() => roomIssue.value ?? (props.allowManualFallback && !manualFallback.value
   ? { field: 'manualFallback', error: '设备离线且已人工制卡时，请勾选人工补登。' } : undefined));
 const hint = computed(() => blocker.value ?? error.value);
 watch([fields, arrivalOn, departureOn, actualTime, showTime], () => { error.value = undefined; });
@@ -38,7 +40,9 @@ watch(showTime, shown => {
 });
 
 function submit(registerOnly = false) {
-  if (props.disabled || (registerOnly ? selection.value.issue : blocker.value)) return;
+  if (props.disabled) return;
+  revealRoomIssue.value = true;
+  if (registerOnly ? selection.value.issue : blocker.value) return;
   const result = parseBatchForm(fields, selection.value.rooms, props.team, registerOnly,
     props.allowManualFallback && manualFallback.value, showTime.value ? actualTime.value : undefined);
   if (!result.input) {
@@ -82,7 +86,7 @@ function submit(registerOnly = false) {
     </div>
     <label>团队或部门<input name="teamName" v-model="fields.teamName" maxlength="200" autocomplete="off" :disabled="disabled" :required="team" /></label>
     <CardBatchRooms v-model="selection" v-model:manual-fallback="manualFallback" :allow-manual-fallback="allowManualFallback"
-      :disabled="disabled" @edited="emit('edited')" />
+      :disabled="disabled" @edited="revealRoomIssue = false; emit('edited')" />
     <label v-if="!manualFallback" class="checkbox-label">
       <input name="requestedTime" v-model="requestedTime" type="checkbox" :disabled="disabled" @input.stop />不是现在发生的？
     </label>
@@ -95,7 +99,7 @@ function submit(registerOnly = false) {
     <LedgerFieldHint v-if="hint" :issue="hint" />
     <div class="ledger-actions">
       <el-button type="primary" native-type="submit" :disabled="disabled || !!blocker">保存登记</el-button>
-      <el-button v-if="canRegisterOnly" :disabled="disabled || !!selection.issue" @click="submit(true)">只登记不占房</el-button>
+      <el-button v-if="canRegisterOnly" :disabled="disabled || !!roomIssue" @click="submit(true)">只登记不占房</el-button>
     </div>
   </form>
 </template>
