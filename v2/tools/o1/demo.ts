@@ -54,6 +54,24 @@ async function accounts(db: ReservationTransaction) {
   return { front: ids[0]!, cleaner: ids[2]!, admin: ids[3]! };
 }
 
+function demoFloorPlan(index: number, level: number) {
+  return syntheticFloorPlan(Array.from({ length: 6 }, (_, i) =>
+    index === 1 && i === 0 ? level + '01' : String(level * 100 + index * 10 + i + 1)));
+}
+
+async function refreshDemoPlans(db: ReservationTransaction) {
+  // 各层共用无门牌底图。原图、楼层和初始化审计的 now() 相同，后来手工换的图不能覆盖。
+  const { png } = demoFloorPlan(0, 1);
+  const digest = createHash('sha256').update(png).digest('hex');
+  const originalPlans = db.selectFrom('floor as f')
+    .innerJoin('plan_asset as p', 'p.id', 'f.plan_asset_id')
+    .innerJoin('audit_event as e', 'e.recorded_at', 'f.created_at')
+    .where('e.action', '=', 'o1.demo.created').whereRef('p.created_at', '=', 'f.created_at')
+    .select('p.id');
+  await db.updateTable('plan_asset').set({ data: png, digest })
+    .where('id', 'in', originalPlans).where('digest', '!=', digest).execute();
+}
+
 async function inventory(db: ReservationTransaction, admin: string) {
   const types: string[] = [];
   for (const [name, defaultBedCount] of [['单人间', 1], ['双人间', 2], ['四人通铺', 4]] as const) {
@@ -67,8 +85,7 @@ async function inventory(db: ReservationTransaction, admin: string) {
     const { entityId: buildingId } = await saveBuilding(db, { name, keyMode: 'MANUAL' });
     for (let level = 1; level <= (index === 2 ? 3 : 2); level++) {
       const { entityId: floorId } = await saveFloor(db, { buildingId, name: level + ' 层', sortOrder: level });
-      const layout = syntheticFloorPlan(Array.from({ length: 6 }, (_, i) =>
-        index === 1 && i === 0 ? level + '01' : String(level * 100 + index * 10 + i + 1)));
+      const layout = demoFloorPlan(index, level);
       await saveFloorPlan(db, floorId, {
         expectedVersion: 1, filename: 'demo.png', contentBase64: layout.png.toString('base64'),
       }, admin);
@@ -168,6 +185,7 @@ async function appendDemo() {
       await db.selectFrom('audit_event').select('id').where('action', '=', 'o1.inventory.room.created').executeTakeFirstOrThrow();
       const seeded = await db.selectFrom('audit_event').select('entity_id').where('action', '=', 'o1.demo.created').executeTakeFirst();
       if (seeded) {
+        if (!process.argv.includes('--approvals-only')) await refreshDemoPlans(db);
         await demoApprovals(db, runtime, seeded.entity_id, day);
         return;
       }

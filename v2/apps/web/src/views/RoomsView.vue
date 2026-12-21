@@ -7,6 +7,8 @@ import { request, toFailure, type RequestFailure } from '../api';
 import { useSession } from '../stores/session';
 import { genderLabels } from '../inventory/presentation';
 import { useFloorRefresh } from '../inventory/floor-refresh';
+import { initialBuilding, initialFloor, lastLocation, rememberFloor } from '../inventory/location';
+import RoomCurrent from '../components/RoomCurrent.vue';
 import { useRoomDetail } from '../inventory/room-detail';
 import OutcomeNotice from '../components/OutcomeNotice.vue';
 import FloorPlan from '../components/FloorPlan.vue';
@@ -36,11 +38,20 @@ const showingHistory = ref(false);
 watch(() => selected.value?.id, () => { showingHistory.value = false; });
 let previousFocus: HTMLElement | null = null;
 let buildingSequence = 0;
+const entry = new URLSearchParams(window.location.search);
+let preference = entry.has('room') ? { buildingId: entry.get('building') ?? '', floorId: entry.get('floor') ?? '' } : lastLocation();
+let entryRoom = entry.get('room');
+watch(floorData, snapshot => {
+  if (!snapshot || !entryRoom) return;
+  const target = snapshot.rooms.find(room => room.id === entryRoom);
+  entryRoom = null;
+  if (target) openDetail(target);
+});
 
 async function loadBuildings() {
   try {
     buildings.value = (await request('/api/buildings', BuildingsResponseSchema)).buildings.filter((item) => !item.archived);
-    buildingId.value = buildings.value[0]?.id ?? '';
+    buildingId.value = initialBuilding(buildings.value, preference)?.id ?? '';
   } catch (error: unknown) { problem.value = toFailure(error); }
 }
 async function loadFloors() {
@@ -52,7 +63,8 @@ async function loadFloors() {
     const response = await request(`/api/buildings/${buildingId.value}/floors`, FloorsResponseSchema);
     if (sequence !== buildingSequence) return;
     floors.value = response.floors.filter((item) => !item.archived);
-    floorId.value = floors.value[0]?.id ?? '';
+    const building = buildings.value.find(item => item.id === buildingId.value);
+    if (building) floorId.value = initialFloor(building, floors.value, preference);
   } catch (error: unknown) { if (sequence === buildingSequence) problem.value = toFailure(error); }
 }
 function openDetail(room: Summary) {
@@ -82,14 +94,19 @@ watch(() => !!selected.value, async (open) => {
   else restoreFocus();
 });
 watch(buildingId, loadFloors);
-watch(floorId, closeDetail);
+watch(floorId, id => {
+  closeDetail();
+  if (!id) return;
+  preference = { buildingId: buildingId.value, floorId: id };
+  rememberFloor(buildingId.value, id);
+});
 onMounted(startAutoRefresh);
 onMounted(loadBuildings);
 onBeforeUnmount(() => { ++buildingSequence; restoreFocus(); document.body.style.overflow = ''; });
 </script>
 <template>
   <section class="rooms-view">
-    <PageHeader title="楼层房态" description="房态依据当前记录计算。人数未登记或资料矛盾时，请先核对，再办理。"><template #actions><el-button :disabled="!floorId || loading" @click="loadFloor">刷新房态</el-button></template></PageHeader>
+    <PageHeader title="楼层房态" help="房态依据当前记录计算。人数未登记或资料矛盾时，请先核对，再办理。"><template #actions><el-button :disabled="!floorId || loading" @click="loadFloor">刷新房态</el-button></template></PageHeader>
 
     <div class="inventory-filters">
       <label>楼栋<select v-model="buildingId" aria-label="楼栋"><option v-if="!buildings.length" value="">暂无楼栋</option><option v-for="building in buildings" :key="building.id" :value="building.id">{{ building.name }}</option></select></label>
@@ -100,10 +117,8 @@ onBeforeUnmount(() => { ++buildingSequence; restoreFocus(); document.body.style.
     <OutcomeNotice v-else-if="floorProblem && !floorData" :failure="floorProblem" />
     <p v-if="loading && !floorData" role="status" class="muted">正在读取当前楼层…</p>
     <template v-if="floorData">
-      <p class="muted">更新于 {{ updatedTime }}</p>
       <p v-if="floorProblem" class="verification-note" role="status">刷新失败，显示的是 {{ updatedTime.slice(0, 5) }} 的状态</p>
-      <div class="floor-summary"><h2 data-testid="current-floor">{{ buildings.find((building) => building.id === buildingId)?.name }} · {{ floorData.floor.name }}</h2><p data-testid="floor-totals">{{ floorData.totals.rooms }} 间客房 · {{ floorData.totals.beds }} 张床 · {{ floorData.totals.utilityRooms }} 间非客房</p></div>
-      <div class="room-legend" aria-label="房态图例"><span>可入住</span><span>已预留</span><span>已入住</span><span>待清扫</span><span>已停用</span><span>待核对</span></div>
+      <div class="floor-summary"><h2 data-testid="current-floor">{{ buildings.find((building) => building.id === buildingId)?.name }} · {{ floorData.floor.name }}</h2><p class="muted">更新于 {{ updatedTime }}</p><p data-testid="floor-totals">{{ floorData.totals.rooms }} 间客房 · {{ floorData.totals.beds }} 张床 · {{ floorData.totals.utilityRooms }} 间非客房</p></div>
       <FloorPlan :key="floorData.floor.id" :floor="floorData.floor" :rooms="floorData.rooms" @select="openDetail" />
     </template>
     <EmptyState v-else-if="!loading && !problem && !floorProblem" text="请选择已维护的楼栋与楼层。" />
@@ -111,6 +126,7 @@ onBeforeUnmount(() => { ++buildingSequence; restoreFocus(); document.body.style.
       <section ref="drawer" tabindex="-1" class="room-drawer" role="dialog" aria-modal="true" :aria-label="`房间 ${selected.number}`" @keydown="trapFocus">
         <div class="page-heading"><h2>房间 {{ selected.number }}</h2><el-button @click="closeDetail">关闭详情</el-button></div>
         <p class="room-detail-state"><RoomState :state="selected.state" /></p>
+        <RoomCurrent v-if="detail?.current && !detailProblem && canReadDetail()" :key="detail.id" :room="detail" :current="detail.current" :initial-batch="entry.get('batch')" />
         <p>{{ selected.bedCount }} 张床 · {{ selected.kind === 'GUEST' ? '客房' : '非客房' }}</p>
         <p>在住人数：{{ selected.state.people === null ? '未登记' : selected.state.people }} · 在住床位：{{ selected.state.occupiedBeds === null ? '未登记' : selected.state.occupiedBeds }}</p>
         <p v-if="selected.state.unknownReason" class="verification-note">{{ selected.state.unknownReason }}</p>
@@ -133,3 +149,13 @@ onBeforeUnmount(() => { ++buildingSequence; restoreFocus(); document.body.style.
     </div>
   </section>
 </template>
+<style scoped>
+@media (min-width: 768px) {
+  .inventory-filters { padding: 10px 14px; margin-bottom: 12px; }
+  .inventory-filters label { flex-direction: row; align-items: center; white-space: nowrap; gap: 10px; }
+  .inventory-filters select, .inventory-filters input { min-height: 34px; padding-block: 5px; }
+  .floor-summary { margin-bottom: 8px; justify-content: flex-start; }
+  .floor-summary p { font-size: 13px; }
+  .floor-summary .muted { order: 1; margin-left: auto; }
+}
+</style>
