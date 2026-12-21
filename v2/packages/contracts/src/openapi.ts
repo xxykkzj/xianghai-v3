@@ -59,6 +59,9 @@ const summary = 'rooms.summary.read';
 const manage = 'inventory.manage';
 const closures = 'rooms.closure.manage';
 const pathId = [uuidParameter('id')];
+const roomOptions = inventoryRead('listRoomOptions', summary, 'RoomOptionsResponse', [
+  { ...dateQuery, required: true, description: '北京业务日期，房态包含次日预留。' },
+]);
 const inventoryPaths = {
   '/api/buildings': { get: inventoryRead('listBuildings', summary, 'BuildingsResponse'), post: inventoryWrite('createBuilding', manage, 'CreateBuilding', 'BuildingResponse', '201') },
   '/api/buildings/{id}': { put: inventoryWrite('updateBuilding', manage, 'UpdateBuilding', 'BuildingResponse', '200', pathId) },
@@ -72,6 +75,8 @@ const inventoryPaths = {
   '/api/floors/{id}/rooms': { get: { ...inventoryRead('readFloorRooms', summary, 'FloorRoomsResponse', [...pathId, dateQuery]), description: '摘要不含住客、订单和门锁代号；query 回显楼层及日期以丢弃过期响应。人数未知返回 null 与原因，totals 保留已知小计。' } },
   '/api/plan-assets/{id}': { get: { operationId: 'readFloorPlan', tags: ['INV-01', 'INV-05', 'IAM-02'], 'x-capability': summary, security: protectedSecurity, parameters: pathId,
     responses: { '200': { description: '经过验证的楼层 PNG 图片。', content: { 'image/png': { schema: { type: 'string', format: 'binary' } } } }, ...errors } } },
+  '/api/room-options': { get: { ...roomOptions, description: '跨楼选房候选仅供登记提示，保存时重新核对房态。',
+    responses: { ...roomOptions.responses, '413': response('ApiError', '房态数据量超过查询上限，未返回部分候选。') } } },
   '/api/room-types': { get: inventoryRead('listRoomTypes', summary, 'RoomTypesResponse'), post: inventoryWrite('createRoomType', manage, 'CreateRoomType', 'RoomTypeResponse', '201') },
   '/api/room-types/{id}': { put: inventoryWrite('updateRoomType', manage, 'UpdateRoomType', 'RoomTypeResponse', '200', pathId) },
   '/api/room-types/{id}/archive': { post: inventoryWrite('archiveRoomType', manage, 'Archive', 'RoomTypeResponse', '200', pathId) },
@@ -94,6 +99,7 @@ const inventorySchemas = {
   FloorResponse: jsonSchema(inventory.FloorResponseSchema), FloorsResponse: jsonSchema(inventory.FloorsResponseSchema),
   RoomTypeResponse: jsonSchema(inventory.RoomTypeResponseSchema), RoomTypesResponse: jsonSchema(inventory.RoomTypesResponseSchema),
   RoomResponse: jsonSchema(inventory.RoomResponseSchema), FloorRoomsResponse: jsonSchema(inventory.FloorRoomsResponseSchema),
+  RoomOptionsResponse: jsonSchema(inventory.RoomOptionsResponseSchema),
   CreateBuilding: jsonSchema(inventory.CreateBuildingSchema), UpdateBuilding: jsonSchema(inventory.UpdateBuildingSchema),
   CreateFloor: jsonSchema(inventory.CreateFloorSchema), UpdateFloor: jsonSchema(inventory.UpdateFloorSchema),
   CreateRoomType: jsonSchema(inventory.CreateRoomTypeSchema), UpdateRoomType: jsonSchema(inventory.UpdateRoomTypeSchema),

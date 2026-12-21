@@ -1,5 +1,5 @@
 import {
-  BuildingsResponseSchema, CardBatchResponseSchema, FloorRoomsResponseSchema, FloorsResponseSchema,
+  CardBatchResponseSchema, RoomOptionsResponseSchema,
   type CardBatch, type CardBatchQuery, type CreateCardBatch, type EditCardBatchRooms, type ReturnCards,
 } from '@hms/contracts';
 import { request } from '../api';
@@ -39,18 +39,6 @@ export function writeCardBatch(
 }
 
 export async function loadLedgerRooms(date: string, signal: AbortSignal): Promise<LedgerRoom[]> {
-  const { buildings } = await request('/api/buildings', BuildingsResponseSchema, { signal });
-  const choices = await Promise.all(buildings.filter(building => !building.archived).map(async building => {
-    const { floors } = await request(`/api/buildings/${building.id}/floors`, FloorsResponseSchema, { signal });
-    return (await Promise.all(floors.filter(floor => !floor.archived).map(async floor => {
-      const url = `/api/floors/${floor.id}/rooms?date=${date}`;
-      const { rooms } = await request(url, FloorRoomsResponseSchema, { signal });
-      return rooms.filter(room => room.kind === 'GUEST' && !room.archived)
-        .map(room => ({
-          roomId: room.id, roomNumber: room.number, buildingName: building.name,
-          genderPolicy: room.effectiveGenderPolicy ?? 'ANY', state: room.state,
-        }));
-    }))).flat();
-  }));
-  return choices.flat().sort((a, b) => roomLabel(a).localeCompare(roomLabel(b), 'zh-CN', { numeric: true }));
+  const { rooms } = await request(`/api/room-options?date=${date}`, RoomOptionsResponseSchema, { signal });
+  return rooms.sort((a, b) => roomLabel(a).localeCompare(roomLabel(b), 'zh-CN', { numeric: true }));
 }
