@@ -5,6 +5,8 @@ param(
     [string]$Key = '~/.ssh/xianghai_hk_ed25519',
     [Parameter(ParameterSetName = 'Status')][switch]$Status,
     [Parameter(ParameterSetName = 'Down')][switch]$Down,
+    [Parameter(ParameterSetName = 'Demo', Mandatory)][switch]$Demo,
+    [Parameter(ParameterSetName = 'Providers', Mandatory)][ValidateNotNullOrEmpty()][string]$Providers,
     [Parameter(ParameterSetName = 'Deploy')][switch]$TestTls,
     [Parameter(ParameterSetName = 'Help')][switch]$Help,
     [Parameter(ParameterSetName = 'Deploy')][ValidateNotNullOrEmpty()][string]$Domain
@@ -22,6 +24,10 @@ if ($Help) {
 默认使用上述私钥。服务器安装 Docker 并构建，低内存时临时借用 3 GiB 磁盘做交换空间。
 打开输出中的登录地址，保存首次显示的 o1-admin 密码。默认地址为 https://<公网IPv4>.sslip.io/login 。
 更新代码或切换域名时重跑部署命令。用 -Ip <公网IPv4> -Status 查看状态和地址，-Down 停服保留数据。
+升级后用 -Ip <公网IPv4> -Demo 追加演示数据。初始密码只存 /opt/xianghai-o1/demo-accounts.txt。
+-Ip <公网IPv4> -Providers <文件> 更新测试应用。每行 KEY=value，不加引号。MODE 用 official 或 disabled。
+仅接受 V2_DINGTALK_ 的 MODE、CLIENT_ID、CLIENT_SECRET、CORP_ID、AGENT_ID 和 V2_WECHAT_ 的 MODE、APP_ID、APP_SECRET。
+钉钉登录走 API，Stream 审批订阅、补拉和工作通知走 worker。微信小程序登录只走 API。
 -TestTls 仅供本机 CI，使用内部证书。服务器密钥保存在 /opt/xianghai-o1/runtime.env。
 '@
     return
@@ -59,8 +65,25 @@ function Invoke-O1Remote([string]$Command) {
     if ($LASTEXITCODE -ne 0) { throw "O1 SSH 操作失败（退出码 $LASTEXITCODE）。" }
 }
 
-if ($Status -or $Down) {
-    $action = if ($Status) { 'status' } else { 'down' }
+if ($Providers) {
+    $entries = [Collections.Generic.Dictionary[string,string]]::new()
+    foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Providers).ProviderPath)) {
+        if ($line -match '^\s*(#|$)') { continue }
+        if ($line -cnotmatch '\A(V2_(?:DINGTALK_(?:MODE|CLIENT_ID|CLIENT_SECRET|CORP_ID|AGENT_ID)|WECHAT_(?:MODE|APP_ID|APP_SECRET)))=([a-zA-Z0-9_./+=-]{1,256})\z' -or
+            -not $entries.TryAdd($Matches[1], $Matches[2])) {
+            throw '测试应用配置包含非白名单键、重复键或格式错误。'
+        }
+    }
+    if (!$entries.Count) { throw '测试应用配置为空。' }
+    # Keep credentials out of process arguments, logs and the deployment archive.
+    $entries.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" } |
+        & ssh @options -T $target 'bash /opt/xianghai-o1/server.sh providers'
+    if ($LASTEXITCODE -ne 0) { throw 'O1 测试应用配置失败。' }
+    return
+}
+
+if ($Status -or $Down -or $Demo) {
+    $action = if ($Status) { 'status' } elseif ($Demo) { 'demo' } else { 'down' }
     Invoke-O1Remote "bash /opt/xianghai-o1/server.sh $action"
     return
 }
@@ -72,7 +95,8 @@ $inputs = @(
     'apps/desk-agent/package.json', 'apps/miniprogram/package.json',
     'apps/api/tsup.config.ts', 'apps/web/index.html', 'apps/web/vite.config.ts', 'apps/web/tsconfig.json',
     'packages/db/migrations', 'tools/ops/src', 'tools/ops/deploy/Dockerfile', 'tools/ops/deploy/Caddyfile',
-    'tools/ops/deploy/compose.yml', 'tools/o1/bootstrap.ts', 'tools/o1/compose.yaml', 'tools/o1/server.sh'
+    'tools/ops/deploy/compose.yml', 'tools/o1/bootstrap.ts', 'tools/o1/demo.ts', 'tools/o1/demo-approvals.ts',
+    'tools/o1/compose.yaml', 'tools/o1/server.sh'
 )
 foreach ($package in 'apps/api','apps/web','packages/contracts','packages/db','packages/domain',
                      'packages/providers','packages/simulators','tools/uat-data') {

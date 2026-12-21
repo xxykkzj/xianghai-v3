@@ -1,0 +1,72 @@
+import { randomUUID } from 'node:crypto';
+import { ApprovalMappingInputSchema, CreateCardBatchSchema } from '@hms/contracts';
+import { ProviderApprovalFormSchema } from '@hms/contracts/server';
+import { parseApprovalPayload } from '@hms/domain/server';
+import { approvalAttempt, approvalJson, requireApprovals, saveApprovalRevision, type ApprovalTransaction } from '../../apps/api/src/approval-common.js';
+import { demoTemplate } from '../../apps/api/src/configured-services.js';
+import { asJson } from '../../apps/api/src/inventory-common.js';
+import { createBatch } from '../../apps/api/src/ledger-write.js';
+import type { Runtime } from '../../apps/api/src/runtime.js';
+
+export async function demoApprovals(db: ApprovalTransaction, runtime: Runtime, actor: string, day: (offset: number) => string) {
+  const { scopeId } = requireApprovals(runtime);
+  if (await db.selectFrom('approval_mapping').select('id').where('scope_id', '=', scopeId)
+    .where('template_id', '=', demoTemplate).executeTakeFirst()) return;
+
+  const mapping = ApprovalMappingInputSchema.parse({
+    templateId: demoTemplate, enabled: true, dateFormat: 'YYYY-MM-DD', documentType: 'CN_ID',
+    fields: { dateRange: { key: 'dates' }, table: { key: 'guests' } },
+    columns: { name: { key: 'name' }, gender: { key: 'gender' }, phone: null, document: null },
+    genderAliases: { male: ['男'], female: ['女'] }, referrerSource: 'ACTUAL_SUBMITTER',
+  });
+  const mappingId = randomUUID();
+  await db.insertInto('approval_mapping').values({
+    id: mappingId, template_id: demoTemplate, scope_id: scopeId, enabled: true, mapping: asJson(mapping),
+    created_by: actor, updated_by: actor,
+  }).execute();
+  for (const label of ['讲堂', '茶会', '花艺', '读书会']) {
+    const id = randomUUID(), instanceId = '合成审批-' + label;
+    const revoked = label === '花艺', partial = label === '茶会';
+    const recipientName = '合成' + label + '领队', teamName = '合成' + label;
+    const arrivalOn = day(partial ? 0 : 1), expiresOn = day(3);
+    const rows = [1, 2, 3].map(originalRowNumber => ({
+      originalRowNumber, sourceRowKey: null, cells: [
+        { key: 'name', label: '姓名', componentType: 'TextField', value: teamName + '访客' + originalRowNumber },
+        { key: 'gender', label: '性别', componentType: 'TextField', value: label === '读书会' && originalRowNumber === 2 ? '' : '女' },
+      ],
+    }));
+    const form = ProviderApprovalFormSchema.parse({
+      instanceId, templateId: demoTemplate, finalAction: revoked ? 'REVOKE' : 'AGREE',
+      submittedAt: new Date().toISOString(), submitter: { userId: null, name: recipientName }, onBehalfSubject: null,
+      fields: [
+        { key: 'dates', label: '住宿日期', componentType: 'DDDateRangeField', value: [arrivalOn, expiresOn] },
+        { key: 'guests', label: '访客明细', componentType: 'TableField', value: rows },
+        { key: 'team', label: '团队', componentType: 'TextField', value: teamName },
+      ], raw: {},
+    });
+    const identities = rows.map(({ originalRowNumber, sourceRowKey }) => ({ rowId: randomUUID(), originalRowNumber, sourceRowKey }));
+    const normalized = parseApprovalPayload(form, mapping, identities);
+    const inbox = await db.insertInto('approval_inbox').values({
+      id, scope_id: scopeId, instance_id: instanceId, template_id: demoTemplate, mapping_id: mappingId, mapping_version: 1,
+      processing_state: revoked ? 'REVOKED' : 'NEEDS_ACTION', source_state: revoked ? 'REVOKED' : 'AGREED',
+      revoked_at: revoked ? new Date() : null, issues: approvalJson(normalized.issues), effective_total: normalized.rows.length,
+    }).returningAll().executeTakeFirstOrThrow();
+    const options = { normalized, mappingVersion: 1 };
+    const rawId = await saveApprovalRevision(db, runtime, inbox, 'RAW', form, options);
+    const revision = revoked ? null : await saveApprovalRevision(db, runtime, inbox, 'NORMALIZED', normalized, options);
+    await db.insertInto('approval_row_map').values(identities.map(row => ({
+      inbox_id: id, source_revision_id: rawId, row_id: row.rowId, original_row_number: row.originalRowNumber,
+    }))).execute();
+    await db.updateTable('approval_inbox').set({ source_revision_id: rawId, normalized_revision_id: revision, version: 2 })
+      .where('id', '=', id).execute();
+    await approvalAttempt(db, id, 'PARSE', revoked ? 'SKIPPED' : 'SUCCEEDED', null, null, revision ?? rawId);
+    if (partial) await createBatch(db, runtime, actor, CreateCardBatchSchema.parse({
+      approvalInboxId: id, recipientName, teamName, headcount: 1, cardCount: 1, purpose: 'GUEST',
+      arrivalOn, expiresOn, departureOn: day(4),
+    }));
+  }
+  await db.insertInto('audit_event').values({
+    actor_id: null, action: 'o1.demo.approvals', entity_type: 'approval_mapping', entity_id: mappingId,
+    before_after: { count: 4 }, request_id: randomUUID(),
+  }).execute();
+}

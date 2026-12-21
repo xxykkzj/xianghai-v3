@@ -16,7 +16,67 @@ status() {
   printf 'https://%s/login\n' "$(sed -n 's/^V2_PUBLIC_ADDRESS=//p' "$home/deployment.env")"
 }
 
+demo() {
+  local accounts=$home/demo-accounts.txt
+  touch "$accounts"
+  chmod 600 "$accounts"
+  trap 'chown root:root "$home/demo-accounts.txt"' EXIT
+  chown xianghai-o1:xianghai-o1 "$accounts"
+  compose run --rm --no-deps -T -v "$accounts:/demo-accounts.txt" bootstrap node --import tsx tools/o1/demo.ts
+  echo 'O1 demo ready. Initial credentials: /opt/xianghai-o1/demo-accounts.txt'
+}
+
+providers() {
+  local line key value file=$home/runtime.env
+  local -A updates=()
+  local -a services=(api)
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line =~ ^(V2_(DINGTALK_(MODE|CLIENT_ID|CLIENT_SECRET|CORP_ID|AGENT_ID)|WECHAT_(MODE|APP_ID|APP_SECRET)))=([a-zA-Z0-9_./+=-]{1,256})$ ]] || return 1
+    key=${line%%=*}
+    [[ ! -v updates[$key] ]] || return 1
+    updates[$key]=${line#*=}
+    if [[ $key == V2_DINGTALK_* ]]; then services=(api worker); fi
+  done
+  (( ${#updates[@]} > 0 )) || return 1
+  staged=$(mktemp "$home/providers.XXXXXXXX")
+  trap 'rm -f -- "$staged"' EXIT
+  while IFS= read -r line; do
+    key=${line%%=*}
+    if [[ $key != V2_DINGTALK_* && $key != V2_WECHAT_* ]]; then
+      printf '%s\n' "$line"
+    elif [[ ! -v updates[$key] ]]; then
+      updates[$key]=${line#*=}
+    fi
+  done <"$file" >"$staged"
+  for key in "${!updates[@]}"; do
+    value=${updates[$key]}
+    if [[ $key == *_MODE && $value != official && $value != disabled ]]; then return 1; fi
+    printf '%s=%s\n' "$key" "$value" >>"$staged"
+  done
+  if [[ ${updates[V2_DINGTALK_MODE]:-disabled} == official ]]; then
+    [[ -n ${updates[V2_DINGTALK_CLIENT_SECRET]:-} && -n ${updates[V2_DINGTALK_CLIENT_ID]:-} && -n ${updates[V2_DINGTALK_CORP_ID]:-} ]] || return 1
+    value=${updates[V2_DINGTALK_AGENT_ID]:-}
+    [[ $value =~ ^[1-9][0-9]{0,15}$ && $value -le 9007199254740991 ]] || return 1
+    (( ${#updates[V2_DINGTALK_CLIENT_ID]} <= 200 && ${#updates[V2_DINGTALK_CORP_ID]} <= 200 )) || return 1
+  fi
+  if [[ ${updates[V2_WECHAT_MODE]:-disabled} == official ]]; then
+    [[ -n ${updates[V2_WECHAT_APP_ID]:-} && -n ${updates[V2_WECHAT_APP_SECRET]:-} ]] || return 1
+    (( ${#updates[V2_WECHAT_APP_ID]} <= 200 )) || return 1
+  fi
+  chmod 600 "$staged"
+  mv "$staged" "$file"
+  trap - EXIT
+  compose up -d --no-deps --pull never --force-recreate --wait --wait-timeout 120 "${services[@]}"
+  # Each DingTalk app has its own encrypted inbox. Keep existing demo sites usable after a switch.
+  if [[ ${#services[@]} == 2 && -s $home/demo-accounts.txt ]]; then
+    compose run --rm --no-deps -T bootstrap node --import tsx tools/o1/demo.ts --approvals-only
+  fi
+}
+
 case "${1:-}" in
+  demo) demo; exit ;;
+  providers) providers; exit ;;
   status) status; exit ;;
   down) compose down; exit ;;
   deploy) address=$2; issuer=$3 ;;

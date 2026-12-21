@@ -1,3 +1,12 @@
+x-offline: &offline
+  V2_WECHAT_MODE: disabled
+  V2_WECHAT_APP_ID: ''
+  V2_WECHAT_APP_SECRET: ''
+  V2_DINGTALK_MODE: disabled
+  V2_DINGTALK_CLIENT_ID: ''
+  V2_DINGTALK_CLIENT_SECRET: ''
+  V2_DINGTALK_CORP_ID: ''
+  V2_DINGTALK_AGENT_ID: ''
 services:
   postgres:
     image: postgres:17.5-bookworm
@@ -13,6 +22,13 @@ services:
       timeout: 3s
       retries: 30
   bootstrap:
+    environment:
+      <<: *offline
+      V2_ORIGIN: https://${V2_PUBLIC_ADDRESS:?}
+      V2_O1_DEMO: 'true'
+      O1_DINGTALK_MODE: ${V2_DINGTALK_MODE:-disabled}
+      O1_DINGTALK_CLIENT_ID: ${V2_DINGTALK_CLIENT_ID:-}
+      O1_DINGTALK_CORP_ID: ${V2_DINGTALK_CORP_ID:-}
     profiles: [init]
     image: local/xianghai-o1-bootstrap:current
     user: ${O1_USER:?}
@@ -23,13 +39,20 @@ services:
   api:
     user: ${O1_USER:?}
     environment:
+      V2_O1_DEMO: 'true'
       V2_ORIGIN: https://${V2_PUBLIC_ADDRESS:?}
     depends_on:
       postgres: {condition: service_healthy}
   worker:
     user: ${O1_USER:?}
     environment:
+      V2_O1_DEMO: 'true'
+      V2_WECHAT_MODE: disabled
+      V2_WECHAT_APP_ID: ''
+      V2_WECHAT_APP_SECRET: ''
       V2_ORIGIN: https://${V2_PUBLIC_ADDRESS:?}
+  maintenance:
+    environment: *offline
   edge:
     environment:
       V2_TLS_ISSUER: ${V2_TLS_ISSUER:?}
