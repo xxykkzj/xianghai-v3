@@ -133,6 +133,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e --project=chromium
+      - run: pnpm test:e2e --project=chromium --output=test-results/formal-accounts accounts.spec.ts
+        env: { V2_TEST_FORMAL_ACCOUNTS: 'true' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

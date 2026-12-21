@@ -21,7 +21,7 @@ defineEmits<{ reconcile: [] }>();
 </script>
 
 <template>
-  <section class="outcome-notice" :class="failure.kind" role="alert" aria-live="assertive">
+  <section v-if="failure.code !== 'ACCOUNT_PASSWORD_REQUIRED'" class="outcome-notice" :class="failure.kind" role="alert" aria-live="assertive">
     <h2>{{ title }}</h2>
     <p>{{ failure.message }}</p>
     <p v-if="cardValidityLimit?.success">允许的最晚截止：{{ displayInstant(cardValidityLimit.data) }}。请先在必达软件中把实体卡的有效期改到允许的截止时刻，再如实登记；系统不会替您缩短实体卡的有效期。</p>
