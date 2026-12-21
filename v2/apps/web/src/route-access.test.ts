@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { capabilitiesForRoles } from '@hms/contracts';
 import { accountReturnPath, canVisit } from './route-access';
 
-it('T37 管理员可访问我的账号，改完密码只返回有权访问的站内页面', () => {
+it('IAM-02 管理员可访问我的账号，改完密码只返回有权访问的站内页面', () => {
     const caps = capabilitiesForRoles(['ADMIN']);
     const has = (capability: (typeof caps)[number]) => caps.includes(capability);
     expect(canVisit('/my', has)).toBe(true);

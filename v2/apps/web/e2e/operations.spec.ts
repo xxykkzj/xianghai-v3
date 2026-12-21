@@ -49,7 +49,7 @@ test('OPS-01 OPS-02 运维页面显示缺少备份与恢复演练，前台不能
  expect((await page.request.get('/api/operations/health')).status()).toBe(403);
 });
 
-test('OPS-01 IDC-04 房间、订单与客档入口在360px显示同一实际分房记录及历史边界',async({page},testInfo)=>{
+test('OPS-01 IDC-04 房间、订单与客档入口在360px显示同一实际分房记录及历史边界',async({page})=>{
  await reportLogin(page);await page.setViewportSize({width:360,height:780});const suffix=crypto.randomUUID().slice(0,8);
  const building=BuildingResponseSchema.parse(await reportWrite(page,'/buildings',{name:'合成审计关联楼'+suffix,keyMode:'NONE'})).building;
  const floor=FloorResponseSchema.parse(await reportWrite(page,'/floors',{buildingId:building.id,name:'合成审计关联层',sortOrder:1})).floor;
@@ -79,7 +79,4 @@ test('OPS-01 IDC-04 房间、订单与客档入口在360px显示同一实际分�
  await page.goto('/rooms');await page.getByLabel('楼栋',{exact:true}).selectOption(building.id);await page.getByLabel('楼层',{exact:true}).selectOption(floor.id);await page.getByRole('button',{name:new RegExp(room.number)}).click();await openAudit(page.getByRole('dialog',{name:'房间 '+room.number,exact:true}).getByRole('link',{name:'查看房间操作记录',exact:true}),'/api/audit/room/'+room.id);
  await page.goto('/reservations/'+reservation.id);await openAudit(page.getByRole('link',{name:'查看订单操作记录',exact:true}),'/api/audit/reservation/'+reservation.id);
  await page.goto('/people/'+reservation.members[0]!.personId);await openAudit(page.getByRole('link',{name:'查看客档操作记录',exact:true}),'/api/audit/person/'+reservation.members[0]!.personId);
- if(testInfo.project.name==='chromium'){
-  await page.screenshot({path:testInfo.outputPath('audit-relations-360.png'),fullPage:true});
- }
 });

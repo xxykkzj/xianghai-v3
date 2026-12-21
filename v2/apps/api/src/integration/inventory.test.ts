@@ -257,7 +257,7 @@ describe('inventory through real PostgreSQL and authenticated HTTP', () => {
     expect((await app.runtime.db.selectFrom('floor').select('version').where('id', '=', floor.id).executeTakeFirstOrThrow()).version).toBe(floor.version);
     const large = await write('/buildings', { name: '合成'.repeat(40000), keyMode: 'MANUAL' }); expect(large.statusCode).toBe(413); expect(large.json<{ code: string }>().code).toBe('VALIDATION_ERROR');
   });
-  it('uploaded metadata never reaches stored/downloaded PNG or audit; digest binds the exact sanitized image', async () => {
+  it('INV-01 uploaded metadata never reaches stored/downloaded PNG or audit; digest binds the exact sanitized image', async () => {
     const f = await fixture(), marker = 'SYNTHETIC_PRIVATE_PNG_AUTHOR';
     const clean = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYOACAAAOAAveix9kAAAAAElFTkSuQmCC', 'base64');
     const exactDigest = 'be7d001b34a91753880959f28c8b2b716876f32984c46a72bdb6bd3ff50c20fc';
@@ -281,7 +281,7 @@ describe('inventory through real PostgreSQL and authenticated HTTP', () => {
     expect((await write(`/floors/${floor.id}/plan`, { expectedVersion: floor.version, filename: '合成损坏元数据.png', contentBase64: corrupted.toString('base64') }, admin, 'PUT')).statusCode).toBe(400);
     expect((await app.runtime.db.selectFrom('floor').select(['version', 'plan_asset_id']).where('id', '=', floor.id).executeTakeFirstOrThrow())).toEqual({ version: floor.version, plan_asset_id: assetId });
   });
-  it('unsupported ICC upload explains standard sRGB export and never creates an asset or changes the floor', async () => {
+  it('INV-01 unsupported ICC upload explains standard sRGB export and never creates an asset or changes the floor', async () => {
     const f = await fixture(), source = syntheticPlanPng(2, 2);
     const payload = Buffer.concat([Buffer.from('iCCP'), Buffer.from('Synthetic\0\0'), deflateSync(Buffer.from('SYNTHETIC_PROFILE'))]), size = Buffer.alloc(4), checksum = Buffer.alloc(4);
     size.writeUInt32BE(payload.length - 4); checksum.writeUInt32BE(crc32(payload));
@@ -315,7 +315,7 @@ describe('inventory through real PostgreSQL and authenticated HTTP', () => {
     }
   });
 
-  it('INV-01 R1: archive releases the room number for XLSX and manual creation with a new identity; old room and beds remain unchanged', async () => {
+  it('INV-01: archive releases the room number for XLSX and manual creation with a new identity; old room and beds remain unchanged', async () => {
     const f = await fixture(); const oldBeds = await app.runtime.db.selectFrom('bed').selectAll().where('room_id', '=', f.room.id).orderBy('id').execute();
     expect((await write(`/rooms/${f.room.id}/archive`, { expectedVersion: f.room.version })).statusCode).toBe(200);
     const preview = await write('/inventory/imports/preview', await workbook(f, ['101']));
@@ -337,7 +337,7 @@ describe('inventory through real PostgreSQL and authenticated HTTP', () => {
     expect(duplicatePreview.json<{ canCommit: boolean }>().canCommit).toBe(false); expect(duplicatePreview.body).toContain('未归档');
   });
 
-  it('INV-01 R1 INV-G: concurrent manual create and XLSX commit reuse an archived number at most once', async () => {
+  it('INV-01 INV-G: concurrent manual create and XLSX commit reuse an archived number at most once', async () => {
     const f = await fixture();
     expect((await write(`/rooms/${f.room.id}/archive`, { expectedVersion: f.room.version })).statusCode).toBe(200);
     expect((await write(`/staff/${ids.front}/access`, { roles: ['ADMIN'], enabled: true }, admin, 'PUT')).statusCode).toBe(200);
@@ -353,7 +353,7 @@ describe('inventory through real PostgreSQL and authenticated HTTP', () => {
     } finally { await write(`/staff/${ids.front}/access`, { roles: ['FRONT_DESK'], enabled: true }, admin, 'PUT'); }
   });
 
-  it('INV-01 R1: same-name replacement catalogs direct XLSX to the new building, floor and type without changing historical references', async () => {
+  it('INV-01: same-name replacement catalogs direct XLSX to the new building, floor and type without changing historical references', async () => {
     const f = await fixture();
     const building = await app.runtime.db.selectFrom('building').select('name').where('id', '=', f.building.id).executeTakeFirstOrThrow();
     const type = await app.runtime.db.selectFrom('room_type').select('name').where('id', '=', f.roomType.id).executeTakeFirstOrThrow();

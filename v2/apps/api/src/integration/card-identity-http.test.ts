@@ -17,7 +17,7 @@ async function makeDevice(chip:string){
 }
 beforeAll(async()=>{app=await createDevelopmentApplication({connectionString:inject('databaseUrl'),personalData:integrationPersonalDataConfig(),origin,secureCookies:false,developmentKey:'synthetic-m8-identity-http-session-key'});front=await login(frontId);housekeeping=await login('00000000-0000-4000-8000-000000000003');});afterAll(async()=>app?.close());
 describe('KEY-02 KEY-03 IAM-02 actual HTTP card identity authority and receipts',()=>{
- it.each(['seal-first', 'write-first', 'concurrent'] as const)('T11 serializes a card return and its seal (%s)',async order=>{
+ it.each(['seal-first', 'write-first', 'concurrent'] as const)('INV-G KEY-09 serializes a card return and its seal (%s)',async order=>{
   const f=await makeDevice('synthetic-return-'+randomUUID()),key=randomUUID();
   const cardPath=`/key-cards/${f.cardId}/record-return`, receiptPath=`/reservation-operations/${key}`;
   const input={expectedVersion:1,occurrence:{kind:'NOW'},confirmedReturned:true};

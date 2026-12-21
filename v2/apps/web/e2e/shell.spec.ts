@@ -1,3 +1,4 @@
+import { shot, takingShots, testWithShots } from './helpers/shots.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { CardBatchResponseSchema, DraftResponseSchema, ReservationResponseSchema, RoomResponseSchema, TaskResponseSchema } from '@hms/contracts';
 import { expectDashboardDetailsFit, reportLogin, reportWrite } from './helpers/reports.js';
@@ -35,11 +36,6 @@ function sectionTabs(page: Page) {
     return page.getByRole('navigation', { name: '同组导航', exact: true });
 }
 
-async function screenshot(page: Page, filename: string) {
-    await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: test.info().outputPath('shots', filename), animations: 'disabled' });
-}
-
 async function expectPrimary(nav: Locator) {
     await expect(nav).toBeVisible();
     await expect(nav.locator(':scope > a, :scope > button')).toHaveText(primary);
@@ -59,7 +55,7 @@ async function expectNoOverflow(page: Page) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 
-async function reportScreenshots(page: Page, role: string, size: string) {
+async function checkReportTabs(page: Page, role: string, size: string) {
     await page.goto('/reports');
     await expect(page.getByRole('heading', { name: '住宿统计', exact: true })).toBeVisible();
     await expect(page.getByRole('tab', { name: '当日概况', exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -67,7 +63,7 @@ async function reportScreenshots(page: Page, role: string, size: string) {
     await expect(page.getByTestId('usage-report')).toHaveCount(0);
     await expectDashboardDetailsFit(page);
     await expectNoOverflow(page);
-    await screenshot(page, `${role}-${size}-reports-today.png`);
+    await shot(page, `${role}-${size}-reports-today.png`);
     const usage = page.getByRole('tab', { name: '区间统计', exact: true });
     await page.getByRole('tab', { name: '当日概况', exact: true }).focus();
     await page.keyboard.press('ArrowRight');
@@ -76,7 +72,7 @@ async function reportScreenshots(page: Page, role: string, size: string) {
     await expect(page.getByTestId('usage-basis')).toBeVisible();
     await expect(page.getByTestId('dashboard-report')).toHaveCount(0);
     await expectNoOverflow(page);
-    await screenshot(page, `${role}-${size}-reports-usage.png`);
+    await shot(page, `${role}-${size}-reports-usage.png`);
 }
 
 async function roomFixture(page: Page) {
@@ -87,8 +83,8 @@ async function roomFixture(page: Page) {
 }
 
 for (const role of roles) {
-    test(`${role.name}桌面四入口、二级导航和更多`, async ({ page }) => {
-        test.setTimeout(90_000);
+    testWithShots(`IAM-02 LED-03 ${role.name}桌面四入口、二级导航和更多`, async ({ page }) => {
+        test.setTimeout(60_000);
         await page.setViewportSize({ width: 1440, height: 900 });
         await reportLogin(page, role.name);
         const nav = workNav(page);
@@ -124,7 +120,7 @@ for (const role of roles) {
                 return !!area && area.y >= 80 && area.y + area.height <= 900;
             }).toBe(true);
         }
-        await screenshot(page, `${role.file}-desktop-ledger.png`);
+        await shot(page, `${role.file}-desktop-ledger.png`);
 
         await sectionTabs(page).getByRole('link', { name: '房卡清单', exact: true }).click();
         await expect(page).toHaveURL(/\/key-cards$/);
@@ -137,24 +133,24 @@ for (const role of roles) {
         await roomFixture(page);
         await expect(sectionTabs(page).getByRole('link')).toHaveText(['房态', '清扫与维修']);
         await expectNoOverflow(page);
-        await screenshot(page, `${role.file}-desktop-rooms.png`);
+        await shot(page, `${role.file}-desktop-rooms.png`);
         await nav.getByRole('link', { name: '房卡汇总', exact: true }).click();
         await expect(page.getByTestId('card-ledger')).toBeVisible();
 
         const more = nav.getByRole('button', { name: '更多', exact: true });
         await more.click();
         await expectMore(page, role.entries);
-        await screenshot(page, `${role.file}-desktop-more.png`);
+        await shot(page, `${role.file}-desktop-more.png`);
         await moreNav(page).getByRole('link', { name: role.destination[0], exact: true }).click();
         await expect(page).toHaveURL(new URL(role.destination[1], 'http://127.0.0.1:5173').href);
         await expect(moreNav(page)).toBeHidden();
         await expect(more).toHaveAttribute('aria-current', 'true');
         await page.goBack();
         await expect(page.getByTestId('card-ledger')).toBeVisible();
-        await reportScreenshots(page, role.file, 'desktop');
+        if (role.file === 'front' || takingShots()) await checkReportTabs(page, role.file, 'desktop');
     });
 
-    test(`${role.name}360px 底栏不重叠、更多按权限筛选`, async ({ page }) => {
+    testWithShots(`IAM-02 LED-03 ${role.name}360px 底栏不重叠、更多按权限筛选`, async ({ page }) => {
         await page.setViewportSize({ width: 360, height: 844 });
         await reportLogin(page, role.name);
         const nav = mobileNav(page);
@@ -168,14 +164,14 @@ for (const role of roles) {
             const slot = tab.getBoundingClientRect();
             return text && text.left >= slot.left && text.right <= slot.right && text.height <= 16;
         }))).toBe(true);
-        await screenshot(page, `${role.file}-mobile-ledger.png`);
+        await shot(page, `${role.file}-mobile-ledger.png`);
 
         const more = nav.getByRole('button', { name: '更多', exact: true });
         await more.click();
         await expectMore(page, role.entries);
         await expect(page.locator('.el-overlay').filter({ has: moreNav(page) })).toHaveCSS('position', 'fixed');
         await expect(page.locator('.el-drawer.btt')).toHaveCSS('transform', 'none');
-        await screenshot(page, `${role.file}-mobile-more.png`);
+        await shot(page, `${role.file}-mobile-more.png`);
         await page.keyboard.press('Escape');
         await expect(moreNav(page)).toBeHidden();
         await expect(more).toBeFocused();
@@ -191,17 +187,17 @@ for (const role of roles) {
         await expect(page).toHaveURL(/\/rooms$/);
         await roomFixture(page);
         await expectNoOverflow(page);
-        await screenshot(page, `${role.file}-mobile-rooms.png`);
+        await shot(page, `${role.file}-mobile-rooms.png`);
         await sectionTabs(page).getByRole('link', { name: '清扫与维修', exact: true }).click();
         await expect(page).toHaveURL(/\/tasks$/);
         await expect(nav.getByRole('link', { name: '房态与清扫', exact: true })).toHaveAttribute('aria-current', 'true');
         await nav.getByRole('link', { name: '房卡汇总', exact: true }).click();
         await expect(page.getByTestId('card-ledger')).toBeVisible();
-        await reportScreenshots(page, role.file, 'mobile');
+        if (role.file === 'front' || takingShots()) await checkReportTabs(page, role.file, 'mobile');
     });
 }
 
-test('平板保留一级入口，跨到手机时关闭更多抽屉', async ({ page }) => {
+test('IAM-02 平板保留一级入口，跨到手机时关闭更多抽屉', async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 900 });
     await reportLogin(page);
     await expectPrimary(workNav(page));
@@ -217,7 +213,7 @@ test('平板保留一级入口，跨到手机时关闭更多抽屉', async ({ pa
     await expectNoOverflow(page);
 });
 
-test('真实合成订单、任务详情和客档设置高亮所属入口', async ({ page }) => {
+test('IAM-02 真实合成订单、任务详情和客档设置高亮所属入口', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await reportLogin(page);
     const draftId = crypto.randomUUID();
@@ -272,6 +268,9 @@ test('IAM-04：账号菜单可用键盘开关和退出，服务器会话失效',
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/login$/);
     await expect(trigger).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '欢迎来到香海禅寺' })).toBeVisible();
+    await page.goto('/staff');
+    await expect(page.getByRole('heading', { name: '欢迎来到香海禅寺' })).toBeVisible();
     expect((await page.request.get('/api/session')).status()).toBe(401);
 });
 

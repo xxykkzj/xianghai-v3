@@ -1,3 +1,4 @@
+import { shot, takingShots, testWithShots } from './helpers/shots.js';
 import { expectSignedIn, logout, accountMenu } from './helpers/session.js';
 import { syntheticPrintedCardNumber } from './card-fixtures';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
@@ -42,7 +43,7 @@ async function write(page: Page, path: string, data: object, method: 'POST' | 'P
     return body;
 }
 async function fixtureApproval(page: Page, info: TestInfo, kind: string) {
-    const reference = `synthetic-e2e-${info.project.name}-${kind}`;
+    const reference = `synthetic-e2e-${takingShots() ? 'chromium' : info.project.name}-${kind}`;
     const data = ApprovalsResponseSchema.parse(await (await page.request.get('/api/approvals?limit=100')).json());
     const selected = data.approvals.filter((row) => row.instanceReference === reference);
     expect(selected, reference).toHaveLength(1);
@@ -200,7 +201,7 @@ test('IAM-01：无效与重复回调被拒绝并清除地址栏授权码', async
     );
 });
 
-test('RES-01 Q12 KEY-03 KEY-09：360px无登记按房、男女性别用途、人工卡入住与待收回', async ({ page }) => {
+test('RES-01 KEY-03 KEY-09：360px无登记按房、男女性别用途、人工卡入住与待收回', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 780 });
     await login(page);
     const { room, archivedId } = await newRoom(page);
@@ -251,7 +252,7 @@ test('RES-01 Q12 KEY-03 KEY-09：360px无登记按房、男女性别用途、人
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('RES-01 RES-06 Q12：按房建单丢响应后用原UUID找回，不产生访客和第二张订单', async ({ page }) => {
+test('RES-01 RES-06：按房建单丢响应后用原UUID找回，不产生访客和第二张订单', async ({ page }) => {
     await login(page);
     await page.goto('/reservations');
     await page.getByRole('button', { name: '无登记按房预订', exact: true }).click();
@@ -341,20 +342,20 @@ test('APR-04：重复证件逐行阻止，确认移除后保留其余原行号',
     await expect(page.getByRole('button', { name: '确认生成订单', exact: true })).toHaveCount(0);
 });
 
-test('LED-08：审批带入登记，前台修改后首页显示关联批次', async ({ page }, info) => {
+testWithShots('LED-08：审批带入登记，前台修改后首页显示关联批次', async ({ page }, info) => {
     await login(page, '合成前台');
     const inbox = await fixtureApproval(page, info, 'shortage');
     await page.goto(`/approvals/${inbox.id}`);
     await expect(page.getByText('已登记 0 人 / 共 6 人，剩余 6 人')).toBeVisible();
     await expect(page.getByRole('link', { name: /^打开已有订单/ })).toHaveCount(0);
-    await page.screenshot({ path: test.info().outputPath('shots', 'approval-detail.png') });
+    await shot(page, 'approval-detail.png');
     await page.getByLabel('结单备注（选填）').fill('其余人员不来了');
     await page.getByRole('button', { name: '登记完毕', exact: true }).click();
     await expect(page.getByRole('button', { name: '撤销结单' })).toBeVisible();
     await page.reload();
     await expect(page.getByText('已登记完毕，其余人员不再登记。')).toBeVisible();
     await expect(page.getByRole('button', { name: '带入登记', exact: true })).toBeDisabled();
-    await page.screenshot({ path: test.info().outputPath('shots', 'approval-closed.png') });
+    await shot(page, 'approval-closed.png');
     await page.getByRole('button', { name: '撤销结单' }).click();
     await expect(page.getByRole('button', { name: '带入登记', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: '带入登记', exact: true }).click();
@@ -368,10 +369,10 @@ test('LED-08：审批带入登记，前台修改后首页显示关联批次', as
     await expect(form.getByLabel('备注')).toHaveValue('审批编号：' + inbox.instanceReference);
     const name = '合成登记' + info.project.name;
     await form.getByLabel('领卡人').fill(name);
-    await page.screenshot({ path: test.info().outputPath('shots', 'approval-registration.png') });
+    await shot(page, 'approval-registration.png');
     await form.getByRole('button', { name: '保存登记' }).click();
     await expect(page.getByTestId('card-ledger').getByText(name, { exact: true })).toBeVisible();
-    await page.screenshot({ path: test.info().outputPath('shots', 'approval-batch.png') });
+    await shot(page, 'approval-batch.png');
     await page.goto('/approvals');
     await page.locator('[data-approval-id="' + inbox.id + '"]').getByRole('button', { name: '再登记一批' }).click();
     await expect(form.getByLabel('人数')).toHaveValue('');

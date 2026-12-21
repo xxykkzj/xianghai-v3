@@ -17,7 +17,7 @@ test('KEY-09：前台整房人工确认遇卡变化须重勾，丢响应刷新�
   await reportWrite(page,'/key-cards/'+fixture.card.id+'/record-lost',{expectedVersion:fixture.card.version,reason:'合成同步发现旧卡遗失',occurrence:{kind:'NOW'}});
   const attempts:Array<{key:string;body:unknown}>=[];front.on('request',request=>{if(request.url().endsWith('/confirm-lock-checkout')&&request.method()==='POST')attempts.push({key:request.headers()['idempotency-key']!,body:request.postDataJSON()});});
   await submit.click();await expect(front.getByRole('alert').filter({hasText:'STALE_VERSION'})).toContainText('STALE_VERSION');await expect(confirmation).not.toBeChecked();await expect(front.getByTestId('room-checkout-card-'+fixture.card.id)).toContainText('遗失');
-  expect(await front.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))).toEqual({width:360,scroll:360});await front.screenshot({path:'.runtime/m8-room-checkout-web/stale-mobile-'+info.project.name+'.png',fullPage:true});
+  expect(await front.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))).toEqual({width:360,scroll:360});
   await front.getByLabel('整房处理原因',{exact:true}).fill('合成核对新遗失记录后已完成整房退房');await confirmation.check();
   await front.route('**/confirm-lock-checkout',async route=>{const response=await route.fetch();expect(response.status()).toBe(200);expect(RoomCheckoutResponseSchema.parse(await response.json()).intent.completionKind).toBe('MANUAL');await route.abort('connectionfailed');},{times:1});
   await submit.click();await expect(front.getByRole('alert').filter({hasText:'结果待核对'})).toContainText('结果待核对');expect(attempts).toHaveLength(2);expect(attempts[0]!.key).not.toBe(attempts[1]!.key);

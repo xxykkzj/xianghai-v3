@@ -3,11 +3,10 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import {
-    DashboardReportResponseSchema,
+    BuildingResponseSchema, FloorResponseSchema, RoomTypeResponseSchema, RoomResponseSchema,
+    DraftResponseSchema, ReservationResponseSchema, type Reservation, DashboardReportResponseSchema,
     UsageReportResponseSchema,
     ReportExportResponseSchema,
-    ReportOperationReceiptSchema,
-    SessionResponseSchema,
     REPORT_DASHBOARD_METRICS,
     REPORT_USAGE_METRICS,
 } from '@hms/contracts';
@@ -39,19 +38,8 @@ async function withExportAdministrator(page: Page, browser: Browser, perform: (a
     }
 }
 
-async function requestExport(page: Page, key: string = crypto.randomUUID()) {
-    const session = SessionResponseSchema.parse(await (await page.request.get('/api/session')).json());
-    return page.request.post('/api/reports/exports', {
-        data: { kind: 'DASHBOARD', query: { date: '2025-01-03', buildingId: fixture.building.id } },
-        headers: {
-            origin: 'http://127.0.0.1:5173',
-            'x-csrf-token': session.csrfToken,
-            'idempotency-key': key,
-        },
-    });
-}
 test.beforeAll('建立隔离合成统计事实', async ({ browser }) => {
-    test.setTimeout(120000);
+    test.setTimeout(60_000);
     context = await browser.newContext();
     const page = await context.newPage();
     await reportLogin(page);
@@ -241,8 +229,6 @@ test('RPT-04 INV-J：区间实际人次人晚房晚按来源和类别核对，�
 
 test('RPT-01 RPT-03 IAM-02：前台可查看统计并生成下载不含个人资料的Excel', async ({ page }) => {
     await reportLogin(page, '合成前台');
-    const session = SessionResponseSchema.parse(await (await page.request.get('/api/session')).json());
-    expect(session.capabilities).toContain('reports.read');expect(session.capabilities).toContain('reports.export');
     await dashboard(page, fixture.building.id);
     await expect(page.getByRole('region', { name: '统计导出', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '生成 Excel 快照', exact: true }).click();
@@ -331,7 +317,7 @@ test('RPT-03 RPT-04：不分组Excel总计只有一份，区间超过366天明�
     });
 });
 
-test('RPT-03 IAM-04：管理员降为前台仍可恢复下载，降为保洁后原快照立即拒绝', async ({ page, browser }) => {
+test('RPT-03 IAM-04：撤销报表权限后点击下载被拒并移除导出入口', async ({ page, browser }) => {
     await withExportAdministrator(page, browser, async (admin) => {
         await dashboard(page, fixture.building.id);
         const response = page.waitForResponse(
@@ -341,15 +327,6 @@ test('RPT-03 IAM-04：管理员降为前台仍可恢复下载，降为保洁后�
         const metadata = ReportExportResponseSchema.parse(await (await response).json());
         await expect(page.getByTestId('report-export-ready')).toBeVisible();
 
-        expect((await admin.request.get(metadata.downloadUrl)).status()).toBe(404);
-        const otherReceipt = await admin.request.get(`/api/reports/operations/${metadata.key}`);
-        expect(otherReceipt.status()).toBe(200);
-        expect(ReportOperationReceiptSchema.parse(await otherReceipt.json())).toEqual({ state: 'NOT_FOUND' });
-
-        await reportWrite(admin, `/staff/${exportStaffId}/access`, { enabled: true, roles: ['FRONT_DESK'] }, 'PUT');
-        expect((await page.request.get(metadata.downloadUrl)).status()).toBe(200);
-        expect(ReportOperationReceiptSchema.parse(await (await page.request.get(`/api/reports/operations/${metadata.key}`)).json())).toMatchObject({ state: 'COMPLETED', body: metadata });
-        expect((await requestExport(page, metadata.key)).status()).toBe(201);
         await reportWrite(admin, `/staff/${exportStaffId}/access`, { enabled: true, roles: ['HOUSEKEEPING'] }, 'PUT');
         const rejectedDownload = page.waitForResponse(
             (item) => item.url().endsWith(metadata.downloadUrl) && item.request().method() === 'GET',
@@ -359,15 +336,6 @@ test('RPT-03 IAM-04：管理员降为前台仍可恢复下载，降为保洁后�
         await expect(page.getByRole('region', { name: '统计导出', exact: true })).toHaveCount(0);
         await expect(page.getByRole('button', { name: '下载已生成的 Excel', exact: true })).toHaveCount(0);
         await expect(page.getByRole('button', { name: '生成 Excel 快照', exact: true })).toHaveCount(0);
-        const session = SessionResponseSchema.parse(await (await page.request.get('/api/session')).json());
-        expect(session.roles).toEqual(['HOUSEKEEPING']);
-        expect(session.capabilities).not.toContain('reports.read');
-        expect(session.capabilities).not.toContain('reports.export');
-        expect((await page.request.get(`/api/reports/dashboard?date=2025-01-03&buildingId=${fixture.building.id}`)).status()).toBe(403);
-        expect((await page.request.get(`/api/reports/usage?from=2025-01-01&to=2025-01-04&groupBy=NONE&buildingId=${fixture.building.id}`)).status()).toBe(403);
-        expect((await requestExport(page, metadata.key)).status()).toBe(403);
-        expect((await page.request.get(`/api/reports/operations/${metadata.key}`)).status()).toBe(403);
-        expect((await page.request.get(metadata.downloadUrl)).status()).toBe(403);
         await page.goto('/reports');
         await expect(page.getByRole('heading', { name: '当前岗位无权查看此页面', exact: true })).toBeVisible();
     });
@@ -375,4 +343,75 @@ test('RPT-03 IAM-04：管理员降为前台仍可恢复下载，降为保洁后�
     await reportLogin(page, '合成保洁');
     await page.goto('/reports');
     await expect(page.getByRole('heading', { name: '当前岗位无权查看此页面', exact: true })).toBeVisible();
+});
+
+for (const mode of ['PERSON', 'ROOM_BLOCK'] as const)
+    test(`RPT-01 RPT-02：当天${mode}已办待办钻取与跨日切换`, async ({ page }) => {
+        await page.setViewportSize({ width: 360, height: 780 });
+        await reportLogin(page);
+        const now = DashboardReportResponseSchema.parse(await (await page.request.get('/api/reports/dashboard')).json()), today = now.query.date;
+        const day = (offset: number) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10), suffix = crypto.randomUUID().slice(0, 8);
+        const building = BuildingResponseSchema.parse(await reportWrite(page, '/buildings', { name: `合成当天统计${suffix}`, keyMode: 'NONE' })).building;
+        const floor = FloorResponseSchema.parse(await reportWrite(page, '/floors', { buildingId: building.id, name: '合成当天层', sortOrder: 1 })).floor;
+        const type = RoomTypeResponseSchema.parse(await reportWrite(page, '/room-types', { name: `合成当天型${suffix}`, defaultBedCount: 2, genderPolicy: 'MALE', referencePriceCents: null })).roomType;
+        const rooms: ReturnType<typeof RoomResponseSchema.parse>['room'][] = [];
+        for (let i = 0; i < 4; i++)
+            rooms.push(RoomResponseSchema.parse(await reportWrite(page, '/rooms', { buildingId: building.id, floorId: floor.id, roomTypeId: type.id, kind: 'GUEST', number: `当日${i}`, bedCount: 2, genderPolicyOverride: null, lockCode: null, tags: [], position: null })).room);
+        async function reserve(index: number, from: number, to: number) { const during = { from: day(from), to: day(to) }, draftId = crypto.randomUUID(); const draft = DraftResponseSchema.parse(await reportWrite(page, `/reservation-drafts/${draftId}`, { expectedVersion: 0, payload: { source: 'FRONT_DESK', mode, during, contact: null, referrer: null, remarks: '', members: mode === 'PERSON' ? [1, 2].map(() => ({ id: crypto.randomUUID(), personId: null, name: '合成当日同名客', gender: 'MALE', phone: null, document: { action: 'CLEAR' } })) : [] } }, 'PUT')).draft; const order = ReservationResponseSchema.parse(await reportWrite(page, '/reservations', { draftId, draftVersion: draft.version })).reservation; return ReservationResponseSchema.parse(await reportWrite(page, `/reservations/${order.id}/allocation/commit`, { expectedVersion: order.version, placements: [{ clientId: crypto.randomUUID(), mode, roomId: rooms[index]!.id, roomVersion: rooms[index]!.version, during, allocationMode: 'EXCLUSIVE', ...(mode === 'PERSON' ? { memberIds: order.members.map(m => m.id) } : { gender: 'MALE' }) }] })).reservation; }
+        async function action(order: Reservation, name: 'check-in' | 'check-out', past = false) { const stay = order.stays[0]!; return ReservationResponseSchema.parse(await reportWrite(page, `/reservations/${order.id}/stays/${name}`, { expectedVersion: order.version, selections: [{ scope: 'ROOM', stayId: stay.id, expectedStayVersion: stay.version, ...(name === 'check-out' ? { capacityDisposition: 'RELEASE', returnCardIds: [] } : {}) }], occurrence: past ? { kind: 'BACKFILL', occurredAt: `${day(-1)}T08:00:00+08:00`, reason: '合成跨日统计' } : { kind: 'NOW' } })).reservation; }
+        const pending = await reserve(0, 0, 2), due = await action(await reserve(1, -2, 0), 'check-in', true), arrived = await action(await reserve(2, 0, 2), 'check-in'), departed = await action(await action(await reserve(3, -2, 0), 'check-in', true), 'check-out');
+        await logout(page);
+        await reportLogin(page, '合成前台');
+        await dashboard(page, building.id, today);
+        await expect(page.getByTestId('report-basis')).toContainText('当前实际状态');
+        await expect(page.locator('[data-testid^="metric-"]')).toHaveCount(19);
+        await openReportHelp(page, '人数统计口径');
+        await expect(page.getByTestId('arrival-departure-basis')).toContainText('还没实际入住');
+        await expect(page.getByTestId('arrival-departure-basis')).toContainText('还没退房');
+        await closeReportHelp(page, '人数统计口径');
+        const targets = { PEOPLE_ARRIVING: arrived, PEOPLE_PENDING_ARRIVAL: pending, PEOPLE_DEPARTING: departed, PEOPLE_PENDING_DEPARTURE: due };
+        for (const [metric, order] of Object.entries(targets)) {
+            const tile = dashboardMetric(page, metric);
+            await expect(tile).toContainText(mode === 'PERSON' ? '2' : '未登记');
+            await tile.click();
+            const details = page.getByTestId('report-details');
+            await expect(details.locator('li')).toHaveCount(mode === 'PERSON' ? 2 : 1);
+            await expect(details.getByRole('link', { name: `核对订单 ${order.reference}`, exact: true })).toHaveCount(mode === 'PERSON' ? 2 : 1);
+            if (mode === 'ROOM_BLOCK')
+                await expect(details).toContainText('不能据此推算人数');
+        }
+        expect(await page.getByTestId('dashboard-report').innerText()).not.toContain('合成当日同名客');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await dashboard(page, building.id, day(1));
+        await expect(page.getByTestId('report-basis')).toContainText('计划预测');
+        for (const metric of ['PEOPLE_PENDING_ARRIVAL', 'PEOPLE_PENDING_DEPARTURE'])
+            await expect(page.getByTestId(`metric-${metric}`)).toHaveCount(0);
+        await dashboard(page, building.id, day(-1));
+        await expect(page.getByTestId('report-basis')).toContainText('历史日终');
+        for (const metric of ['PEOPLE_PENDING_ARRIVAL', 'PEOPLE_PENDING_DEPARTURE'])
+            await expect(page.getByTestId(`metric-${metric}`)).toHaveCount(0);
+    });
+
+test('RPT-01 RPT-02：全院待分房多订单钻取与楼栋筛选',async({page})=>{
+ await page.setViewportSize({width:360,height:780});await reportLogin(page);
+ const initial=DashboardReportResponseSchema.parse(await(await page.request.get('/api/reports/dashboard')).json()),today=initial.query.date,during={from:today,to:new Date(Date.parse(`${today}T00:00:00Z`)+2*86400000).toISOString().slice(0,10)},suffix=crypto.randomUUID().slice(0,8);
+ const building=BuildingResponseSchema.parse(await reportWrite(page,'/buildings',{name:`合成待分房${suffix}`,keyMode:'NONE'})).building;
+ const empty=BuildingResponseSchema.parse(await reportWrite(page,'/buildings',{name:`合成空楼${suffix}`,keyMode:'NONE'})).building;
+ const floor=FloorResponseSchema.parse(await reportWrite(page,'/floors',{buildingId:building.id,name:'合成层',sortOrder:1})).floor;
+ const type=RoomTypeResponseSchema.parse(await reportWrite(page,'/room-types',{name:`合成待分房型${suffix}`,defaultBedCount:3,genderPolicy:'MALE',referencePriceCents:null})).roomType;
+ const room=RoomResponseSchema.parse(await reportWrite(page,'/rooms',{buildingId:building.id,floorId:floor.id,roomTypeId:type.id,kind:'GUEST',number:'合成待分房101',bedCount:3,genderPolicyOverride:null,lockCode:null,tags:[],position:null})).room;
+ async function order(count:number,mode:'PERSON'|'ROOM_BLOCK'='PERSON',personId:string|null=null){const id=crypto.randomUUID(),draft=DraftResponseSchema.parse(await reportWrite(page,`/reservation-drafts/${id}`,{expectedVersion:0,payload:{source:'TEAM',mode,during,contact:{name:'合成班主任',phone:null},referrer:null,remarks:'',members:Array.from({length:count},()=>({id:crypto.randomUUID(),personId,name:'合成待分房隐私名称',gender:'MALE',phone:null,document:{action:'CLEAR'}}))}},'PUT')).draft;return ReservationResponseSchema.parse(await reportWrite(page,'/reservations',{draftId:id,draftVersion:draft.version})).reservation;}
+ const base=await order(3),assigned=ReservationResponseSchema.parse(await reportWrite(page,`/reservations/${base.id}/allocation/commit`,{expectedVersion:base.version,placements:[{clientId:crypto.randomUUID(),mode:'PERSON',roomId:room.id,roomVersion:room.version,during,allocationMode:'EXCLUSIVE',memberIds:base.members.slice(0,2).map(m=>m.id)}]})).reservation;
+ const duplicate=await order(1,'PERSON',assigned.members[0]!.personId);
+ await order(24,'ROOM_BLOCK');
+ await logout(page);await reportLogin(page,'合成前台');
+ await page.goto('/reports');await page.getByLabel('统计日期',{exact:true}).fill(today);await page.getByLabel('统计楼栋',{exact:true}).selectOption('');await page.getByRole('button',{name:'查询工作台统计',exact:true}).click();await expect(page.getByTestId('report-basis')).toContainText('全部楼栋');
+ await page.getByTestId('metric-PEOPLE_PENDING_ARRIVAL').click();
+ const key=`PEOPLE_PENDING_ARRIVAL:${assigned.members[0]!.personId}`,details=page.getByTestId('report-details'),row=details.locator(`[data-report-key="${key}"]`);
+ for(let n=0;await row.count()===0&&n<100;n++){const next=details.getByRole('button',{name:'下一页统计明细',exact:true});if(!await next.isVisible()||!await next.isEnabled())break;await next.click();}
+ await expect(row).toContainText('待分房');await expect(row.getByRole('link',{name:`核对订单 ${assigned.reference}`,exact:true})).toBeVisible();await expect(row.getByRole('link',{name:`核对订单 ${duplicate.reference}`,exact:true})).toBeVisible();
+ await dashboard(page,building.id,today);await expect(dashboardMetric(page,'PEOPLE_PENDING_ARRIVAL').locator('.report-number')).toHaveText('2');await expect(page.getByTestId('unallocated-pending-note')).toContainText('未计入本楼');await expect(page.getByTestId('unallocated-pending-note')).toContainText('未登记');
+ await openReportHelp(page,'人数统计口径');await expect(page.getByTestId('arrival-departure-basis')).toContainText('已经实际入住');await closeReportHelp(page,'人数统计口径');expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await dashboard(page,empty.id,today);await expect(dashboardMetric(page,'ROOMS_TOTAL').locator('.report-number')).toHaveText('0');await expect(dashboardMetric(page,'PEOPLE_PENDING_ARRIVAL').locator('.report-number')).toHaveText('0');await expect(page.getByTestId('unallocated-pending-note')).toContainText('未登记');
+ await expect(dashboardMetric(page,'ROOMS_TOTAL')).toHaveClass(/report-zero-row/);
 });

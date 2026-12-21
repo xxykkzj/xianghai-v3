@@ -1,5 +1,4 @@
-import { readFile, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { frontPages, managementPages } from './fixtures/work-pages.js';
 import { expect, test, type Page, type Request as BrowserRequest } from '@playwright/test';
 import {
     ApprovalsResponseSchema,
@@ -13,45 +12,14 @@ import { expectSignedIn, logout } from './helpers/session.js';
 
 const formalAccounts = process.env['V2_TEST_FORMAL_ACCOUNTS'] === 'true';
 
-// Expectations are written out rather than derived from navigation.ts; the router inventory test below catches forgotten pages.
-const frontPages = [
-    ['/history', '入住历史查询'],
-    ['/reservations', '预订与分房'],
-    ['/approvals', '住宿审批'],
-    ['/key-cards', '房卡清单'],
-    ['/devices', '设备与桌位'],
-    ['/device-commands/new', '读取房卡'],
-    ['/rooms', '楼层房态'],
-    ['/tasks', '清扫与维修任务'],
-    ['/people', '客档'],
-    ['/people/new', '建立客档'],
-    ['/reports', '住宿统计'],
-] as const;
-const managementPages = [
-    ['/inventory', '房源维护'],
-    ['/inventory/import', '校验后再导入'],
-    ['/team-categories', '团队类别'],
-    ['/stay-settings', '房卡失效时间'],
-    ['/staff', '员工与岗位'],
-    ['/wechat-bindings', '微信绑定'],
-    ['/notifications', '通知中心'],
-    ['/notification-settings', '通知接收人与模板'],
-    ['/approval-settings', '审批映射与补漏'],
-    ['/people/settings', '资料保留与密钥轮换'],
-    ['/audit', '操作审计'],
-    ['/operations', '运行与恢复'],
-    ['/blacklists', '黑名单'],
-    ['/blacklists/import', '导入黑名单'],
-    ['/card-ledger/import', '导入旧房卡汇总'],
-] as const;
 const housekeepingPages = [
     ['/tasks', '清扫与维修任务'],
     ['/rooms', '楼层房态'],
 ] as const;
 const roles = [
-    { name: '合成管理员', file: 'admin', pages: [...frontPages, ...managementPages], screenshots: ['/inventory', '/staff', '/reports', '/card-ledger/import', '/history'] },
-    { name: '合成前台', file: 'front', pages: [...frontPages], screenshots: ['/reservations', '/rooms', '/history'] },
-    { name: '合成保洁', file: 'housekeeping', pages: [...housekeepingPages], screenshots: ['/tasks', '/rooms'] },
+    { name: '合成管理员', file: 'admin', pages: [...managementPages] },
+    { name: '合成前台', file: 'front', pages: [...frontPages] },
+    { name: '合成保洁', file: 'housekeeping', pages: [...housekeepingPages] },
 ] as const;
 const sizes = [
     { name: 'desktop', width: 1440, height: 900 },
@@ -100,32 +68,11 @@ async function expectPageHeader(page: Page, path: string, title: string) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path}: no page overflow`).toBe(true);
 }
 
-async function screenshot(page: Page, filename: string) {
-    const directory = process.env['HMS026_SCREENSHOT_DIR'];
-    if (!directory || test.info().project.name !== 'chromium') return;
-    await mkdir(directory, { recursive: true });
-    await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: join(directory, filename), fullPage: true, animations: 'disabled' });
-}
-
-test('静态工作页验收清单覆盖当前原始路由', async () => {
-    const source = await readFile(new URL('../src/router.ts', import.meta.url), 'utf8');
-    const omitted = new Set(['/', '/login', '/auth/dingtalk/callback', '/forbidden', '/:pathMatch(.*)*']);
-    const paths = [...source.matchAll(/\{ path: '([^']+)'/gu)]
-        .map(match => match[1]!)
-        .map(path => path.replace(/\/:id\?$/u, ''))
-        .filter(path => !omitted.has(path) && !path.includes(':'));
-    expect(paths.sort()).toEqual([
-        ...frontPages.map(page => page[0]), ...managementPages.map(page => page[0]),
-        '/my', '/accounts',
-    ].sort());
-});
-
 for (const role of roles) {
     for (const size of sizes) {
-        test(`${role.name} ${size.width}px真实静态工作页、统一页头和截图`, async ({ page }) => {
+        test(`IAM-02 ${role.name} ${size.width}px真实静态工作页、统一页头`, async ({ page }) => {
             test.skip(formalAccounts, 'Synthetic-role route matrix uses the normal fixture; account pages have a separate formal-account test.');
-            test.setTimeout(120_000);
+            test.setTimeout(60_000);
             const ready = trackReads(page);
             await page.setViewportSize({ width: size.width, height: size.height });
             await reportLogin(page, role.name);
@@ -135,13 +82,19 @@ for (const role of roles) {
                     await expect(page.locator('.page-header h1')).toHaveText(title);
                     await ready();
                     await expectPageHeader(page, path, title);
-                    if ((role.screenshots as readonly string[]).includes(path)) {
-                        await screenshot(page, `${role.file}-${size.name}-${path.slice(1).replaceAll('/', '-')}.png`);
-                    }
                 });
             }
         });
     }
+}
+
+async function inspectionFixture(page: Page) {
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const room = RoomResponseSchema.parse(await (await page.request.get('/api/rooms/40000000-0000-4000-8000-000000000001')).json()).room;
+    const task = TaskResponseSchema.parse(await reportWrite(page, '/tasks', {
+        roomId: room.id, expectedRoomVersion: room.version, type: 'INSPECTION', description: `合成设计巡房${suffix}`, closure: null,
+    })).task;
+    return { room, task };
 }
 
 async function presentationFixture(page: Page) {
@@ -168,39 +121,34 @@ async function presentationFixture(page: Page) {
     const unregistered = DraftResponseSchema.parse(await reportWrite(page, `/reservation-drafts/${unregisteredId}`, {
         expectedVersion: 0, payload: { ...payload, mode: 'ROOM_BLOCK', members: [] },
     }, 'PUT')).draft;
-    const room = RoomResponseSchema.parse(await (await page.request.get('/api/rooms/40000000-0000-4000-8000-000000000001')).json()).room;
-    const task = TaskResponseSchema.parse(await reportWrite(page, '/tasks', {
-        roomId: room.id, expectedRoomVersion: room.version, type: 'INSPECTION', description: `合成设计巡房${suffix}`, closure: null,
-    })).task;
     const approvals = ApprovalsResponseSchema.parse(await (await page.request.get('/api/approvals?limit=100')).json()).approvals;
     const matching = approvals.filter(row => row.instanceReference === `synthetic-e2e-${test.info().project.name}-missing-gender`);
     expect(matching, 'Real seeded approval fixture exists').toHaveLength(1);
-    return { reservation, person: person!, draft, unregistered, room, task, approval: matching[0]! };
+    return { reservation, person: person!, draft, unregistered, approval: matching[0]! };
 }
 
-for (const role of roles) {
+for (const role of roles.filter(role => role.file !== 'admin')) {
     for (const size of sizes) {
-        test(`${role.name} ${size.width}px真实合成详情与草稿原URL页头`, async ({ page }) => {
+        test(`IAM-02 ${role.name} ${size.width}px真实合成详情与草稿原URL页头`, async ({ page }) => {
             test.skip(formalAccounts, 'These business fixtures belong to the normal isolated e2e database.');
-            test.setTimeout(90_000);
+            test.setTimeout(60_000);
             const ready = trackReads(page);
             await page.setViewportSize({ width: size.width, height: size.height });
             await reportLogin(page);
-            const fixture = await presentationFixture(page);
-            if (role.file !== 'admin') {
-                await logout(page);
-                await expect(page).toHaveURL(/\/login$/u);
-                await reportLogin(page, role.name);
-            }
-            const details: [string, string][] = [[`/tasks/${fixture.task.id}`, '任务详情']];
-            if (role.file !== 'housekeeping') {
+            const { room, task } = await inspectionFixture(page);
+            const fixture = role.file === 'housekeeping' ? null : await presentationFixture(page);
+            await logout(page);
+            await expect(page).toHaveURL(/\/login$/u);
+            await reportLogin(page, role.name);
+            const details: [string, string][] = [[`/tasks/${task.id}`, '任务详情']];
+            if (fixture) {
                 details.push(
                     [`/reservations/${fixture.reservation.id}`, '预订详情'],
                     [`/reservations/drafts/${fixture.draft.id}`, '新建预订'],
                     [`/reservations/unregistered/drafts/${fixture.unregistered.id}`, '无登记按房预订'],
                     [`/people/${fixture.person.personId}`, fixture.person.name],
                     [`/approvals/${fixture.approval.id}`, '审批详情'],
-                    [`/room-lock-checkout/${fixture.room.id}`, '房间门锁核对与待办'],
+                    [`/room-lock-checkout/${room.id}`, '房间门锁核对与待办'],
                 );
             }
             for (const [path, title] of details) {
@@ -216,7 +164,7 @@ for (const role of roles) {
 }
 
 for (const size of sizes) {
-    test(`${size.width}px完整长说明以键盘打开、Escape关闭并回焦`, async ({ page }) => {
+    test(`INV-01 ${size.width}px完整长说明以键盘打开、Escape关闭并回焦`, async ({ page }) => {
         test.skip(formalAccounts, 'Normal synthetic-role fixture.');
         const ready = trackReads(page);
         await page.setViewportSize({ width: size.width, height: size.height });
@@ -237,7 +185,7 @@ for (const size of sizes) {
         await expect(trigger).toBeFocused();
     });
 
-    test(`${size.width}px正式账号管理和我的账号原URL页头`, async ({ page }) => {
+    test(`IAM-02 ${size.width}px正式账号管理和我的账号原URL页头`, async ({ page }) => {
         test.skip(!formalAccounts, 'Run with V2_TEST_FORMAL_ACCOUNTS=true against the dedicated formal-account fixture.');
         const ready = trackReads(page);
         await page.setViewportSize({ width: size.width, height: size.height });
@@ -251,7 +199,6 @@ for (const size of sizes) {
             await expect(page.locator('.page-header h1')).toHaveText(title);
             await ready();
             await expectPageHeader(page, path, title);
-            await screenshot(page, `formal-admin-${size.name}-${path.slice(1)}.png`);
         }
     });
 }

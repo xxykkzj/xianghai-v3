@@ -117,6 +117,9 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   const detail=async()=>ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval;
   expect(approval.reservation).toBeNull();
   expect(approval.progress).toEqual({registered:0,total:2,remaining:2});
+  const counts=()=>app.runtime.db.selectFrom('approval_inbox').select(['effective_total','registered_count'])
+   .where('id','=',approval.id).executeTakeFirstOrThrow();
+  expect(await counts()).toEqual({effective_total:2,registered_count:0});
   expect(approval.needsAttention).toBe(true);
   expect(approval.allowedActions).toContain('REGISTER');
   expect(approval.registration).toMatchObject({recipientName:'合成代提人',arrivalOn:'2026-10-03',departureOn:'2026-10-05',expiresOn:'2026-10-04'});
@@ -131,6 +134,14 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   expect((await write('/card-batches',input,front,'POST',key)).json()).toEqual(first.json());
   expect((await detail()).progress).toEqual({registered:1,total:2,remaining:1});
   expect((await detail()).needsAttention).toBe(true);
+  expect(await counts()).toEqual({effective_total:2,registered_count:1});
+  for (const headcount of [null,2,1]) {
+   await app.runtime.db.updateTable('card_batch').set({headcount}).where('id','=',batch.id).execute();
+   expect(await counts()).toEqual({effective_total:2,registered_count:headcount});
+   const updated=await detail();
+   expect(updated.progress?.remaining).toBe(headcount===null?null:2-headcount);
+   expect(updated.needsAttention).toBe(headcount===null||headcount<2);
+  }
   const audit=await app.runtime.db.selectFrom('audit_event').select('before_after').where('entity_id','=',batch.id).executeTakeFirstOrThrow();
   expect(audit.before_after).toMatchObject({after:{approvalInboxId:approval.id}});
   expect((await write('/card-batches/'+batch.id+'/returns',{count:2,expectedReturnedCount:0})).statusCode).toBe(200);
@@ -149,7 +160,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   expect(ledger.items).toHaveLength(3);
   for(const item of ledger.items)expect(item).toMatchObject({approvalInboxId:approval.id,approvalRevoked:item.id!==batch.id,returnedCount:item.id===batch.id?2:0});
  });
- it('R04-5 backfill queues a fresh instance check for a historical order and flags its outstanding cards',async()=>{
+ it('APR-08 APR-07 backfill queues a fresh instance check for a historical order and flags its outstanding cards',async()=>{
   const {form,approval}=await fixture(false);
   const reservation=await attachLegacyReservation(approval.id);
   const recipientName='合成补拉'+randomUUID().slice(0,8);
@@ -182,7 +193,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   const ledger=CardBatchListSchema.parse((await read('/card-batches?status=all&q='+encodeURIComponent(recipientName))).json());
   expect(ledger.items).toEqual([expect.objectContaining({id:batch.id,approvalRevoked:true})]);
  });
- it('R04-6 detail and list count the current corrected draft or historical normalized roster',async()=>{
+ it('LED-08 detail and list count the current corrected draft or historical normalized roster',async()=>{
   const {approval,event}=await fixture(false);
   const correctable=await draft(approval),payload=fixedPayload(correctable);
   payload.rows.pop();
@@ -220,7 +231,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   await processApprovalInbox(app.runtime,approval.id);
   expect(ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval.progress).toEqual({total:2,registered:1,remaining:1});
  });
- it('R05-1 结单和撤销同步更新待处理、分页总数和审计，保留实际登记进度',async()=>{
+ it('LED-08 结单和撤销同步更新待处理、分页总数和审计，保留实际登记进度',async()=>{
   const {approval}=await fixture(),url='/approvals/'+approval.id+'/closure';
   const page=async(query:string)=>ApprovalsResponseSchema.parse((await read('/approvals?'+query)).json());
   const before=await page('needsAttention=true&limit=1');
@@ -252,7 +263,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   expect(await app.runtime.db.selectFrom('audit_event').select('id').where('entity_id','=',approval.id)
    .where('action','=','approval.reopened').execute()).toHaveLength(1);
  });
- it('R05-1 已建单审批可以无备注结单，保留订单关联',async()=>{
+ it('LED-08 已建单审批可以无备注结单，保留订单关联',async()=>{
   const {approval}=await fixture(false),reservation=await attachLegacyReservation(approval.id);
   const result=await write('/approvals/'+approval.id+'/closure',{expectedVersion:approval.version,closed:true});
   expect(result.statusCode,result.body).toBe(200);
@@ -261,24 +272,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
    allowedActions:expect.arrayContaining(['OPEN_RESERVATION','REOPEN']),
   });
  });
- it('R05-2 登记和批次人数变更同步汇总，未知人数不按零计算',async()=>{
-  const {approval}=await fixture(false);
-  const counts=()=>app.runtime.db.selectFrom('approval_inbox').select(['effective_total','registered_count'])
-   .where('id','=',approval.id).executeTakeFirstOrThrow();
-  expect(await counts()).toEqual({effective_total:2,registered_count:0});
-  const result=await write('/card-batches',{recipientName:'合成计数',approvalInboxId:approval.id,headcount:1,
-   cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'});
-  const {batch}=CardBatchResponseSchema.parse(result.json());
-  expect(await counts()).toEqual({effective_total:2,registered_count:1});
-  for (const headcount of [null,2,1]) {
-   await app.runtime.db.updateTable('card_batch').set({headcount}).where('id','=',batch.id).execute();
-   expect(await counts()).toEqual({effective_total:2,registered_count:headcount});
-   const detail=ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval;
-   expect(detail.progress?.remaining).toBe(headcount===null?null:2-headcount);
-   if(headcount!==null)expect(detail.needsAttention).toBe(headcount<2);
-  }
- });
- it('T41 分批登记人数留空时仍待处理，结单、撤销和补齐同步更新列表和首页计数',async()=>{
+ it('LED-08 分批登记人数留空时仍待处理，结单、撤销和补齐同步更新列表和首页计数',async()=>{
   const {approval}=await fixture(false);
   expect(approval.issues).toEqual([]);
   const input={recipientName:'合成分批登记',approvalInboxId:approval.id,cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'};
@@ -324,7 +318,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   expect(await detail()).toMatchObject({closedAt:null,needsAttention:false,progress:{total:2,registered:3,remaining:0}});
   await expectPending(false);
  });
- it('R05-2 一条坏修订不阻断其他回填，列表、计数和首页提醒均不解密',async()=>{
+ it('LED-08 一条坏修订不阻断其他回填，列表、计数和首页提醒均不解密',async()=>{
   const bad=(await fixture(false)).approval,good=(await fixture(false)).approval,db=app.runtime.db;
   const inbox=await db.selectFrom('approval_inbox').selectAll().where('id','=',bad.id).executeTakeFirstOrThrow();
   const original=await db.selectFrom('approval_payload_revision').selectAll()
@@ -353,7 +347,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
    expect(decrypt).not.toHaveBeenCalled();
   } finally {decrypt.mockRestore();}
  });
- it('R04-7 pending and non-pending pages agree with registration progress and parsing issues',async()=>{
+ it('LED-08 pending and non-pending pages agree with registration progress and parsing issues',async()=>{
   const pending=await fixture(false),complete=await fixture(false),problem=await fixture(),revoked=await fixture(false),waiting=await fixture(false);
   for(const {approval} of [complete,problem]){
    const registered=await write('/card-batches',{recipientName:'合成筛选',approvalInboxId:approval.id,headcount:2,cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'});

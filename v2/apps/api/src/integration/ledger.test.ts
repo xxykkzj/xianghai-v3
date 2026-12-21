@@ -195,19 +195,6 @@ function versions(...rooms: Awaited<ReturnType<typeof create>>['rooms']) {
   return Object.fromEntries(rooms.map(room => [room.stayId!, room.stayVersion!]));
 }
 
-it('LED-04 已收数变更后拒绝旧请求，即便仍有足够余量', async () => {
-  const batch = await create(input(await room()));
-  const path = '/' + batch.id + '/returns';
-  const stale = { count: 1, expectedReturnedCount: batch.returnedCount };
-  expect((await write(stale, path)).statusCode).toBe(200);
-  for (const body of [stale, { ...stale, confirmDeparture: true, expectedStayVersions: versions(...batch.rooms) }]) {
-    const denied = await write(body, path);
-    expect(denied.statusCode).toBe(409);
-    expect(denied.json()).toMatchObject({ code: 'LEDGER_RETURN_STALE', message: '情况已变化，请刷新后重新确认' });
-  }
-  expect((await list({ q: batch.recipientName })).items[0]).toMatchObject({ returnedCount: 1, rooms: [{ canDepart: true }] });
-});
-
 it('LED-04 一段住宿版本已变化，整批不收卡、不离店、不建清扫', async () => {
   const batch = await create(input(await room(), await room()));
   const payload = { count: 1, expectedReturnedCount: 0, confirmDeparture: true,
@@ -223,11 +210,19 @@ it('LED-04 一段住宿版本已变化，整批不收卡、不离店、不建清
   expect(await db.selectFrom('task').select('id').where('room_id', 'in', batch.rooms.map(room => room.roomId)).execute()).toEqual([]);
 });
 
-it('LED-04 分次收回并发不超量，收齐不自动注销、退房或清扫', async () => {
+it('LED-04 分次收回拒绝旧版本且并发不超量，收齐不自动注销、退房或清扫', async () => {
   const batch = await create(input(await room()));
   const path = '/' + batch.id + '/returns', key = randomUUID();
-  const first = await write({ count: 1, expectedReturnedCount: 0 }, path, key);
+  const stale = { count: 1, expectedReturnedCount: batch.returnedCount };
+  const first = await write(stale, path, key);
+  expect(first.statusCode).toBe(200);
   expect(first.json()).toMatchObject({ batch: { returnedCount: 1, markedDisabledInLock: false } });
+  for (const body of [stale, { ...stale, confirmDeparture: true, expectedStayVersions: versions(...batch.rooms) }]) {
+    const denied = await write(body, path);
+    expect(denied.statusCode).toBe(409);
+    expect(denied.json()).toMatchObject({ code: 'LEDGER_RETURN_STALE', message: '情况已变化，请刷新后重新确认' });
+  }
+  expect((await list({ q: batch.recipientName })).items[0]).toMatchObject({ returnedCount: 1, rooms: [{ canDepart: true }] });
   const results = await Promise.all([write({ count: 2, expectedReturnedCount: 1 },path), write({ count: 2, expectedReturnedCount: 1 },path,randomUUID(),admin)]);
   expect(results.map(r => r.statusCode).sort()).toEqual([200,409]);
   expect((await write({ count: 1, expectedReturnedCount: 0 }, path, key)).json()).toEqual(first.json());
@@ -646,7 +641,7 @@ it('KEY-02 逐卡登记也拒绝其他批次未收完的卡面号', async () => 
 });
 
 
-it.each(['seal-first', 'confirm-first'] as const)('T11 台账确认回执恢复顺序 %s', async order => {
+it.each(['seal-first', 'confirm-first'] as const)('INV-G LED-04 台账确认回执恢复顺序 %s', async order => {
   const target = await room();
   await create({ ...input(target), registerOnly: true });
   const data = input(target), key = randomUUID();

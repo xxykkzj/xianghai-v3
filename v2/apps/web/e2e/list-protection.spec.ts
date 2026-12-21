@@ -26,7 +26,7 @@ async function listFixture(page: Page) {
 }
 const notificationRow = (page: Page, id: string) => page.locator(`[data-notification-id="${id}"]`);
 
-test('NTF-02 切换投递详情读取失败后不保留上一条的可重试上下文', async ({ page }) => {
+test('NTF-02 切换、重读失败和迟到回包都不能复用旧投递详情', async ({ page }) => {
   await reportLogin(page);
   const { first, second } = await listFixture(page);
   await page.route(`**/api/notifications/${firstId}`, route => route.fulfill({ json: { notification: first } }));
@@ -48,11 +48,7 @@ test('NTF-02 切换投递详情读取失败后不保留上一条的可重试上�
   await expect(page.getByTestId('notification-detail')).not.toContainText('合成通知甲');
   await expect(page.getByRole('button', { name: '重试明确失败的接收人', exact: true })).toBeEnabled();
   expect(retries).toEqual([]);
-});
 
-test('NTF-02 上一条迟到读取不能覆盖新投递记录，失败后仍清除详情', async ({ page }) => {
-  await reportLogin(page);
-  const { first, second } = await listFixture(page);
   let release = () => {}, entered = () => {}, finished = () => {};
   const gate = new Promise<void>(resolve => { release = resolve; });
   const arrived = new Promise<void>(resolve => { entered = resolve; });
@@ -63,8 +59,7 @@ test('NTF-02 上一条迟到读取不能覆盖新投递记录，失败后仍清�
     catch { /* Superseding the read aborts its original browser request. */ }
     finally { finished(); }
   });
-  await page.route(`**/api/notifications/${secondId}`, route => route.fulfill({ json: { notification: second } }));
-  await page.goto('/notifications');
+
   try {
     await notificationRow(page, firstId).getByRole('button', { name: '查看投递记录', exact: true }).click();
     await arrived;
@@ -77,6 +72,7 @@ test('NTF-02 上一条迟到读取不能覆盖新投递记录，失败后仍清�
     await expect(page.getByRole('alert')).toContainText('CONNECTION_INTERRUPTED');
     await expect(page.getByTestId('notification-detail')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '重试明确失败的接收人', exact: true })).toHaveCount(0);
+    expect(retries).toEqual([]);
   } finally { release(); }
 });
 

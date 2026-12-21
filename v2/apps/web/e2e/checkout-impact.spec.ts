@@ -28,7 +28,7 @@ async function complete(f:Awaited<ReturnType<typeof futureCardFixture>>){
  expect((await riskLatest(f.staff,f.futureId)).stays[0]?.status).toBe('RESERVED');
 }
 
-test('KEY-09 R1：离店明确未来预约卡影响，同数量卡变更拒旧确认并重新确认后才整房注销',async({page,browser},info)=>{
+test('KEY-09：离店明确未来预约卡影响，同数量卡变更拒旧确认并重新确认后才整房注销',async({page,browser})=>{
  await reportLogin(page);const f=await futureCardFixture(page,browser),front=f.staff,errors:string[]=[];front.on('pageerror',e=>errors.push(e.message));
  try{
   await test.step('没有影响确认时真实接口拒绝且实际住宿保留',async()=>{
@@ -52,28 +52,28 @@ test('KEY-09 R1：离店明确未来预约卡影响，同数量卡变更拒旧�
    expect((await riskLatest(front,f.order.id)).stays[0]?.status).toBe('IN_HOUSE');expect((await riskCards(front,f.futureId))[0]?.state).toBe('LOST');
   });
   await test.step('360px明确重看并确认最新影响后真实执行',async()=>{
-   await front.setViewportSize({width:360,height:780});expect(await front.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))).toEqual({width:360,scroll:360});await front.screenshot({path:'.runtime/m8-r1-web/departure-impact-'+info.project.name+'.png',fullPage:true});
+   await front.setViewportSize({width:360,height:780});expect(await front.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))).toEqual({width:360,scroll:360});
    await front.getByRole('checkbox',{name:'确认'+f.roomLabel+'离店后整房门锁退房',exact:true}).check();const submitted=front.waitForResponse(r=>r.url().endsWith('/stays/check-out')&&r.request().method()==='POST');await front.getByRole('button',{name:'确认办理退房',exact:true}).click();const response=await submitted;expect(response.status()).toBe(200);expect(response.request().postDataJSON().deviceCheckouts[0].impactConfirmation.snapshot).not.toBe(snapshot);
    await complete(f);expect(errors).toEqual([]);expect(await front.evaluate(()=>JSON.stringify({...sessionStorage,...localStorage}))).not.toMatch(/impactConfirmation|otherStayCardCount|SYNTH-FUTURE/);
   });
  }finally{await f.close();}
 });
 
-test('KEY-09 R1：保留待办后整房面板仍显示未来预约卡并把影响确认带入排队',async({page,browser},info)=>{
+test('KEY-09：保留待办后整房面板仍显示未来预约卡并把影响确认带入排队',async({page,browser})=>{
  await reportLogin(page);const f=await futureCardFixture(page,browser),front=f.staff;
  try{
   await reportWrite(front,'/reservations/'+f.order.id+'/stays/check-out',f.departure);
   const ready=front.waitForResponse(r=>r.url().endsWith('/lock-checkout-preview'));await front.goto('/room-lock-checkout/'+f.room.id);const preview=RoomCheckoutPreviewSchema.parse(await(await ready).json());expect(preview.impact).toMatchObject({otherStayCardCount:1,unboundCardCount:0});
   await expect(front.getByTestId('room-checkout-impact')).toContainText('本房还有 1 张其他住宿已做好的卡');await front.getByRole('button',{name:'为此待办选择桌位',exact:true}).click();await front.getByLabel('整房退房桌位',{exact:true}).selectOption(f.desk.id);
   const send=front.getByRole('button',{name:'提交设备整房退房',exact:true});await expect(send).toBeDisabled();
-  await front.setViewportSize({width:360,height:780});expect(await front.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))).toEqual({width:360,scroll:360});await front.screenshot({path:'.runtime/m8-r1-web/room-impact-'+info.project.name+'.png',fullPage:true});
+  await front.setViewportSize({width:360,height:780});expect(await front.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))).toEqual({width:360,scroll:360});
   await front.getByRole('checkbox',{name:'已核对房间无人在住及选定桌位，确认提交一次整房门锁退房',exact:true}).check();const submitted=front.waitForResponse(r=>r.url().endsWith('/dispatch')&&r.request().method()==='POST');await send.click();const response=await submitted;
   expect(response.status()).toBe(200);expect(response.request().postDataJSON()).toMatchObject({impactConfirmation:{snapshot:preview.impact.snapshot,confirmed:true}});await complete(f);
  }finally{await f.close();}
 });
 
 
-test('KEY-09 R1：领取前影响变化取消旧命令，重新预览确认后新建待办而不复活旧命令',async({page,browser})=>{
+test('KEY-09：领取前影响变化取消旧命令，重新预览确认后新建待办而不复活旧命令',async({page,browser})=>{
  await reportLogin(page);const f=await futureCardFixture(page,browser),front=f.staff;
  try{
   await reportWrite(front,'/reservations/'+f.order.id+'/stays/check-out',f.departure);await front.goto('/room-lock-checkout/'+f.room.id);

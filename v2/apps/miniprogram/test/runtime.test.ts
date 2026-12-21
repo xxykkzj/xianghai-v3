@@ -48,7 +48,7 @@ describe('HK-03 STAY-09 native confirmation and operation recovery',()=>{
   };
   const openTask = (api: MiniClient, accept: (value: unknown) => void) =>
     new NativeOperation(api, 'task', key => taskPath + '/operations/' + key, receiptSchema, accept, () => {}, completePath);
-  it.each(['receipt', 'replay'] as const)('T11 checks the original completion key first and resolves through %s', async route => {
+  it.each(['receipt', 'replay'] as const)('HK-03 INV-G checks the original completion key first and resolves through %s', async route => {
     const p = platform(), api = new MiniClient(p.adapter, 'https://synthetic.example.test');
     const op = openTask(api, () => {});
     p.adapter.http = input => {
@@ -73,7 +73,7 @@ describe('HK-03 STAY-09 native confirmation and operation recovery',()=>{
     expect(restored.blocked).toBe(false);
     expect(p.values.size).toBe(0);
   });
-  it('T11 seals a legacy completion with no receipt and releases the local key', async () => {
+  it('HK-03 INV-G seals a legacy completion with no receipt and releases the local key', async () => {
     const p = platform(), api = new MiniClient(p.adapter, 'https://synthetic.example.test');
     const key = '00000000-0000-4000-8000-000000000001';
     p.values.set('task', key);

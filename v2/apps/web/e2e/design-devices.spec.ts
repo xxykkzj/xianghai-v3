@@ -1,5 +1,3 @@
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { commandFixture, createIssueFromUI, written } from './command-fixtures.js';
 import { reportLogin } from './helpers/reports.js';
@@ -34,16 +32,10 @@ async function expectDeviceHeader(page: Page, url: string, title: string) {
     return { path: new URL(url).pathname, title, titleOffset, ...widths };
 }
 
-async function screenshot(page: Page, filename: string) {
-    const directory = process.env['HMS026_SCREENSHOT_DIR'];
-    if (!directory || test.info().project.name !== 'chromium') return;
-    await mkdir(directory, { recursive: true });
-    await page.screenshot({ path: join(directory, filename), fullPage: true, animations: 'disabled' });
-}
 
-test('真实设备制卡页在1440/390px的原URL、成功业务状态与页头几何', async ({ page, browser }) => {
+test('KEY-04 真实设备制卡页在1440/390px的原URL、成功业务状态与页头几何', async ({ page, browser }) => {
     test.skip(process.env['V2_TEST_FORMAL_ACCOUNTS'] === 'true', 'Device fixtures use the normal isolated synthetic-role database.');
-    test.setTimeout(90_000);
+    test.setTimeout(60_000);
     await reportLogin(page);
     const fixture = await commandFixture(page, browser);
     const front = fixture.staff;
@@ -72,7 +64,6 @@ test('真实设备制卡页在1440/390px的原URL、成功业务状态与页头�
                 await expect(front.getByTestId('physical-card-0')).toContainText('已登记到住宿');
                 await expect(front.getByTestId('device-command-result')).toContainText('已应用到住宿房卡记录');
                 measurements.push(await expectDeviceHeader(front, commandUrl, '设备操作结果'));
-                await screenshot(front, `front-${size.name}-device-command.png`);
             });
         }
         expect(errors).toEqual([]);

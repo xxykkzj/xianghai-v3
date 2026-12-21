@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {ApprovalMappingResponseSchema,ApprovalMappingsResponseSchema} from '@hms/contracts';
 import {reportLogin,reportWrite} from './helpers/reports.js';
-test('审批设置显示连接失败原因，刷新后显示最近事件的北京时间', async ({ page }) => {
+test('APR-08 审批设置显示连接失败原因，刷新后显示最近事件的北京时间', async ({ page }) => {
  await reportLogin(page);
  let connected = false;
  await page.route('**/api/approval-stream-status', route => route.fulfill({ json: {

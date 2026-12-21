@@ -1,10 +1,8 @@
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   ApprovalsResponseSchema, BlacklistMutationResponseSchema, BuildingResponseSchema,
   DraftResponseSchema, FloorResponseSchema, KeyCardsResponseSchema,
-  NotificationsResponseSchema, PersonWriteResponseSchema, PrintedCardNumberSchema, ReservationResponseSchema,
+  NotificationsResponseSchema, PersonWriteResponseSchema, PrintedCardNumberSchema, ReservationResponseSchema, ReservationsResponseSchema,
   RoomResponseSchema, RoomTypeResponseSchema, StaffListResponseSchema,
   StayOperationResponseSchema, TaskPageSchema, TaskResponseSchema, auditPageSchema,
 } from '@hms/contracts';
@@ -91,15 +89,7 @@ async function prepareLists(page: Page) {
   expect(TaskPageSchema.parse(await (await page.request.get('/api/tasks')).json()).tasks.length).toBeGreaterThanOrEqual(15);
   expect(ApprovalsResponseSchema.parse(await (await page.request.get('/api/approvals?limit=100')).json()).approvals.length).toBeGreaterThanOrEqual(15);
   expect(NotificationsResponseSchema.parse(await (await page.request.get('/api/notifications?limit=100')).json()).notifications.length).toBeGreaterThanOrEqual(15);
-  return { personId, stayId: stay.id };
-}
-
-async function screenshot(page: Page, name: string) {
-  const directory = process.env['HMS029_SCREENSHOT_DIR'];
-  if (!directory || test.info().project.name !== 'chromium') return;
-  await mkdir(directory, { recursive: true });
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: join(directory, `${name}.png`), fullPage: true, animations: 'disabled' });
+  return { personId, stayId: stay.id, ordinaryIds: reservations.slice(0, 13).map(row => row.id) };
 }
 
 async function checkTable(page: Page, path: string, mobile: boolean, minimum: number) {
@@ -126,15 +116,6 @@ async function checkTable(page: Page, path: string, mobile: boolean, minimum: nu
     expect(await page.evaluate(() => scrollY), `${path}: initial viewport, without scrolling`).toBe(0);
     const fifteenth = await rows.nth(14).boundingBox();
     expect(fifteenth, `${path}: fifteenth actual row`).not.toBeNull();
-    const measurements = await rows.nth(14).evaluate(row => Array.from(row.querySelectorAll('td, .cell, .data-table-value, button, .status-badge, .el-checkbox')).map(element => {
-      const box = element.getBoundingClientRect(), style = getComputedStyle(element);
-      return { tag: element.tagName, className: element.className, x: box.x, y: box.y, height: box.height,
-        display: style.display, lineHeight: style.lineHeight, paddingTop: style.paddingTop, paddingBottom: style.paddingBottom,
-        marginTop: style.marginTop, marginBottom: style.marginBottom, verticalAlign: style.verticalAlign };
-    }));
-    await test.info().attach(`geometry-${path.split('/')[1]!.split('?')[0]}-${test.info().attachments.length}`, {
-      body: Buffer.from(JSON.stringify({ path: path.split('?')[0], fifteenth, measurements }, null, 2)), contentType: 'application/json',
-    });
     expect.soft(fifteenth!.y + fifteenth!.height, `${path}: 15 rows in 900px desktop viewport`).toBeLessThanOrEqual(900);
     await expectTableHeaderContrast(table);
   } else {
@@ -164,11 +145,22 @@ async function checkTable(page: Page, path: string, mobile: boolean, minimum: nu
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path}: no viewport overflow`).toBe(true);
 }
 
-test('九列表实际15行首屏、手机三字段单列与三岗位浏览器截图', async ({ page }) => {
-  test.setTimeout(240_000);
+let fixture: Awaited<ReturnType<typeof prepareLists>>;
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(60_000);
+  const page = await browser.newPage();
+  try {
+    await reportLogin(page);
+    fixture = await prepareLists(page);
+  } finally {
+    await page.close();
+  }
+});
+
+test('IAM-02 PPL-01 三岗位九列表首屏、手机展开与脱敏搜索', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await reportLogin(page);
-  const fixture = await prepareLists(page);
   const liveStaff = StaffListResponseSchema.parse(await (await page.request.get('/api/staff')).json());
   const layoutStaff = StaffListResponseSchema.parse({ staff: Array.from({ length: 15 }, (_, index) => ({
     id: index < liveStaff.staff.length ? liveStaff.staff[index]!.id : `synthetic-layout-staff-${index}`,
@@ -177,12 +169,9 @@ test('九列表实际15行首屏、手机三字段单列与三岗位浏览器截
   })) });
   let layoutWrites = 0;
   const staffRoute = '**/api/staff';
-  const adminPages = ['/reservations', '/people', '/blacklists', '/approvals', '/notifications',
-    '/staff', `/key-cards?stay=${fixture.stayId}`, '/tasks', `/audit/person/${fixture.personId}`];
-  const frontPages = ['/reservations', '/people', '/approvals', `/key-cards?stay=${fixture.stayId}`, '/tasks'];
   for (const role of [
-    { name: '合成管理员', slug: 'admin', pages: adminPages },
-    { name: '合成前台', slug: 'front', pages: frontPages },
+    { name: '合成管理员', slug: 'admin', pages: ['/blacklists', '/notifications', '/staff', `/audit/person/${fixture.personId}`] },
+    { name: '合成前台', slug: 'front', pages: ['/reservations', '/people', '/approvals', `/key-cards?stay=${fixture.stayId}`] },
     { name: '合成保洁', slug: 'housekeeping', pages: ['/tasks'] },
   ]) {
     if (role.slug !== 'admin') { await logout(page); await reportLogin(page, role.name); }
@@ -194,7 +183,6 @@ test('九列表实际15行首屏、手机三字段单列与三岗位浏览器截
           await route.fulfill({ json: layoutStaff });
         });
         await checkTable(page, path, size.name === 'mobile', 15);
-        await screenshot(page, `${role.slug}-${size.name}-${path.split('/')[1]!.split('?')[0]}`);
         if (path === '/people') {
           await page.getByLabel('搜索姓名或联系电话', { exact: true }).fill('13900001111');
           await page.getByRole('button', { name: '查询客档', exact: true }).click();
@@ -209,4 +197,135 @@ test('九列表实际15行首屏、手机三字段单列与三岗位浏览器截
       });
     }
   }
+});
+
+const warning = '来源审批已撤销或终止 · 请核对';
+type ReservationRow = ReturnType<typeof ReservationsResponseSchema.parse>['reservations'][number];
+
+async function readReservations(page: Page) {
+  const rows: ReservationRow[] = [];
+  let after: string | null = null;
+  do {
+    const response = await page.request.get(`/api/reservations${after ? `?after=${encodeURIComponent(after)}` : ''}`);
+    expect(response.ok()).toBe(true);
+    const result = ReservationsResponseSchema.parse(await response.json());
+    rows.push(...result.reservations);
+    after = result.nextCursor;
+  } while (after);
+  return rows;
+}
+
+async function prepareRows(page: Page) {
+  const existing = await readReservations(page);
+  const revoked = ['chromium', 'msedge'].map(browser => {
+    const matches = existing.filter(row => row.approval?.instanceReference === `synthetic-e2e-${browser}-revoked`);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]!.approval?.sourceState).toBe('REVOKED');
+    expect(matches[0]!.status).toBe('ACTIVE');
+    return matches[0]!;
+  });
+  const { ordinaryIds } = fixture;
+  const selectedIds = [revoked[0]!.id, ordinaryIds[0]!, revoked[1]!.id, ...ordinaryIds.slice(1)];
+  const reservations = selectedIds.map(id => {
+    const matches = existing.filter(row => row.id === id);
+    expect(matches).toHaveLength(1);
+    return matches[0]!;
+  });
+  const layout = ReservationsResponseSchema.parse({ reservations, nextCursor: null });
+  expect(layout.reservations).toHaveLength(15);
+  expect(new Set(layout.reservations.map(row => row.id)).size).toBe(15);
+  await page.route('**/api/reservations', async route => {
+    if (route.request().method() !== 'GET') { await route.continue(); return; }
+    await route.fulfill({ status: 200, json: layout });
+  });
+  return revoked;
+}
+
+async function expectTextFitsCell(text: Locator) {
+  await expect(text).toHaveText(warning);
+  await expect(text).toBeVisible();
+  const measurements = await text.evaluate(element => {
+    const cell = element.closest('td');
+    if (!cell) throw new Error('Warning must belong to a real table cell');
+    const textRects: { left: number; top: number; right: number; bottom: number }[] = [];
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) {
+        if (rect.width > 0 && rect.height > 0) textRects.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+      }
+      node = walker.nextNode();
+    }
+    const bounds: { left: number; top: number; right: number; bottom: number; clipX: boolean; clipY: boolean }[] = [];
+    for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
+      const rect = ancestor.getBoundingClientRect();
+      const style = getComputedStyle(ancestor);
+      bounds.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+        clipX: ancestor === element || ancestor === cell || /hidden|clip|scroll|auto/.test(style.overflowX),
+        clipY: ancestor === element || ancestor === cell || /hidden|clip|scroll|auto/.test(style.overflowY) });
+      if (ancestor === cell) break;
+    }
+    return { textRects, bounds };
+  });
+  expect(measurements.textRects.length).toBeGreaterThan(0);
+  for (const rect of measurements.textRects) {
+    for (const bound of measurements.bounds) {
+      if (bound.clipX) {
+        expect(rect.left).toBeGreaterThanOrEqual(bound.left - 1);
+        expect(rect.right).toBeLessThanOrEqual(bound.right + 1);
+      }
+      if (bound.clipY) {
+        expect(rect.top).toBeGreaterThanOrEqual(bound.top - 1);
+        expect(rect.bottom).toBeLessThanOrEqual(bound.bottom + 1);
+      }
+    }
+  }
+}
+
+test('APR-07：两条真实撤销来源完整可见，15行首屏及手机完整警告保留', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await reportLogin(page, '合成前台');
+  const revoked = await prepareRows(page);
+  await page.goto('/reservations');
+  const table = page.getByTestId('reservations-table');
+  const rows = table.getByTestId('reservation-row');
+  await expect(rows).toHaveCount(15);
+  await expect(table).toHaveAttribute('aria-busy', 'false');
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  for (const row of revoked) {
+    await expectTextFitsCell(table.locator(`[data-reservation-id="${row.id}"]`).getByText(warning, { exact: true }));
+  }
+  const fifteenth = await rows.nth(14).boundingBox();
+  expect(fifteenth).not.toBeNull();
+  expect(fifteenth!.y + fifteenth!.height, '15 actual records including two revoked warnings fit the 900px desktop viewport').toBeLessThanOrEqual(900);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const reservation of revoked) {
+    const row = page.locator(`[data-reservation-id="${reservation.id}"]`);
+    await expect(row.locator('td.data-table-primary .data-table-mobile-label')).toHaveText(['订单短号', '联系人或团队', '日期']);
+    for (const cell of await row.locator('td.data-table-secondary').all()) await expect(cell).toBeHidden();
+    const toggle = row.getByRole('button', { name: /^(?:展开|收起)$/u });
+    await toggle.focus();
+    await toggle.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const detailId = await toggle.getAttribute('aria-controls');
+    expect(detailId).not.toBeNull();
+    const detail = page.locator(`[id="${detailId}"]`);
+    await expect(detail).toBeVisible();
+    await expect(detail).toContainText(`完整订单号：${reservation.reference}`);
+    await expectTextFitsCell(detail.getByText(warning, { exact: true }));
+    await toggle.press('Escape');
+    await expect(detail).toBeHidden();
+    await expect(toggle).toBeFocused();
+    await expect(row.getByRole('link', { name: '查看订单 →', exact: true })).toHaveAttribute('href', `/reservations/${reservation.id}`);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const detail = ReservationResponseSchema.parse(await (await page.request.get(`/api/reservations/${revoked[0]!.id}`)).json()).reservation;
+  expect(detail.status).toBe('ACTIVE');
+  expect(detail.approval?.sourceState).toBe('REVOKED');
+  await page.goto(`/reservations/${detail.id}`);
+  await expect(page.getByTestId('reservation-approval')).toContainText('来源审批已撤销或终止');
 });

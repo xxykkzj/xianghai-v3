@@ -136,10 +136,28 @@ jobs:
       - run: pnpm test:e2e --project=chromium --output=test-results/formal-accounts accounts.spec.ts
         env: { V2_TEST_FORMAL_ACCOUNTS: 'true' }
       - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: playwright-report, path: v2/playwright-report }
+  shots:
+    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:shots')
+    permissions: { contents: read }
+    env: { V2_TEST_SHOTS: 'true' }
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: v2/package.json }
+      - uses: actions/setup-node@v4
+        with: { node-version-file: v2/.node-version, cache: pnpm, cache-dependency-path: v2/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e --project=shots --output=test-results/default
+      - run: pnpm test:e2e --project=shots --output=test-results/formal-accounts accounts.spec.ts
+        env: { V2_TEST_FORMAL_ACCOUNTS: 'true' }
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ui-shots
           path: v2/test-results/**/shots/*.png
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with: { name: playwright-report, path: v2/playwright-report }
+          if-no-files-found: error

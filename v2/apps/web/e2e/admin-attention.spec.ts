@@ -24,7 +24,7 @@ async function actualAttention(page: Page) {
     return state;
 }
 
-test('管理员真实审批/失败通知/缺失运行记录对应三条提醒，无伪总数', async ({ page }) => {
+test('APR-02 NTF-02 OPS-04 管理员三类提醒独立刷新，失败清除旧值并可恢复', async ({ page }) => {
     const reads: string[] = [];
     page.on('request', request => {
         const url = new URL(request.url());
@@ -41,13 +41,8 @@ test('管理员真实审批/失败通知/缺失运行记录对应三条提醒，
     await expect(attention.getByRole('link', { name: '运行状态有异常，查看运行与恢复', exact: true })).toHaveAttribute('href', '/operations');
     await expect(attention).not.toContainText(/共\s*\d|最新|今日.*\d/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-});
-
-for (const [index, field] of ['approvals', 'notifications', 'health'].entries()) {
-    test(`${field}重读丢响应清除旧提醒，其余真实异常继续显示`, async ({ page }) => {
-        await reportLogin(page);
-        const attention = page.getByTestId('admin-needs-attention');
-        await expect(attention.getByRole('link')).toHaveCount(3);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    for (const [index, field] of ['approvals', 'notifications', 'health'].entries()) {
         await page.route(`**${paths[index]}`, async route => {
             const response = await route.fetch();
             expect(response.ok()).toBe(true);
@@ -62,10 +57,10 @@ for (const [index, field] of ['approvals', 'notifications', 'health'].entries())
         await attention.getByRole('button', { name: '刷新提醒', exact: true }).click();
         await expect(attention.getByRole('link')).toHaveCount(3);
         await expect(failed.getByRole('alert')).toHaveCount(0);
-    });
-}
+    }
+});
 
-test('前台与保洁首页不读取管理员提醒；服务端拒绝受限读取', async ({ page }) => {
+test('IAM-02 前台与保洁首页不读取管理员提醒；服务端拒绝受限读取', async ({ page }) => {
     for (const role of ['合成前台', '合成保洁']) {
         const reads: string[] = [];
         const observe = (request: import('@playwright/test').Request) => {
@@ -85,7 +80,7 @@ test('前台与保洁首页不读取管理员提醒；服务端拒绝受限读�
     }
 });
 
-test('严格运维schema与恢复和投递失败判断（明确的读取渲染夹具）', async ({ page }) => {
+test('OPS-04 严格运维schema与恢复和投递失败判断（明确的读取渲染夹具）', async ({ page }) => {
     await reportLogin(page);
     const original = await actualAttention(page);
     const observedAt = new Date().toISOString();
@@ -118,7 +113,7 @@ test('严格运维schema与恢复和投递失败判断（明确的读取渲染�
     await expect(page.getByTestId('attention-health').getByRole('link')).toHaveCount(0);
 });
 
-test('旧管理员提醒迟到响应不能恢复到新前台身份', async ({ page }) => {
+test('IAM-04 旧管理员提醒迟到响应不能恢复到新前台身份', async ({ page }) => {
     await reportLogin(page);
     const attention = page.getByTestId('admin-needs-attention');
     await expect(attention.getByRole('link')).toHaveCount(3);

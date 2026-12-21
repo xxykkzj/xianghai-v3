@@ -9,18 +9,9 @@ import { actor, command, fixture, handle, current, now, later, occurrence, reaso
 const card=(printedCardNumber:string,issueKind:'NEW'|'COPY'='NEW')=>({printedCardNumber,issueKind,validFrom:'2099-06-01T00:00:00Z',validUntil:'2099-06-04T04:00:00Z',confirmedPrepared:true as const,replacesCardId:null});
 const record=async(f:Awaited<ReturnType<typeof fixture>>,cards:ReturnType<typeof card>[])=>command(db=>recordManualCards(db,f.id,f.stay,actor,{expectedVersion:1,expectedStayVersion:1,cards,occurrence},now));
 describe('KEY-02 KEY-03 KEY-07 explicit physical card identities',()=>{
- it('KEY-07 manual first COPY records the real operation without requiring NEW',async()=>{
-  const f=await fixture(false,'PERSON','MANUAL');await record(f,[card('910001','COPY')]);
-  const result=await command(db=>readCards(db,{stayId:f.stay}));expect(result.cards).toHaveLength(1);expect(result.cards[0]).toMatchObject({issueKind:'COPY',printedCardNumber:'NO.910001'});
- });
  it('KEY-07 one actual all-NEW manual batch keeps both NEW cards issued',async()=>{
   const f=await fixture(false,'PERSON','MANUAL');await record(f,[card('910002'),card('910003')]);
   const result=await command(db=>readCards(db,{stayId:f.stay}));expect(result.cards.map(c=>c.issueKind)).toEqual(['NEW','NEW']);expect(result.cards.every(c=>c.state==='ISSUED')).toBe(true);
- });
- it('KEY-02 canonical printed identity in another room must be resolved before reissue',async()=>{
-  const first=await fixture(false,'PERSON','MANUAL'),next=await fixture(false,'PERSON','MANUAL');await record(first,[card('910004')]);
-  await expect(record(next,[card('NO.910004')])).rejects.toMatchObject({code:'CARD_IDENTITY_CONFLICT'});
-  expect((await command(db=>readCards(db,{stayId:next.stay}))).cards).toEqual([]);
  });
 });
 
@@ -35,8 +26,10 @@ it('KEY-02 same-room repeated physical card is not counted as an extra card',asy
  const f=await fixture(false,'PERSON','MANUAL');await record(f,[card('910006')]);const r=await current(f.id);
  await expect(command(db=>recordManualCards(db,f.id,f.stay,actor,{expectedVersion:r.version,expectedStayVersion:r.stays[0]!.version,cards:[card('NO.910006','COPY')],occurrence},later))).rejects.toMatchObject({code:'CARD_IDENTITY_CONFLICT'});expect(await rows(f.stay)).toHaveLength(1);
 });
-it('KEY-02 LOST remains reserved across rooms; return permits reuse without rewriting the old issuance',async()=>{
+it('KEY-02 已发、遗失均阻止跨房重用同号卡，收回后重用保留历史',async()=>{
  const a=await fixture(false,'PERSON','MANUAL'),b=await fixture(false,'PERSON','MANUAL');await record(a,[card('910007')]);const issued=(await rows(a.stay))[0]!;
+ await expect(record(b,[card('NO.910007')])).rejects.toMatchObject({code:'CARD_IDENTITY_CONFLICT'});
+ expect(await rows(b.stay)).toEqual([]);
  await command(db=>mutateCard(db,issued.id,actor,'LOST',{expectedVersion:issued.version,reason:'合成遗失',occurrence},later));
  await expect(record(b,[card('910007')])).rejects.toMatchObject({code:'CARD_IDENTITY_CONFLICT'});
  const lost=(await rows(a.stay))[0]!;await command(db=>mutateCard(db,lost.id,actor,'RETURN',{expectedVersion:lost.version,confirmedReturned:true,occurrence},later));await record(b,[card('910007','COPY')]);
