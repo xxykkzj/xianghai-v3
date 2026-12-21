@@ -10,7 +10,7 @@ import { accountMenu } from './helpers/session.js';
 test.use({ timezoneId: 'Pacific/Honolulu' });
 const metrics: readonly [ReportDashboardMetric, string][] = [
   ['PEOPLE_CURRENT', '当前在住'], ['PEOPLE_PENDING_ARRIVAL', '待到'],
-  ['PEOPLE_PENDING_DEPARTURE', '应离未离'], ['PEOPLE_OVERDUE', '逾期'],
+  ['PEOPLE_PENDING_DEPARTURE', '应离未离'], ['PEOPLE_OVERDUE', '逾期未退住宿'],
   ['ROOMS_AVAILABLE', '可用房间'], ['ROOMS_NEEDS_CLEANING', '待清扫房间'],
 ];
 const homeSummary = (page: Page) => page.getByTestId('home-today-statistics').getByTestId('today-summary');
@@ -174,8 +174,8 @@ for (const width of [1440, 390]) {
     }
     expect(additionalReads).toBe(0);
     const unknown = summary.getByTestId('today-unknown-PEOPLE_CURRENT');
-    await expect(unknown).toContainText(`已知小计 ${current.knownValue}`);
-    await expect(unknown).toContainText(`未登记范围 ${current.unknownCount} 项`);
+    await expect(unknown).toContainText(`已登记 ${current.knownValue} 人`);
+    await expect(unknown).toContainText(`${current.unknownCount} 间按房登记，人数未登记`);
     const help = unknown.getByRole('button', { name: '当前在住说明', exact: true });
     await help.focus(); await page.keyboard.press('Enter'); await expect(help).toHaveAttribute('aria-expanded', 'true');
     const descriptionId = await help.getAttribute('aria-describedby'); expect(descriptionId).toBeTruthy();

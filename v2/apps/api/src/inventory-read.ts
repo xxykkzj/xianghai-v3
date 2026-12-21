@@ -59,11 +59,17 @@ export async function floorRooms(db: InventoryDatabase, facts: InventoryFactsSou
   const asOf = (await sql<{ at: Date }>`select clock_timestamp() as at`.execute(db)).rows[0]!.at;
   const floor = await db.selectFrom('floor').selectAll().where('id', '=', id).where('archived_at', 'is', null).executeTakeFirst();
   if (!floor) throw new ApiFailure(404, 'NOT_FOUND');
-  const rows = await db.selectFrom('room').selectAll().where('floor_id', '=', id).where('archived_at', 'is', null).orderBy('number').execute();
+  const rows = await db.selectFrom('room').leftJoin('room_type', 'room_type.id', 'room.room_type_id')
+    .selectAll('room').select('room_type.gender_policy as typeGender')
+    .where('room.floor_id', '=', id).where('room.archived_at', 'is', null).orderBy('room.number').execute();
   const ids = rows.map((row) => row.id);
   const [beds, closures, activities] = await Promise.all([
     ids.length ? db.selectFrom('bed').select(['room_id']).where('room_id', 'in', ids).where('active', '=', true).execute() : [], roomClosures(db, ids), facts(db, ids),
   ]);
-  const rooms = rows.map((row) => { const count = beds.filter((b) => b.room_id === row.id).length; return summary(row, count, mapState(row, count, closures.filter((c) => c.room_id === row.id), activities.get(row.id) ?? emptyActivity(), date, asOf)); });
+  const rooms = rows.map(row => {
+    const count = beds.filter(b => b.room_id === row.id).length;
+    const state = mapState(row, count, closures.filter(c => c.room_id === row.id), activities.get(row.id) ?? emptyActivity(), date, asOf);
+    return { ...summary(row, count, state), effectiveGenderPolicy: row.gender_policy ?? row.typeGender ?? 'ANY' };
+  });
   return { floor: await floorDto(db, floor), query: { floorId: id, businessDate: date }, generatedAt: new Date().toISOString(), rooms, totals: summarizeRoomStates(rooms) };
 }

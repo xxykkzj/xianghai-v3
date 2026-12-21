@@ -48,7 +48,7 @@ const RoomFields = {
   position: PositionSchema.nullable(), bedCount: z.number().int().min(0).max(100), state: RoomStateSchema,
 };
 /** Safe for HOUSEKEEPING: no guest, reservation, lock code or raw operational facts. */
-export const RoomSummarySchema = z.strictObject(RoomFields);
+export const RoomSummarySchema = z.strictObject({ ...RoomFields, effectiveGenderPolicy: GenderPolicySchema.optional() });
 export const BedSchema = z.strictObject({ id: IdSchema, label: NameSchema });
 export const ClosureSchema = z.strictObject({
   id: IdSchema, roomId: IdSchema, version: VersionSchema, during: DateRangeSchema, type: ClosureTypeSchema,
