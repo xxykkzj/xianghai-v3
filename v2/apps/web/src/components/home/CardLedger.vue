@@ -78,6 +78,7 @@ const selected = shallowRef<CardBatch | null>(null);
 const canRegisterOnly = ref(false);
 const allowManualFallback = ref(false);
 const roomClearanceRequired = ref(false);
+const returnNeedsReselection = ref(false);
 const formRevision = ref(0);
 let occupationAttempt = false;
 const drawerTitle = computed(() => mode.value === 'team' ? '登记团队房卡'
@@ -180,6 +181,7 @@ function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
   if (!operation.blocked.value) operation.failure.value = null;
   selected.value = batch ?? null;
   resetRoomOptions();
+  returnNeedsReselection.value = false;
   occupationAttempt = false;
   mode.value = action;
   ++formRevision.value;
@@ -235,6 +237,10 @@ async function save(write: LedgerWrite) {
 async function handleConflict(failure: RequestFailure | null) {
   if (failure?.kind !== 'rejected' || failure.httpStatus !== 409) return;
   if (mode.value === 'return' && selected.value) {
+    if (failure.code === 'LEDGER_RETURN_STALE' || failure.code === 'LEDGER_ROOMS_STALE') {
+      // 确认已读会清空失败回执，本次表单仍须人工重选。
+      returnNeedsReselection.value = true;
+    }
     const id = selected.value.id;
     const page = await refresh();
     if (mode.value !== 'return' || selected.value?.id !== id) return;
@@ -408,7 +414,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
           :disabled="writeBlocked" :can-register-only="canRegisterOnly" :allow-manual-fallback="allowManualFallback" @edited="resetRoomOptions"
           @save="input => save({ kind: 'create', input })" />
         <CardReturnForm v-else-if="mode === 'return' && selected" :key="formRevision" :batch="selected"
-          :rooms-changed="operation.failure.value?.code === 'LEDGER_ROOMS_STALE'"
+          :require-reselection="returnNeedsReselection"
           :source-room="hasBatchLink ? route.query['room'] : undefined"
           :disabled="writeBlocked" @save="input => selected && save({ kind: 'return', batch: selected, input })" />
         <CardBatchDetail v-else-if="mode === 'detail' && selected" :key="formRevision" :batch="selected"

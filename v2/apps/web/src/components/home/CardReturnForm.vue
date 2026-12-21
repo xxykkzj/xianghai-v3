@@ -8,19 +8,19 @@ import {
 import { initialDepartureLinks, remainingCards } from '../../ledger/status';
 import LedgerFieldHint from './LedgerFieldHint.vue';
 
-const props = defineProps<{ batch: CardBatch; disabled: boolean; roomsChanged: boolean; sourceRoom: LocationQuery[string] | undefined }>();
+const props = defineProps<{ batch: CardBatch; disabled: boolean; requireReselection: boolean; sourceRoom: LocationQuery[string] | undefined }>();
 const emit = defineEmits<{ save: [input: ReturnCards] }>();
 const remaining = computed(() => remainingCards(props.batch));
-const mode = ref<ReturnMode>(remaining.value === 0 ? 'lock' : props.roomsChanged ? null : 'all');
+const mode = ref<ReturnMode>(remaining.value === 0 ? 'lock' : props.requireReselection ? null : 'all');
 const amount = ref('');
 const disabledInLock = ref(false);
 const rooms = computed(() => departureRooms(props.batch));
 const depart = ref(false);
 watch(mode, value => {
-  depart.value = !props.roomsChanged && defaultDeparture(value, props.batch.expiresOn, rooms.value.length > 0, remaining.value);
+  depart.value = !props.requireReselection && defaultDeparture(value, props.batch.expiresOn, rooms.value.length > 0, remaining.value);
 }, { immediate: true });
 const initialLinks = initialDepartureLinks(rooms.value, props.sourceRoom);
-const selectedLinks = ref(props.roomsChanged ? [] : initialLinks ?? []);
+const selectedLinks = ref(props.requireReselection ? [] : initialLinks ?? []);
 const result = computed(() => parseReturnForm(mode.value, amount.value, props.batch, disabledInLock.value,
   depart.value ? rooms.value.filter(room => selectedLinks.value.includes(room.linkId)) : undefined));
 const issue = computed<FieldIssue | undefined>(() =>

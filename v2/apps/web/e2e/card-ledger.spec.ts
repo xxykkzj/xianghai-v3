@@ -834,6 +834,14 @@ testWithShots('LED-04 另一桌先收回时刷新未收数量，先加房时重�
   await findBatch(page, batch.recipientName);
   await batchRow(page, batch.id).getByRole('button', { name: '收回', exact: true }).click();
   const collect = page.getByRole('dialog', { name: '收回房卡' });
+  const reselect = collect.getByRole('button', { name: '确认办理', exact: true });
+  const lockOnly = collect.getByRole('radio', { name: '仅补记必达注销' });
+  const lock = collect.getByRole('checkbox', { name: '已在必达确认本批全部注销' });
+  const mark = collect.getByRole('button', { name: '确认补记注销' });
+  const depart = collect.getByRole('checkbox', { name: '同时办理离店' });
+  await expect(collect.getByRole('radio', { name: '收回全部 3 张' })).toBeChecked();
+  await collect.getByRole('radio', { name: '部分收回', exact: true }).check();
+  await collect.getByLabel('本次收回张数').fill('2');
   const endpoint = '/api' + ledgerPath + '/' + batch.id + '/returns';
   await page.route('**' + endpoint, async route => {
     await reportWrite(page, endpoint.slice(4), { count: 2, expectedReturnedCount: batch.returnedCount });
@@ -843,12 +851,60 @@ testWithShots('LED-04 另一桌先收回时刷新未收数量，先加房时重�
   await expect(collect.getByRole('alert')).toContainText('情况已变化，请刷新后重新确认');
   await expect(collect).toContainText('未收 1 张');
   expect((await batches(page, batch.recipientName))[0]?.returnedCount).toBe(2);
+  await expect(collect.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(reselect).toBeDisabled();
+  await collect.getByRole('radio', { name: '收回全部 1 张' }).check();
   await collect.getByRole('button', { name: '确认收回' }).click();
   await expect(collect).toBeHidden();
   expect((await batches(page, batch.recipientName))[0]?.returnedCount).toBe(3);
 
   const other = await browser.newPage({ baseURL: new URL(page.url()).origin });
   await reportLogin(other);
+  await test.step('到期批次仅补记注销遇到数量变动后重新选择', async () => {
+    const room = await createRoom(other, '收卡并发住房', '103');
+    const current = await createBatch(page, unique('并发零张注销'), {
+      expiresOn: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10), rooms: [{ roomId: room.roomId }],
+    });
+    await findBatch(page, current.recipientName);
+    await batchRow(page, current.id).getByRole('button', { name: '收回', exact: true }).click();
+    await expect(depart).toBeChecked();
+    await lockOnly.check();
+    await expect(depart).not.toBeChecked();
+    await lock.check();
+    const returnPath = ledgerPath + '/' + current.id + '/returns';
+    const waitForReturn = () => page.waitForResponse(response => new URL(response.url()).pathname === '/api' + returnPath
+      && response.request().method() === 'POST');
+    const lockInput = { count: 0, markedDisabledInLock: true, expectedRoomLinkIds: current.rooms.map(link => link.linkId) };
+    await reportWrite(other, returnPath, { count: 1, expectedReturnedCount: 0 });
+
+    const rejected = waitForReturn();
+    await mark.click();
+    const conflict = await rejected;
+    expect(conflict.status()).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: 'LEDGER_RETURN_STALE' });
+    expect(conflict.request().postDataJSON()).toEqual({ ...lockInput, expectedReturnedCount: 0 });
+    await expect(collect.getByRole('alert')).toContainText('情况已变化，请刷新后重新确认');
+    await expect(collect).toContainText('未收 2 张（已收 1 / 3）');
+    await expect(collect.getByRole('radio', { checked: true })).toHaveCount(0);
+    await expect(collect.getByRole('checkbox', { checked: true })).toHaveCount(0);
+    await expect(reselect).toBeDisabled();
+    await shot(page, 'card-return-count-changed.png');
+
+    await collect.getByRole('radio', { name: '收回全部 2 张' }).check();
+    await expect(depart).not.toBeChecked();
+    await lockOnly.check();
+    await expect(mark).toBeDisabled();
+    await expect(depart).not.toBeChecked();
+    await lock.check();
+    const saved = waitForReturn();
+    await mark.click();
+    const response = await saved;
+    expect(response.request().postDataJSON()).toEqual({ ...lockInput, expectedReturnedCount: 1 });
+    expect(CardBatchResponseSchema.parse(await response.json()).batch).toMatchObject({
+      returnedCount: 1, markedDisabledInLock: true, rooms: [{ roomId: room.roomId, canDepart: true, departed: false }],
+    });
+    await expect(collect).toBeHidden();
+  });
   const first = await createRoom(other, '原住房', '101');
   const second = await createRoom(other, '新加房', '102');
   const current = await createBatch(page, unique('加房后注销'), {
@@ -857,9 +913,6 @@ testWithShots('LED-04 另一桌先收回时刷新未收数量，先加房时重�
   await findBatch(page, current.recipientName);
   const open = batchRow(page, current.id).getByRole('button', { name: '收回', exact: true });
   await open.click();
-  const lockOnly = collect.getByRole('radio', { name: '仅补记必达注销' });
-  const lock = collect.getByRole('checkbox', { name: '已在必达确认本批全部注销' });
-  const mark = collect.getByRole('button', { name: '确认补记注销' });
   await lockOnly.check();
   await lock.check();
 
@@ -876,9 +929,8 @@ testWithShots('LED-04 另一桌先收回时刷新未收数量，先加房时重�
   await expect(collect.getByRole('alert')).toContainText('本批房间已变化');
   await expect(collect.getByRole('radio', { checked: true })).toHaveCount(0);
   await expect(collect.getByRole('checkbox', { checked: true })).toHaveCount(0);
-  await expect(collect.getByRole('button', { name: '确认办理' })).toBeDisabled();
+  await expect(reselect).toBeDisabled();
   await shot(page, 'card-return-rooms-changed.png');
-  const depart = collect.getByRole('checkbox', { name: '同时办理离店' });
   await collect.getByRole('radio', { name: '收回全部 3 张' }).check();
   await expect(depart).not.toBeChecked();
   await depart.check();
