@@ -272,6 +272,52 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
    if(headcount!==null)expect(detail.needsAttention).toBe(headcount<2);
   }
  });
+ it('T41 分批登记人数留空时仍待处理，结单、撤销和补齐同步更新列表和首页计数',async()=>{
+  const {approval}=await fixture(false);
+  expect(approval.issues).toEqual([]);
+  const input={recipientName:'合成分批登记',approvalInboxId:approval.id,cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'};
+  const known=await write('/card-batches',{...input,headcount:2});
+  expect(known.statusCode,known.body).toBe(201);
+  const pendingPage=async(limit:number)=>{
+   const response=await read('/approvals?needsAttention=true&limit='+limit);
+   expect(response.statusCode,response.body).toBe(200);
+   return ApprovalsResponseSchema.parse(response.json());
+  };
+  const baseline=(await pendingPage(1)).pendingCount;
+  const expectPending=async(pending:boolean)=>{
+   const {approvals}=await pendingPage(100);
+   const row=approvals.find(item=>item.id===approval.id);
+   if(pending) expect(row).toMatchObject({needsAttention:true,progress:{total:2,registered:null,remaining:null}});
+   else expect(row).toBeUndefined();
+   expect((await pendingPage(1)).pendingCount).toBe(baseline+Number(pending));
+  };
+  await expectPending(false);
+
+  const unknown=await write('/card-batches',input);
+  expect(unknown.statusCode,unknown.body).toBe(201);
+  const {batch}=CardBatchResponseSchema.parse(unknown.json());
+  expect(batch.headcount).toBeNull();
+  const detail=async()=>ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval;
+  const unclosed=await detail(),progress={total:2,registered:null,remaining:null};
+  expect(unclosed).toMatchObject({closedAt:null,needsAttention:true,progress});
+  await expectPending(true);
+
+  const url='/approvals/'+approval.id+'/closure';
+  const closedResponse=await write(url,{closed:true,expectedVersion:unclosed.version});
+  expect(closedResponse.statusCode,closedResponse.body).toBe(200);
+  const closed=ApprovalResponseSchema.parse(closedResponse.json()).approval;
+  expect(closed).toMatchObject({closedAt:expect.any(String),needsAttention:false,progress});
+  await expectPending(false);
+
+  const reopened=await write(url,{closed:false,expectedVersion:closed.version});
+  expect(reopened.statusCode,reopened.body).toBe(200);
+  expect(ApprovalResponseSchema.parse(reopened.json()).approval).toMatchObject({closedAt:null,needsAttention:true,progress});
+  await expectPending(true);
+
+  await app.runtime.db.updateTable('card_batch').set({headcount:1}).where('id','=',batch.id).execute();
+  expect(await detail()).toMatchObject({closedAt:null,needsAttention:false,progress:{total:2,registered:3,remaining:0}});
+  await expectPending(false);
+ });
  it('R05-2 一条坏修订不阻断其他回填，列表、计数和首页提醒均不解密',async()=>{
   const bad=(await fixture(false)).approval,good=(await fixture(false)).approval,db=app.runtime.db;
   const inbox=await db.selectFrom('approval_inbox').selectAll().where('id','=',bad.id).executeTakeFirstOrThrow();

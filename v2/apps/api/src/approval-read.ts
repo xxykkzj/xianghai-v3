@@ -24,7 +24,7 @@ export function approvalRows(db: ApprovalDatabase, scopeId: string) {
   .select(['m.enabled as enabled','m.version as currentVersion','r.reference as reservationReference'])
   .select(sql<boolean>`m.enabled is true and i.source_state = 'AGREED' and i.revoked_at is null
    and i.closed_at is null and i.processing_state <> 'IGNORED'
-   and (coalesce(i.effective_total > i.registered_count, false)
+   and (i.registered_count is null or coalesce(i.effective_total > i.registered_count, false)
     or (i.effective_total is null and i.normalized_revision_id is not null)
     or i.issues @> '[{"phase":"PARSE"}]'::jsonb or i.issues @> '[{"phase":"FETCH"}]'::jsonb)`.as('needsAttention'));
 }

@@ -43,7 +43,11 @@ onMounted(search);
       <template #cell="{ row, column }">
         <RouterLink v-if="column.key === 'reference'" :to="`/approvals/${row.id}`" class="cell-text" :title="row.instanceReference">{{ row.instanceReference }}</RouterLink>
         <template v-else-if="column.key === 'state'"><StatusBadge :state="token(row)" :label="inboxStates[row.processingState]" /><span v-if="row.source.state === 'REVOKED'" class="source-warning">来源审批已撤销</span></template>
-        <template v-else-if="column.key === 'attention'"><StatusBadge v-if="row.needsAttention" state="verify" label="待处理提醒" /><StatusBadge v-else-if="row.closedAt" state="closed" label="登记完毕" /><span v-else>—</span></template>
+        <template v-else-if="column.key === 'attention'">
+          <StatusBadge v-if="row.needsAttention" state="verify" :label="row.progress?.registered === null ? '人数待核对' : '待处理提醒'" />
+          <StatusBadge v-else-if="row.closedAt" state="closed" label="登记完毕" />
+          <span v-else>—</span>
+        </template>
         <span v-else-if="column.key === 'issues'" class="cell-text">需核对 {{ row.issueCounts.blocking }} 项 · 提醒 {{ row.issueCounts.warning }} 项</span>
       </template>
       <template #actions="{ row }">
