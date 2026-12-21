@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { EditCardBatchRoomsSchema, type CardBatch, type CreateCardBatch, type EditCardBatchRooms } from '@hms/contracts';
-import { purposeLabels, roomLabel, roomOccupancyLabel } from '../../ledger/form';
+import { EditCardBatchRoomsSchema, type CardBatch, type EditCardBatchRooms } from '@hms/contracts';
+import { purposeLabels, roomLabel, roomOccupancyLabel, type RoomSelection } from '../../ledger/form';
+import LedgerFieldHint from './LedgerFieldHint.vue';
 import { batchBadges, headcountLabel, remainingCards } from '../../ledger/status';
 import { displayInstant } from '../../stays/time';
 import CardBatchRooms from './CardBatchRooms.vue';
@@ -19,7 +20,10 @@ const manualFallback = ref(false);
 const roomCardsCleared = ref(false);
 const requireClearance = computed(() => remainingCards(props.batch) > 0 || props.roomClearanceRequired);
 const canEditRooms = computed(() => props.canManage && props.batch.source !== 'IMPORT');
-const selection = ref<{ rooms: CreateCardBatch['rooms']; ready: boolean }>({ rooms: [], ready: true });
+const selection = ref<RoomSelection>({ rooms: [] });
+const excluded = computed(() => props.batch.rooms.map(room => room.roomId));
+const roomIssue = computed(() => selection.value.issue ?? (!selection.value.rooms.length
+  ? { field: 'rooms', error: '请填写要添加的房号。' } : undefined));
 const error = ref('');
 
 function start(mode: 'add' | 'remove' | null, room: CardBatch['rooms'][number] | null = null) {
@@ -34,7 +38,7 @@ function start(mode: 'add' | 'remove' | null, room: CardBatch['rooms'][number] |
 
 function save(registerOnly = false) {
   if (props.disabled || !canEditRooms.value) return;
-  if (edit.value === 'add' && !registerOnly && props.allowManualFallback && !manualFallback.value) return;
+  if (edit.value === 'add' && (roomIssue.value || (!registerOnly && props.allowManualFallback && !manualFallback.value))) return;
   if (edit.value === 'remove' && requireClearance.value && !roomCardsCleared.value) return;
   const result = EditCardBatchRoomsSchema.safeParse(edit.value === 'add'
     ? { action: 'add', rooms: selection.value.rooms, registerOnly,
@@ -89,11 +93,14 @@ function save(registerOnly = false) {
     </div>
     <form v-if="canEditRooms && edit === 'add'" class="ledger-fields" @submit.prevent="save()">
       <CardBatchRooms v-model="selection" v-model:manual-fallback="manualFallback" :allow-manual-fallback="allowManualFallback"
-        :disabled="disabled" :excluded="batch.rooms.map(room => room.roomId)" @edited="emit('edited')" />
+        :disabled="disabled" :excluded="excluded" @edited="emit('edited')" />
+      <LedgerFieldHint v-if="roomIssue" :issue="roomIssue" />
+      <LedgerFieldHint v-else-if="allowManualFallback && !manualFallback"
+        :issue="{ field: 'manualFallback', error: '设备离线且已人工制卡时，请勾选人工补登。' }" />
       <div class="ledger-actions">
         <el-button native-type="submit" type="primary"
-          :disabled="disabled || !selection.ready || !selection.rooms.length || (allowManualFallback && !manualFallback)">保存房间</el-button>
-        <el-button v-if="canRegisterOnly" :disabled="disabled || !selection.ready" @click="save(true)">只登记不占房</el-button>
+          :disabled="disabled || !!roomIssue || (allowManualFallback && !manualFallback)">保存房间</el-button>
+        <el-button v-if="canRegisterOnly" :disabled="disabled || !!roomIssue" @click="save(true)">只登记不占房</el-button>
         <el-button :disabled="disabled" @click="start(null)">取消</el-button>
       </div>
     </form>

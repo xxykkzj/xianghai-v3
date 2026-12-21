@@ -1,4 +1,4 @@
-import { CreateCardBatchSchema, ReturnCardsSchema, type CardBatch, type CreateCardBatch, type ReturnCards } from '@hms/contracts';
+import { CreateCardBatchSchema, ReturnCardsSchema, type CardBatch, type CreateCardBatch, type GenderPolicy, type ReturnCards, type RoomState } from '@hms/contracts';
 import { beijingToday, nextBusinessDate } from '../reports/presentation';
 import { instantToShanghaiInput, shanghaiInputToInstant } from '../stays/time';
 
@@ -6,7 +6,12 @@ export const purposeLabels = {
   VISITOR: '访客', GUEST: '宾客卡', GUEST_AND_LEADER: '宾客卡 + 班主任卡',
 } as const;
 
-export type LedgerRoom = Pick<CardBatch['rooms'][number], 'roomId' | 'roomNumber' | 'buildingName'>;
+export type LedgerRoom = Pick<CardBatch['rooms'][number], 'roomId' | 'roomNumber' | 'buildingName'> & {
+  genderPolicy: GenderPolicy;
+  state: Pick<RoomState, 'baseState' | 'needsVerification'>;
+};
+export type FieldIssue = { field: string; error: string };
+export type RoomSelection = { rooms: CreateCardBatch['rooms']; issue?: FieldIssue };
 
 export function roomLabel(room: { roomNumber: string; buildingName?: string | undefined }): string {
   return room.buildingName ? room.buildingName + '/' + room.roomNumber : room.roomNumber;
@@ -16,10 +21,33 @@ export function roomOccupancyLabel(room: Pick<CardBatch['rooms'][number], 'canDe
   return room.departed ? '已离店' : room.canDepart ? '在住' : '';
 }
 
-export function parseRooms(text: string, catalog: readonly LedgerRoom[], selected: readonly string[] = []) {
-  const rooms = new Map(catalog.filter(room => selected.includes(room.roomId)).map(room => [room.roomId, room]));
+const separator = /[,，、;；\n]/u;
+
+export function roomToken(text: string, cursor: number) {
+  let start = Math.max(0, Math.min(cursor, text.length)), end = start;
+  while (start > 0 && !separator.test(text.charAt(start - 1))) --start;
+  while (end < text.length && !separator.test(text.charAt(end))) ++end;
+  return { start, end, query: text.slice(start, end).trim() };
+}
+
+export function replaceRoom(text: string, cursor: number, room: LedgerRoom) {
+  const { start, end } = roomToken(text, cursor);
+  const prefix = text.slice(0, start) + roomLabel(room);
+  return { text: prefix + text.slice(end), cursor: prefix.length };
+}
+
+export function suggestRooms(query: string, catalog: readonly LedgerRoom[]) {
+  const compact = (value: string) => value.replace(/[\s／/]/gu, '').toLowerCase();
+  const match = compact(query);
+  if (!match) return [];
+  return catalog.filter(room => compact(roomLabel(room)).includes(match))
+    .sort((a, b) => Number(b.roomNumber === query) - Number(a.roomNumber === query));
+}
+
+export function parseRooms(text: string, catalog: readonly LedgerRoom[]) {
+  const rooms = new Map<string, LedgerRoom>();
   const errors: string[] = [];
-  for (const raw of text.split(/[,，、;；\n]+/u)) {
+  for (const raw of text.split(separator)) {
     const value = raw.trim().replace(/\s*[／/]\s*/gu, '/');
     if (!value) continue;
     const qualified = catalog.filter(room => roomLabel(room) === value);
@@ -31,6 +59,24 @@ export function parseRooms(text: string, catalog: readonly LedgerRoom[], selecte
   }
   if (rooms.size > 500) errors.push('每批最多登记 500 间房。');
   return { rooms: [...rooms.values()], errors };
+}
+
+export function roomSelection(parsed: ReturnType<typeof parseRooms>, genders: Record<string, 'MALE' | 'FEMALE' | undefined>): RoomSelection {
+  const rooms = parsed.rooms.map(({ roomId, genderPolicy }) => {
+    const gender = genderPolicy === 'ANY' ? genders[roomId] : undefined;
+    return gender ? { roomId, gender } : { roomId };
+  });
+  if (parsed.errors[0]) return { rooms, issue: { field: 'rooms', error: parsed.errors[0] } };
+  const missing = parsed.rooms.find(room => room.genderPolicy === 'ANY' && !genders[room.roomId]);
+  if (missing) return { rooms, issue: { field: 'gender-' + missing.roomId, error: '请选择 ' + roomLabel(missing) + ' 的入住性别。' } };
+  return { rooms };
+}
+
+export function roomIssueText(issue: unknown): string[] {
+  if (!issue || typeof issue !== 'object' || !('message' in issue) || typeof issue.message !== 'string') return [];
+  if (!('roomNumber' in issue) || typeof issue.roomNumber !== 'string') return [issue.message];
+  const buildingName = 'buildingName' in issue && typeof issue.buildingName === 'string' ? issue.buildingName : undefined;
+  return [roomLabel({ roomNumber: issue.roomNumber, buildingName }) + ' · ' + issue.message];
 }
 
 export function newBatchForm(team: boolean) {
@@ -56,14 +102,14 @@ export function batchTimeBounds(now = Date.now()) {
 
 export function parseBatchForm(
   fields: ReturnType<typeof newBatchForm>, rooms: CreateCardBatch['rooms'], team: boolean, registerOnly = false, manualFallback = false, actualTime?: string,
-): { input: CreateCardBatch; error?: never } | { error: string; input?: never } {
-  if (team && !fields.teamName.trim()) return { error: '请填写团队或部门。' };
+): { input: CreateCardBatch; error?: never } | (FieldIssue & { input?: never }) {
+  if (team && !fields.teamName.trim()) return { field: 'teamName', error: '请填写团队或部门。' };
   let occurredAt: string | undefined;
   if (actualTime !== undefined) {
     try { occurredAt = shanghaiInputToInstant(actualTime); }
-    catch { return { error: '请填写有效的实际制卡时间（北京时间）。' }; }
+    catch { return { field: 'actualTime', error: '请填写有效的实际制卡时间（北京时间）。' }; }
     const age = Date.now() - Date.parse(occurredAt);
-    if (age < 0 || age > maxBackfillAge) return { error: '实际制卡时间须在最近 7 天内。' };
+    if (age < 0 || age > maxBackfillAge) return { field: 'actualTime', error: '实际制卡时间须在最近 7 天内。' };
   }
   const result = CreateCardBatchSchema.safeParse({
     ...fields, headcount: fields.headcount.trim() ? positiveCount(fields.headcount) : null,
@@ -80,7 +126,12 @@ export function parseBatchForm(
     cardCount: '卡数请填有效的正整数。', expiresOn: '请填写有效的到期日。',
     cardNumbers: issue && issue.path.length === 1 ? issue.message : '卡面号请填 1–6 位数字或 NO.000031。',
   };
-  return { error: messages[String(issue?.path[0])] ?? issue?.message ?? '请核对登记资料。' };
+  const field = String(issue?.path[0] ?? 'recipientName');
+  return { field, error: messages[field] ?? issue?.message ?? '请核对登记资料。' };
+}
+
+export function defaultDeparture(mode: 'all' | 'partial' | 'lock', expiresOn: string, hasRooms: boolean) {
+  return hasRooms && mode === 'all' && expiresOn <= beijingToday();
 }
 
 export function parseReturnCount(text: string, remaining: number): number | null {
