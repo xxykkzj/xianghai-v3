@@ -7,7 +7,7 @@ import {
 } from '@hms/contracts';
 import { useLatestRead } from '../../integrations/read';
 import { cardBatchListUrl, writeCardBatch, type LedgerWrite } from '../../ledger/api';
-import { departureRooms, purposeLabels, roomLabel, roomOccupancyLabel } from '../../ledger/form';
+import { departureRooms, purposeLabels, roomIssueText, roomLabel, roomOccupancyLabel } from '../../ledger/form';
 import { batchBadges, headcountLabel, remainingCards } from '../../ledger/status';
 import { useProtectedOperation } from '../../reservations/operation';
 import { useCardRiskConfirmation } from '../../stays/card-risk';
@@ -32,7 +32,7 @@ const columns: DataTableColumn[] = [
   { key: 'recipientName', label: '领卡人', mobile: true, minWidth: 90 },
   { key: 'teamName', label: '团队或部门', minWidth: 100 },
   { key: 'headcount', label: '人数', width: 76, mobile: true },
-  { key: 'rooms', label: '房间', minWidth: 90, mobile: true },
+  { key: 'rooms', label: '房间', minWidth: 156, mobile: true },
   { key: 'purpose', label: '用途', minWidth: 105 },
   { key: 'expiresOn', label: '到期日', width: 108, mobile: true },
   { key: 'count', label: '未收 / 总卡数', width: 114, mobile: true },
@@ -71,9 +71,10 @@ const drawerTitle = computed(() => mode.value === 'team' ? '登记团队房卡'
   : mode.value === 'return' ? (selected.value && remainingCards(selected.value) === 0
     ? (departureRooms(selected.value).length ? '离店与注销' : '补记必达注销') : '收回房卡')
   : mode.value === 'detail' ? '批次详情' : '房卡风险核对');
+const closing = ref(false);
 const drawerOpen = computed({
-  get: () => mode.value !== null || risk.pending.value !== null,
-  set: (open: boolean) => { if (!open) closeDrawer(); },
+  get: () => !closing.value && (mode.value !== null || risk.pending.value !== null),
+  set: (open: boolean) => { if (!open && (mode.value || risk.pending.value)) closeDrawer(); },
 });
 const checkoutNotice = ref('');
 const operation = useProtectedOperation('card-ledger', async body => {
@@ -84,7 +85,8 @@ const operation = useProtectedOperation('card-ledger', async body => {
   }
   operation.success.value = departedRooms?.length ? `已退房 ${departedRooms.length} 间，已生成清扫任务。` : `已保存批次 · ${batch.recipientName}`;
   const keepDetail = mode.value === 'detail' && selected.value?.id === batch.id;
-  if (mode.value !== 'detail') closeDrawer();
+  // 关闭动画仍会渲染标题和表单，到 closed 再清空批次。
+  if (mode.value && mode.value !== 'detail') closing.value = true;
   const page = await refresh();
   if (keepDetail && mode.value === 'detail') {
     selected.value = page?.items.find(row => row.id === batch.id) ?? null;
@@ -94,15 +96,12 @@ const operation = useProtectedOperation('card-ledger', async body => {
 }, { recoverCard: true, recoverLedger: true });
 const risk = useCardRiskConfirmation(operation, true);
 const operationBlocked = computed(() => !canManage.value || operation.blocked.value || reader.loading.value);
-const writeBlocked = computed(() => operationBlocked.value || risk.pending.value !== null);
+const writeBlocked = computed(() => closing.value || operationBlocked.value || risk.pending.value !== null);
 const roomIssues = computed(() => {
   const details = operation.failure.value?.details;
   const issues = details?.['issues'];
   if (!Array.isArray(issues) || AllocationConflictDetailsSchema.safeParse(details).success || StayIssueSchema.array().safeParse(issues).success) return [];
-  return issues.flatMap((issue: unknown) => {
-    if (!issue || typeof issue !== 'object' || !('message' in issue) || typeof issue.message !== 'string') return [];
-    return ['roomNumber' in issue && typeof issue.roomNumber === 'string' ? `${issue.roomNumber} · ${issue.message}` : issue.message];
-  });
+  return issues.flatMap(roomIssueText);
 });
 
 function resetRoomOptions() {
@@ -112,6 +111,7 @@ function resetRoomOptions() {
 }
 
 function closeDrawer() {
+  closing.value = false;
   risk.cancel();
   intake.value.value = null;
   if (route.query['approval']) void router.replace('/');
@@ -122,6 +122,7 @@ function closeDrawer() {
 }
 
 function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
+  if (closing.value) return;
   if (intake.loading.value || operation.busy.value || risk.pending.value) return;
   if (action !== 'detail' && writeBlocked.value) return;
   checkoutNotice.value = '';
@@ -291,10 +292,9 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
         <template v-else-if="column.key === 'headcount'">{{ headcountLabel(batch.headcount) }}</template>
         <template v-else-if="column.key === 'rooms'">
           <template v-if="!batch.rooms.length">—</template>
-          <template v-for="(room, index) in batch.rooms" :key="room.linkId">
-            <template v-if="index">、</template><span :class="{ muted: room.departed }">{{ roomLabel(room) }}<template
-              v-if="roomOccupancyLabel(room)">（{{ roomOccupancyLabel(room) }}）</template></span>
-          </template>
+          <div v-for="room in batch.rooms" :key="room.linkId" class="ledger-room" :class="{ muted: room.departed }">
+            {{ roomLabel(room) }}<template v-if="roomOccupancyLabel(room)">（{{ roomOccupancyLabel(room) }}）</template>
+          </div>
         </template>
         <template v-else-if="column.key === 'purpose'">{{ purposeLabels[batch.purpose] }}</template>
         <time v-else-if="column.key === 'expiresOn'" :datetime="batch.expiresOn">{{ batch.expiresOn }}</time>
@@ -317,7 +317,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
       <span role="status">第 {{ query.page }} / {{ lastPage }} 页 · 共 {{ reader.value.value.total }} 批</span>
       <el-button :disabled="query.page >= lastPage" @click="setPage(query.page + 1)">下一页</el-button>
     </div>
-    <DetailDrawer v-model="drawerOpen" :title="drawerTitle">
+    <DetailDrawer v-model="drawerOpen" :title="drawerTitle" @closed="closing && closeDrawer()">
       <div class="ledger-fields">
         <p v-if="drawerOpen && checkoutNotice" class="verification-note" role="alert"><strong>{{ checkoutNotice }}</strong></p>
         <ProtectedOperationNotice v-if="drawerOpen" :operation="risk.noticeOperation" />
@@ -342,6 +342,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
 </template>
 
 <style scoped>
+.ledger-room { white-space: normal; word-break: normal; overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   .card-ledger { gap: var(--space-2); }
   .ledger-heading .el-button { min-height: 36px; padding-inline: 8px; }
