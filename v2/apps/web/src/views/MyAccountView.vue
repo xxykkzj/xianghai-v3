@@ -36,7 +36,7 @@ async function write(path:string,body:unknown,method:'POST'|'PUT'='PUT',finish?:
     else{saved.value='已保存。';await store.refresh();await load();}
   }catch(error){
     failure.value = await recoverAccountSession(error, store, router, epoch, returnTo);
-    if (finish && failure.value.kind === 'unknown' && store.epoch === epoch) await store.refresh();
+    if (finish && failure.value?.kind === 'unknown' && store.epoch === epoch) await store.refresh();
   }
   finally{busy.value=false;}
 }

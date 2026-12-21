@@ -21,7 +21,10 @@ beforeEach(() => {
 });
 
 function setup() {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/login', component: {} }] });
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: {} }, { path: '/login', component: {} }],
+  });
   const replace = vi.spyOn(router, 'replace');
   const store = useSession();
   store.acceptLogin(dto, store.epoch);
@@ -62,6 +65,39 @@ it('R06 lets the first-name dialog end the current device session', async () => 
   mockRequest.mockResolvedValueOnce({ ok: true });
   await logoutAccount(store, router, 'synthetic-logout');
   expect(mockRequest).toHaveBeenCalledExactlyOnceWith('/api/logout', expect.anything(), expect.objectContaining({ csrfToken: dto.csrfToken }));
+  expect(store.session).toBeNull();
+  expect(replace).toHaveBeenCalledExactlyOnceWith({ path: '/login' });
+});
+
+it('R07 #1 reloads the home page for the new employee without logging them out', async () => {
+  const { store, router, replace } = setup();
+  const other = {
+    ...dto, staff: { ...dto.staff, id: 'synthetic-other', name: '另一位合成员工' },
+    csrfToken: 'other-csrf-token'.repeat(2),
+  };
+  mockRequest.mockRejectedValueOnce(failure('CSRF_INVALID', 403)).mockResolvedValueOnce(other);
+
+  await logoutAccount(store, router, 'synthetic-logout');
+
+  expect(mockRequest).toHaveBeenCalledTimes(2);
+  expect(mockRequest).toHaveBeenNthCalledWith(1, '/api/logout', expect.anything(), expect.objectContaining({ csrfToken: dto.csrfToken }));
+  expect(mockRequest).toHaveBeenNthCalledWith(2, '/api/session', expect.anything());
+  expect(store.session).toEqual(other);
+  expect(replace).toHaveBeenCalledExactlyOnceWith({ path: '/', force: true });
+});
+
+it('R07 #1 logs out the same employee after refreshing stale CSRF', async () => {
+  const { store, router, replace } = setup();
+  const refreshed = { ...dto, csrfToken: 'refreshed-csrf-token'.repeat(2) };
+  const key = 'synthetic-logout';
+  mockRequest.mockRejectedValueOnce(failure('CSRF_INVALID', 403)).mockResolvedValueOnce(refreshed).mockResolvedValueOnce({ ok: true });
+
+  await logoutAccount(store, router, key);
+
+  expect(mockRequest).toHaveBeenCalledTimes(3);
+  expect(mockRequest).toHaveBeenNthCalledWith(1, '/api/logout', expect.anything(), expect.objectContaining({ csrfToken: dto.csrfToken, idempotencyKey: key }));
+  expect(mockRequest).toHaveBeenNthCalledWith(2, '/api/session', expect.anything());
+  expect(mockRequest).toHaveBeenNthCalledWith(3, '/api/logout', expect.anything(), expect.objectContaining({ csrfToken: refreshed.csrfToken, idempotencyKey: key }));
   expect(store.session).toBeNull();
   expect(replace).toHaveBeenCalledExactlyOnceWith({ path: '/login' });
 });
