@@ -11,6 +11,7 @@ test('审批设置显示连接失败原因，刷新后显示最近事件的北�
  await page.goto('/approval-settings');
  const panel = page.getByRole('region', { name: '钉钉审批连接' });
  await expect(panel).toContainText('连接失败，钉钉响应超时，请检查网络');
+ await expect(panel.getByRole('status')).toHaveCount(0);
  connected = true;
  await panel.getByRole('button', { name: '刷新连接状态' }).click();
  await expect(panel).toContainText('已连接');

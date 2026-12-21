@@ -222,7 +222,7 @@ onMounted(async () => {
         </PageHeader>
         <section v-if="session.has('approval.mappings.manage')" class="inventory-panel" aria-label="钉钉审批连接">
             <h2>钉钉审批连接</h2>
-            <p role="status">
+            <p>
                 <template v-if="stream.failure.value">暂时无法读取连接状态</template>
                 <template v-else-if="!connection">正在查询…</template>
                 <template v-else-if="connection.state === 'CONNECTED'">已连接</template>
