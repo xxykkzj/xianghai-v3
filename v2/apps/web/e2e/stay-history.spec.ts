@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   BuildingResponseSchema, FloorResponseSchema, RoomResponseSchema, RoomTypeResponseSchema,
-  DraftResponseSchema, ReservationResponseSchema, StayOperationResponseSchema,
+  DraftResponseSchema, ReservationResponseSchema, StayHistoryResponseSchema, StayOperationResponseSchema,
 } from '@hms/contracts';
 import { reportLogin, reportWrite } from './helpers/reports';
+import { shot } from './helpers/shots';
 
 async function historyRoom(page: Page, buildingName: string, roomTypeId: string, number: string) {
   const { building } = BuildingResponseSchema.parse(await reportWrite(page, '/buildings', { name: buildingName, keyMode: 'NONE' }));
@@ -109,4 +110,56 @@ test('LED-05 首页搜索覆盖姓名、无卡房间、同名、同号与仅领�
       expect(stored).not.toContain(term);
     }
   });
+});
+
+const repeatGuest = {
+  id: '00000000-0000-4000-8000-000000000001', name: '合成回访住客', maskedPhone: '138****0001', maskedDocument: null,
+};
+const repeatRoom = {
+  id: '00000000-0000-4000-8000-000000000002', building: '合成东区接待中心住宿综合楼前台客房部', number: '0201',
+};
+const repeatStay = {
+  kind: 'stay', person: repeatGuest, room: repeatRoom, stay: null, reservation: null, move: null, batch: null, cards: [],
+};
+const historyBatch = {
+  id: '00000000-0000-4000-8000-000000000003', recipientName: '合成代领人', teamName: null, cardCount: 1,
+  returnedCount: 0, issuedAt: '2026-01-07T15:40:00Z', expiresOn: '2026-01-12', status: 'in_use',
+  needsReview: false, markedDisabledInLock: false, cardNumbers: [],
+};
+const repeatHistory = StayHistoryResponseSchema.parse({
+  recognized: 'person', people: [repeatGuest], rooms: [], counts: { stay: 2, card_only: 1, other: 0 }, nextCursor: null,
+  items: [
+    {
+      ...repeatStay, id: 'stay:in-house', status: 'IN_HOUSE', batch: historyBatch,
+      actualCheckInAt: '2026-01-07T16:05:00Z', actualCheckOutAt: null,
+    },
+    {
+      ...repeatStay, id: 'stay:checked-out', status: 'CHECKED_OUT',
+      actualCheckInAt: '2026-01-02T16:20:00Z', actualCheckOutAt: '2026-01-05T16:45:00Z',
+    },
+    {
+      ...repeatStay, id: 'card:only', kind: 'card_only', status: 'returned', person: null, room: null,
+      actualCheckInAt: null, actualCheckOutAt: null,
+      batch: {
+        ...historyBatch, id: '00000000-0000-4000-8000-000000000004', recipientName: repeatGuest.name,
+        issuedAt: '2025-12-31T16:10:00Z', expiresOn: '2026-01-02', returnedCount: 1, status: 'returned',
+      },
+    },
+  ],
+});
+
+async function openRepeatHistory(page: Page) {
+  await reportLogin(page);
+  await page.setViewportSize({ width: 360, height: 900 });
+  await page.route('**/api/people/stay-history/search', route => route.fulfill({ json: repeatHistory }));
+  await page.goto('/history');
+  await page.getByLabel('搜索姓名或楼栋房号').fill(repeatGuest.name);
+  const results = page.getByTestId('stay-history-results');
+  await expect(results.locator('[data-history-id]')).toHaveCount(3);
+  return results;
+}
+
+test('LED-05 360px 历史截图', { tag: '@shots' }, async ({ page }) => {
+  await openRepeatHistory(page);
+  await shot(page, 'stay-history-360.png', true);
 });
