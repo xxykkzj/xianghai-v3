@@ -1,6 +1,17 @@
 import { expect, it } from 'vitest';
 import { capabilitiesForRoles } from '@hms/contracts';
-import { canVisit } from './route-access';
+import { accountReturnPath, canVisit } from './route-access';
+
+it('T37 管理员可访问我的账号，改完密码只返回有权访问的站内页面', () => {
+    const caps = capabilitiesForRoles(['ADMIN']);
+    const has = (capability: (typeof caps)[number]) => caps.includes(capability);
+    expect(canVisit('/my', has)).toBe(true);
+    expect(accountReturnPath('/history?q=synthetic#results', has)).toBe('/history?q=synthetic#results');
+    expect(accountReturnPath('/history', () => false)).toBe('/');
+    for (const path of ['/My/?returnTo=/', '/login', '/auth/dingtalk/callback', '//outside.invalid/', '/rooms/..//outside.invalid', '/\\outside.invalid', 'https://outside.invalid/']) {
+        expect(accountReturnPath(path, has)).toBe('/');
+    }
+});
 it('IAM-02 IAM-04 开着的敏感页面在降级后也受同一能力约束，无岗位只能回工作台', () => {
     const pending = capabilitiesForRoles([]),
         frontdesk = capabilitiesForRoles(['FRONT_DESK']);

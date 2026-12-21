@@ -1,13 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
+import { createApiError } from '@hms/contracts';
+import { reportLogin, reportWrite } from './helpers/reports.js';
 import { accountMenu, expectSignedIn, logout } from './helpers/session.js';
 async function myAccount(page:Page) { await accountMenu(page).click(); await page.getByRole('link',{name:'我的账号',exact:true}).click(); }
 const initial='Synthetic-new-employee-021',changed='Synthetic-employee-changed-021';
-test.skip(process.env['V2_TEST_FORMAL_ACCOUNTS']!=='true','Dedicated formal-account fixture; legacy fixture stays unchanged.');
+const formalAccounts = process.env['V2_TEST_FORMAL_ACCOUNTS'] === 'true';
 async function login(page:Page,username:string,password:string){
   await page.goto('/login');await page.getByLabel('账号',{exact:true}).fill(username);await page.getByLabel('密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录客房系统',exact:true}).click();
   await expect(page.locator('.account-menu-trigger')).toBeVisible();
 }
 test('formal accounts: create in browser, nickname, password, independent devices and disable',async({page,browser})=>{
+  test.skip(!formalAccounts, 'Requires the formal-account fixture.');
   test.setTimeout(90_000);
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.name));
   await page.route('**/api/auth/dingtalk/**',route=>route.abort());
@@ -32,10 +35,11 @@ test('formal accounts: create in browser, nickname, password, independent device
     await second.getByLabel('称呼',{exact:true}).fill('合成扁担');
     await second.getByRole('button',{name:'保存称呼',exact:true}).click();
     await expect(second.getByRole('heading',{name:'我的',exact:true})).toBeVisible();
+    await second.goto('/history?from=t37#main-content');
+    await expect(second).toHaveURL(/\/my(?:\?|$)/u);
     await second.getByLabel('当前密码',{exact:true}).fill(initial);await second.getByLabel('新密码（12–128个字符）').fill(changed);
-    await second.getByRole('button',{name:'修改密码并退出',exact:true}).click();
-    await expect(second.getByRole('heading',{name:'欢迎来到香海禅寺'})).toBeVisible();
-    await login(second,'synthetic-new-worker',changed);
+    await second.getByRole('button',{name:'修改密码',exact:true}).click();
+    await expect(second).toHaveURL(/\/history\?from=t37#main-content$/u);
     await myAccount(second);
     const thirdContext=await browser.newContext(),third=await thirdContext.newPage();
     try{
@@ -63,4 +67,56 @@ test('formal accounts: create in browser, nickname, password, independent device
     const storage=await second.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage}}));
     expect(storage).not.toContain(initial);expect(storage).not.toContain(changed);expect(errors).toEqual([]);
   }finally{await context.close();}
+});
+
+test('T37 初始密码登录的管理员保存称呼后改密并回到台账', async ({ page, browser }) => {
+  test.skip(!formalAccounts, 'Requires the formal-account fixture.');
+  await login(page, 'synthetic-formal-admin', 'Synthetic-browser-formal-021');
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const username = `synthetic-t37-${suffix}`;
+  await reportWrite(page, '/accounts', { username, password: initial, name: `合成初始${suffix}`, roles: ['ADMIN'] }, 'POST');
+  const context = await browser.newContext();
+  try {
+    const worker = await context.newPage();
+    const batches = /\/api\/card-batches(?:\?|$)/u;
+    const earlyReads: string[] = [];
+    worker.on('request', request => { if (batches.test(request.url())) earlyReads.push(request.url()); });
+    await login(worker, username, initial);
+    await expect(worker.getByRole('dialog', { name: '欢迎师兄' })).toBeVisible();
+    await worker.getByLabel('称呼', { exact: true }).fill(`合成称呼${suffix}`);
+    await worker.getByRole('button', { name: '保存称呼', exact: true }).click();
+    await expect(worker).toHaveURL(/\/my(?:\?|$)/u);
+    await expect(worker.getByRole('alert').filter({ hasText: '请先修改初始密码' })).toBeVisible();
+    await expect(worker.getByRole('heading', { name: '修改密码', exact: true })).toBeVisible();
+    await worker.screenshot({ path: test.info().outputPath('shots', 't37-initial-password.png') });
+
+    await worker.goto('/');
+    await expect(worker).toHaveURL(/\/my(?:\?|$)/u);
+    expect(earlyReads).toEqual([]);
+    await worker.getByLabel('当前密码', { exact: true }).fill(initial);
+    await worker.getByLabel('新密码（12–128个字符）').fill(changed);
+    const loaded = worker.waitForResponse(response => batches.test(response.url()) && response.ok());
+    await worker.getByRole('button', { name: '修改密码', exact: true }).click();
+    await expect(worker).toHaveURL(/\/$/u);
+    await loaded;
+    const ledger = worker.getByTestId('card-ledger');
+    await expect(ledger.getByRole('heading', { name: '房卡汇总', exact: true })).toBeVisible();
+    await expect(ledger.getByRole('button', { name: '登记房卡', exact: true })).toBeEnabled();
+    await expect(ledger.getByRole('alert')).toHaveCount(0);
+    await worker.screenshot({ path: test.info().outputPath('shots', 't37-card-ledger.png') });
+  } finally { await context.close(); }
+});
+
+test('T37 台账收到改密错误时从页面顶部提示并带到我的账号', async ({ page }) => {
+  test.skip(formalAccounts, 'Requires the default fixture.');
+  await reportLogin(page);
+  const ledger = page.getByTestId('card-ledger');
+  await expect(ledger.getByRole('button', { name: '登记房卡', exact: true })).toBeEnabled();
+  await page.route(/\/api\/card-batches(?:\?|$)/u, route => route.fulfill({
+    status: 403, json: createApiError('ACCOUNT_PASSWORD_REQUIRED', 'synthetic-t37-password-required'),
+  }), { times: 1 });
+  await ledger.getByRole('button', { name: '刷新台账', exact: true }).click();
+  await expect(page).toHaveURL(/\/my(?:\?|$)/u);
+  await expect(page.locator('#account-outcome').getByRole('alert')).toHaveText('请先修改初始密码');
+  await expect(page.getByText('ACCOUNT_PASSWORD_REQUIRED', { exact: false })).toHaveCount(0);
 });

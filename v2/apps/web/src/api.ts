@@ -15,6 +15,24 @@ export class RequestFailure extends Error {
   }
 }
 
+type PasswordRequiredHandler = () => void;
+let capturePasswordRequired: () => PasswordRequiredHandler | undefined = () => undefined;
+
+export function onPasswordRequired(capture: typeof capturePasswordRequired) {
+  capturePasswordRequired = capture;
+}
+
+export function readRequestFailure() {
+  const notifyPasswordRequired = capturePasswordRequired();
+  return (status: number, value: unknown, fallback: RequestFailure): RequestFailure => {
+    const error = ApiErrorSchema.safeParse(value);
+    if (!error.success) return fallback;
+    if (error.data.code === 'ACCOUNT_PASSWORD_REQUIRED') notifyPasswordRequired?.();
+    // A server error may follow a committed write; only an explicit 4xx is a refusal.
+    return new RequestFailure(status >= 500 ? 'unknown' : 'rejected', error.data.code, error.data.message, error.data.requestId, status, error.data.details);
+  };
+}
+
 export type Schema<T> = { parse(value: unknown): T };
 interface RequestOptions {
   signal?: AbortSignal;
@@ -26,6 +44,7 @@ interface RequestOptions {
 
 export async function request<T>(url: string, schema: Schema<T>, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
+  const readFailure = readRequestFailure();
   const headers = new Headers({ Accept: 'application/json' });
   if (options.body !== undefined) headers.set('Content-Type', 'application/json');
   if (options.csrfToken) headers.set('x-csrf-token', options.csrfToken);
@@ -43,14 +62,8 @@ export async function request<T>(url: string, schema: Schema<T>, options: Reques
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
     });
     const value: unknown = await response.json();
-    if (!response.ok) {
-      const error = ApiErrorSchema.safeParse(value);
-      if (!error.success) {
-        throw new RequestFailure('unknown', 'RESPONSE_UNRECOGNIZED', '未能确认服务器的处理结果。请核对后再继续。', undefined, response.status);
-      }
-      // A server error may follow a committed write; only an explicit 4xx is a refusal.
-      throw new RequestFailure(response.status >= 500 ? 'unknown' : 'rejected', error.data.code, error.data.message, error.data.requestId, response.status, error.data.details);
-    }
+    if (!response.ok) throw readFailure(response.status, value,
+      new RequestFailure('unknown', 'RESPONSE_UNRECOGNIZED', '未能确认服务器的处理结果。请核对后再继续。', undefined, response.status));
     try {
       return schema.parse(value);
     } catch {

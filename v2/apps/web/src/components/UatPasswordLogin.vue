@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { SessionResponseSchema, UatPasswordConfigSchema, AccountConfigSchema } from '@hms/contracts';
 import { request, toFailure, type RequestFailure } from '../api';
+import { accountReturnPath } from '../route-access';
 import { useSession } from '../stores/session';
 import OutcomeNotice from './OutcomeNotice.vue';
 const configured = ref(false), username = ref(''), password = ref(''), busy = ref(false);
 const failure = ref<RequestFailure | null>(null);
-const session = useSession(), router = useRouter(), controller = new AbortController();
+const session = useSession(), router = useRouter(), route = useRoute(), controller = new AbortController();
 let active = true;
 let loginEndpoint = '/api/auth/uat-password/login';
 onMounted(async () => {
@@ -29,13 +30,13 @@ async function login() {
     const value = await request(loginEndpoint, SessionResponseSchema, {
       method: 'POST', body, idempotencyKey: crypto.randomUUID(), signal: controller.signal,
     });
-    if (active && session.acceptLogin(value, epoch)) await router.replace('/');
+    if (active && session.acceptLogin(value, epoch)) await router.replace(accountReturnPath(route.query['returnTo'], session.has));
   } catch (error) {
     if (active) {
       failure.value = toFailure(error);
       if (failure.value.kind === 'unknown') {
         await session.refresh();
-        if (active && session.session) await router.replace('/');
+        if (active && session.session) await router.replace(accountReturnPath(route.query['returnTo'], session.has));
       }
     }
   } finally { body.password = ''; busy.value = false; }
