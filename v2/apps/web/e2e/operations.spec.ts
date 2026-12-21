@@ -76,7 +76,7 @@ test('OPS-01 IDC-04 房间、订单与客档入口在360px显示同一实际分�
   const responsePromise=page.waitForResponse(value=>new URL(value.url()).pathname===path&&value.request().method()==='GET');
   await link.click();const response=await responsePromise;expect(response.ok()).toBe(true);await check(auditPageSchema.parse(await response.json()));
  }
- await page.goto('/rooms');await page.getByLabel('楼栋',{exact:true}).selectOption(building.id);await page.getByLabel('楼层',{exact:true}).selectOption(floor.id);await page.getByRole('button',{name:new RegExp(room.number)}).click();await openAudit(page.getByRole('dialog',{name:'房间 '+room.number,exact:true}).getByRole('link',{name:'查看房间操作记录',exact:true}),'/api/audit/room/'+room.id);
+ await page.goto('/rooms');await page.getByLabel('楼栋',{exact:true}).selectOption(building.id);await page.getByLabel('楼层',{exact:true}).selectOption(floor.id);await page.getByRole('button',{name:new RegExp(room.number)}).click();await openAudit(page.getByRole('dialog',{name:building.name+' '+room.number,exact:true}).getByRole('link',{name:'查看房间操作记录',exact:true}),'/api/audit/room/'+room.id);
  await page.goto('/reservations/'+reservation.id);await openAudit(page.getByRole('link',{name:'查看订单操作记录',exact:true}),'/api/audit/reservation/'+reservation.id);
  await page.goto('/people/'+reservation.members[0]!.personId);await openAudit(page.getByRole('link',{name:'查看客档操作记录',exact:true}),'/api/audit/person/'+reservation.members[0]!.personId);
 });

@@ -2,6 +2,7 @@
 import PageHeader from '../components/ui/PageHeader.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { BuildingsResponseSchema, FloorsResponseSchema, type RoomSummarySchema } from '@hms/contracts';
 import { request, toFailure, type RequestFailure } from '../api';
 import { useSession } from '../stores/session';
@@ -38,20 +39,48 @@ const showingHistory = ref(false);
 watch(() => selected.value?.id, () => { showingHistory.value = false; });
 let previousFocus: HTMLElement | null = null;
 let buildingSequence = 0;
-const entry = new URLSearchParams(window.location.search);
-let preference = entry.has('room') ? { buildingId: entry.get('building') ?? '', floorId: entry.get('floor') ?? '' } : lastLocation();
-let entryRoom = entry.get('room');
-watch(floorData, snapshot => {
-  if (!snapshot || !entryRoom) return;
-  const target = snapshot.rooms.find(room => room.id === entryRoom);
-  entryRoom = null;
-  if (target) openDetail(target);
+const route = useRoute();
+const router = useRouter();
+const building = computed(() => buildings.value.find(item => item.id === buildingId.value));
+let preference = lastLocation();
+let entry: { room: string; batch: string | null } | null = null;
+const initialBatch = ref<string | null>(null);
+
+function locateRoom() {
+  const snapshot = floorData.value;
+  if (!entry || !snapshot || snapshot.floor.id !== floorId.value || snapshot.floor.buildingId !== buildingId.value) return;
+  const { room, batch } = entry;
+  entry = null;
+  const target = snapshot.rooms.find(item => item.id === room);
+  if (target) openDetail(target, batch);
+}
+watch(floorData, locateRoom);
+watch([() => route.query, buildings], ([query, choices], [previous]) => {
+  if (!choices.length) return;
+  const { building: buildingKey, floor, room, batch } = query;
+  // 清掉已展开的批次时不重复定位，避免异步导航把刚关闭的抽屉重新打开。
+  if (previous['batch'] && !batch && previous['room'] === room
+    && previous['building'] === buildingKey && previous['floor'] === floor) return;
+  closeDetail();
+  entry = typeof room === 'string' ? { room, batch: typeof batch === 'string' ? batch : null } : null;
+  preference = entry || buildingKey || floor ? {
+    buildingId: typeof buildingKey === 'string' ? buildingKey : buildingId.value,
+    floorId: typeof floor === 'string' ? floor : floorId.value,
+  } : lastLocation();
+  const target = initialBuilding(choices, preference);
+  if (target && buildingId.value === target.id) {
+    floorId.value = initialFloor(target, floors.value, preference);
+    locateRoom();
+  } else buildingId.value = target?.id ?? '';
 });
+function consumeBatch() {
+  initialBatch.value = null;
+  void router.replace({ query: { ...route.query, batch: undefined }, hash: route.hash });
+}
 
 async function loadBuildings() {
   try {
     buildings.value = (await request('/api/buildings', BuildingsResponseSchema)).buildings.filter((item) => !item.archived);
-    buildingId.value = initialBuilding(buildings.value, preference)?.id ?? '';
   } catch (error: unknown) { problem.value = toFailure(error); }
 }
 async function loadFloors() {
@@ -63,11 +92,11 @@ async function loadFloors() {
     const response = await request(`/api/buildings/${buildingId.value}/floors`, FloorsResponseSchema);
     if (sequence !== buildingSequence) return;
     floors.value = response.floors.filter((item) => !item.archived);
-    const building = buildings.value.find(item => item.id === buildingId.value);
-    if (building) floorId.value = initialFloor(building, floors.value, preference);
+    if (building.value) floorId.value = initialFloor(building.value, floors.value, preference);
   } catch (error: unknown) { if (sequence === buildingSequence) problem.value = toFailure(error); }
 }
-function openDetail(room: Summary) {
+function openDetail(room: Summary, batch: string | null = null) {
+  initialBatch.value = batch;
   if (!selected.value && document.activeElement instanceof HTMLElement) previousFocus = document.activeElement;
   void selectRoom(room);
 }
@@ -118,15 +147,15 @@ onBeforeUnmount(() => { ++buildingSequence; restoreFocus(); document.body.style.
     <p v-if="loading && !floorData" role="status" class="muted">正在读取当前楼层…</p>
     <template v-if="floorData">
       <p v-if="floorProblem" class="verification-note" role="status">刷新失败，显示的是 {{ updatedTime.slice(0, 5) }} 的状态</p>
-      <div class="floor-summary"><h2 data-testid="current-floor">{{ buildings.find((building) => building.id === buildingId)?.name }} · {{ floorData.floor.name }}</h2><p class="muted">更新于 {{ updatedTime }}</p><p data-testid="floor-totals">{{ floorData.totals.rooms }} 间客房 · {{ floorData.totals.beds }} 张床 · {{ floorData.totals.utilityRooms }} 间非客房</p></div>
+      <div class="floor-summary"><h2 data-testid="current-floor">{{ building?.name }} · {{ floorData.floor.name }}</h2><p class="muted">更新于 {{ updatedTime }}</p><p data-testid="floor-totals">{{ floorData.totals.rooms }} 间客房 · {{ floorData.totals.beds }} 张床 · {{ floorData.totals.utilityRooms }} 间非客房</p></div>
       <FloorPlan :key="floorData.floor.id" :floor="floorData.floor" :rooms="floorData.rooms" @select="openDetail" />
     </template>
     <EmptyState v-else-if="!loading && !problem && !floorProblem" text="请选择已维护的楼栋与楼层。" />
     <div v-if="selected" class="drawer-backdrop" @click.self="closeDetail">
-      <section ref="drawer" tabindex="-1" class="room-drawer" role="dialog" aria-modal="true" :aria-label="`房间 ${selected.number}`" @keydown="trapFocus">
-        <div class="page-heading"><h2>房间 {{ selected.number }}</h2><el-button @click="closeDetail">关闭详情</el-button></div>
+      <section ref="drawer" tabindex="-1" class="room-drawer" role="dialog" aria-modal="true" aria-labelledby="room-heading" @keydown="trapFocus">
+        <div class="page-heading"><h2 id="room-heading">{{ building?.name }} {{ selected.number }}</h2><el-button @click="closeDetail">关闭详情</el-button></div>
         <p class="room-detail-state"><RoomState :state="selected.state" /></p>
-        <RoomCurrent v-if="detail?.current && !detailProblem && canReadDetail()" :key="detail.id" :room="detail" :current="detail.current" :initial-batch="entry.get('batch')" />
+        <RoomCurrent v-if="detail?.current && !detailProblem && canReadDetail()" :key="detail.id" :room="detail" :current="detail.current" :initial-batch="initialBatch" @batch-consumed="consumeBatch" />
         <p>{{ selected.bedCount }} 张床 · {{ selected.kind === 'GUEST' ? '客房' : '非客房' }}</p>
         <p>在住人数：{{ selected.state.people === null ? '未登记' : selected.state.people }} · 在住床位：{{ selected.state.occupiedBeds === null ? '未登记' : selected.state.occupiedBeds }}</p>
         <p v-if="selected.state.unknownReason" class="verification-note">{{ selected.state.unknownReason }}</p>

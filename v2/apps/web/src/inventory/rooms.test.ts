@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { RoomCurrentSchema } from '@hms/contracts';
 import { initialBuilding, initialFloor, lastLocation, rememberFloor } from './location';
-import { batchLink, cardBalance, cleaningLabel } from './room-detail';
+import { batchLink, cardBalance, cleaningLabel, stayDates } from './room-detail';
 import { canReassign, taskRoomLabel } from '../tasks';
 
 const buildings = [{ id: 'empty', firstRoomFloorId: null }, { id: 'a', firstRoomFloorId: 'a2' }, { id: 'b', firstRoomFloorId: 'b1' }];
@@ -36,12 +36,16 @@ it('存储损坏或不可写不影响选楼', () => {
   expect(initialBuilding(buildings)?.id).toBe('a');
 });
 
-it('房间详情展示批次的领卡人、团队、到期日、未收数和对应链接，已收齐仍可核对', () => {
+it('INV-05 LED-04 房间详情展示领卡人、团队、最后一晚、未收数和对应链接，已收齐仍可核对', () => {
   const id = crypto.randomUUID(), room = { buildingId: 'b', floorId: 'f', id: 'r' };
   const batch = { id, recipientName: '合成领卡人', expiresOn: '2026-12-23', issuedAt: '2026-12-21T00:00:00Z',
     rooms: ['云水寮 326', '东楼 326'], cardCount: 4, returnedCount: 1 };
   const stay = { id: crypto.randomUUID(), batch, teamName: '合成团队', departureOn: '2026-12-24', occupants: [] };
   expect(RoomCurrentSchema.parse({ stays: [stay], cleaning: null }).stays).toEqual([stay]);
+  expect(stayDates(stay)).toBe('住到 12-23 晚（12-24 离店）');
+  expect(stayDates({ ...stay, departureOn: '2027-01-01' })).toBe('住到 12-31 晚（01-01 离店）');
+  expect(stayDates({ ...stay, batch: null })).toBe('预计离店 2026-12-24');
+  expect(stayDates({ ...stay, departureOn: null })).toBe('预计离店 未登记');
   expect(cardBalance(batch)).toBe('整批未收 3 张');
   expect(cardBalance({ ...batch, returnedCount: 4 })).toBe('整批已收齐');
   expect(batchLink(room, id)).toBe(`/rooms?building=b&floor=f&room=r&batch=${id}`);

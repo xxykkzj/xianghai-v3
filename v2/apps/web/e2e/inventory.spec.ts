@@ -1,4 +1,4 @@
-import { shot, takingShots, testWithShots } from './helpers/shots.js';
+import { shot, testWithShots } from './helpers/shots.js';
 import { expectSignedIn } from './helpers/session.js';
 import { expect, test, type Page } from '@playwright/test';
 import { BuildingResponseSchema, CardBatchResponseSchema, RoomTypeResponseSchema, TaskPageSchema, TaskResponseSchema, FloorResponseSchema, RoomResponseSchema, SessionResponseSchema } from '@hms/contracts';
@@ -34,7 +34,7 @@ test('INV-04 INV-05：楼层汇总、用途分离、360px 与客房详情', asyn
   await expect(page.getByTestId('floor-totals')).toContainText('18 张床');
   await expect(page.getByTestId('floor-totals')).toContainText('1 间非客房');
   await page.getByRole('button', { name: /A101.*可入住/ }).click();
-  const detail = page.getByRole('dialog', { name: '房间 A101' });
+  const detail = page.getByRole('dialog', { name: '合成演练A楼 A101' });
   await expect(detail).toContainText('1 张床');
   await expect(detail).toContainText('在住人数：0');
   await expect(detail).toContainText('住宿性别');
@@ -78,7 +78,7 @@ test('IAM-02 INV-05：保洁只有摘要，不读取门锁编码与房间详情'
   await page.goto('/rooms'); await selectFloorA(page);
   await expect(page.getByRole('button', { name: /A101.*可入住/ })).toBeVisible();
   await page.getByRole('button', { name: /A101.*可入住/ }).click();
-  await expect(page.getByRole('dialog', { name: '房间 A101' })).toContainText('当前岗位仅可查看房态摘要');
+  await expect(page.getByRole('dialog', { name: '合成演练A楼 A101' })).toContainText('当前岗位仅可查看房态摘要');
   await expect(page.getByText('门锁编码', { exact: true })).toHaveCount(0);
   expect(detailRequests).toEqual([]);
   await page.goto('/inventory');
@@ -144,7 +144,7 @@ test('INV-03 INV-04：停用先核查再提交，取消后恢复事实房态', a
   await login(page, '合成前台');
   await page.goto('/rooms'); await selectFloorA(page);
   await page.getByRole('button', { name: /A101.*可入住/ }).click();
-  const detail = page.getByRole('dialog', { name: '房间 A101' });
+  const detail = page.getByRole('dialog', { name: '合成演练A楼 A101' });
   const date = await page.getByLabel('业务日期').inputValue();
   const next = new Date(`${date}T00:00:00Z`); next.setUTCDate(next.getUTCDate() + 1);
   await detail.getByLabel('停用开始日期').fill(date);
@@ -185,11 +185,11 @@ test('INV-05：关闭详情后迟到响应不能覆盖新选中的房间', async
   await received;
   await page.getByRole('button', { name: '关闭详情' }).click();
   await page.getByRole('button', { name: /A102.*可入住/ }).click();
-  const current = page.getByRole('dialog', { name: '房间 A102' });
+  const current = page.getByRole('dialog', { name: '合成演练A楼 A102' });
   await expect(current.getByText('床位编号', { exact: true })).toBeVisible();
   release?.();
   await expect(current).toContainText('A102');
-  await expect(page.getByRole('dialog', { name: '房间 A101' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: '合成演练A楼 A101' })).toHaveCount(0);
 });
 
 test('INV-G：本机无法保留核对记录时，拒绝发出写请求', async ({ page }) => {
@@ -411,7 +411,9 @@ testWithShots('KEY-01：补齐跨楼层的门锁代号后可切换设备模式',
   await post(`/buildings/${buildingId}/archive`, { expectedVersion: savedBuilding.version });
 });
 
-async function floorScenario(page: Page) {
+type PlanRoom = Pick<ReturnType<typeof syntheticFloorPlan>['rooms'][number], 'number' | 'position'>;
+
+async function createPlan(page: Page, layout: { png: Buffer; rooms: PlanRoom[] }) {
   const suffix = crypto.randomUUID().slice(0, 6);
   const building = BuildingResponseSchema.parse(await reportWrite(page, '/buildings', {
     name: '合成云水寮' + suffix, keyMode: 'MANUAL',
@@ -422,7 +424,6 @@ async function floorScenario(page: Page) {
   const type = RoomTypeResponseSchema.parse(await reportWrite(page, '/room-types', {
     name: '合成双人房' + suffix, defaultBedCount: 2, genderPolicy: 'MALE', referencePriceCents: null,
   })).roomType;
-  const layout = syntheticFloorPlan(['321', '322', '323', '324', '325', '326']);
   await reportWrite(page, '/floors/' + floor.id + '/plan', {
     expectedVersion: floor.version, filename: 'synthetic.png', contentBase64: layout.png.toString('base64'),
   }, 'PUT');
@@ -433,6 +434,65 @@ async function floorScenario(page: Page) {
       genderPolicyOverride: null, tags: [], lockCode: null,
     })).room);
   }
+  return { building, floor, rooms };
+}
+
+for (const portrait of [true, false]) {
+  const name = portrait ? '竖版平面图' : '长走廊十二间窄房';
+  testWithShots(`INV-05 ${name}完整显示房号`, async ({ page }) => {
+    test.setTimeout(60000);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await reportLogin(page);
+    const rooms = Array.from({ length: portrait ? 8 : 12 }, (_, i) => ({
+      number: 'A' + (301 + i),
+      position: portrait
+        ? { x: 0.06 + i % 2 * 0.54, y: 0.04 + Math.floor(i / 2) * 0.24, width: 0.34, height: 0.18 }
+        : { x: 0.03 + i * 0.08, y: 0.2, width: 0.06, height: 0.44 },
+    }));
+    if (portrait) rooms.push({ number: 'A309', position: { x: 0.06, y: 0.955, width: 0.88, height: 0.03 } });
+    const data = await page.evaluate(({ portrait, rooms }) => {
+      const canvas = document.createElement('canvas');
+      const w = canvas.width = portrait ? 600 : 1200;
+      const h = canvas.height = portrait ? 1200 : 600;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#fffdf8';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#e2ebe6';
+      if (portrait) ctx.fillRect(w * 0.43, 0, w * 0.14, h);
+      else ctx.fillRect(0, h * 0.67, w, h * 0.16);
+      ctx.strokeStyle = '#657a73';
+      ctx.lineWidth = 3;
+      for (const { position: p } of rooms) {
+        ctx.strokeRect(p.x * w - 6, p.y * h - 6, p.width * w + 12, p.height * h + 12);
+      }
+      return canvas.toDataURL().split(',')[1]!;
+    }, { portrait, rooms });
+    const { building, floor } = await createPlan(page, { png: Buffer.from(data, 'base64'), rooms });
+    await page.goto(`/rooms?building=${building.id}&floor=${floor.id}`);
+    const plan = page.locator('.floor-plan');
+    await expect(page.getByTestId('current-floor')).toContainText(building.name);
+    await plan.locator('img').evaluate((img: HTMLImageElement) => img.decode());
+    const labels = plan.locator('.plan-room strong');
+    await expect(labels).toHaveText(rooms.map(room => room.number));
+    expect(await plan.evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(600);
+    await expect(plan.locator('.plan-status:visible')).toHaveCount(portrait ? 8 : 0);
+    const clipped = await labels.evaluateAll(nodes => nodes.filter(node => {
+      const button = node.parentElement!.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const text = range.getBoundingClientRect();
+      return text.width === 0 || text.height < 12 || text.left < button.left || text.right > button.right
+        || text.top < button.top || text.bottom > button.bottom;
+    }).map(node => node.textContent));
+    expect(clipped).toEqual([]);
+    await shot(page, portrait ? 'inventory-portrait.png' : 'inventory-corridor.png', true);
+    await plan.getByRole('button', { name: new RegExp(rooms.at(-1)!.number) }).click();
+    await expect(page.getByRole('dialog', { name: building.name + ' ' + rooms.at(-1)!.number })).toBeVisible();
+  });
+}
+
+async function floorScenario(page: Page) {
+  const { building, floor, rooms } = await createPlan(page, syntheticFloorPlan(['321', '322', '323', '324', '325', '326']));
   const date = (offset: number) => new Date(Date.now() + 8 * 3600000 + offset * 86400000).toISOString().slice(0, 10);
   const expiresOn = date(2);
   const issue = async (roomId: string, recipientName: string) => CardBatchResponseSchema.parse(await reportWrite(page, '/card-batches', {
@@ -454,73 +514,93 @@ async function floorScenario(page: Page) {
   await reportWrite(page, '/rooms/' + rooms[2]!.id + '/closures', {
     expectedVersion: rooms[2]!.version, during: { from: date(0), to: expiresOn }, type: 'MAINTENANCE', reason: '合成检修',
   });
-  return { building, floor, active, expiresOn, task };
+  return { building, floor, active, expiresOn, departureOn: date(3), task };
 }
 
-testWithShots('INV-05 HK-03 电脑平面图、在住批次、清扫负责人和改派', async ({ page }) => {
+testWithShots('INV-05 LED-04 HK-03 电脑平面图、在住批次、清扫负责人和改派', async ({ page }) => {
   test.setTimeout(60000);
-  // 基线截图须在改动前的版本运行同一场景，不能用样式覆盖模拟旧页面。
-  const before = takingShots() && process.env['T43_SCREENSHOT_PHASE'] === 'before';
-  const capture = (name: string) => shot(page, `t43-${name}-${before ? 'before' : 'after'}.png`);
   await page.setViewportSize({ width: 1366, height: 768 });
   await reportLogin(page);
-  const { building, floor, active, expiresOn, task } = await floorScenario(page);
+  const { building, floor, active, expiresOn, departureOn, task } = await floorScenario(page);
   await page.goto('/rooms');
   await page.getByLabel('楼栋', { exact: true }).selectOption(building.id);
   await page.getByLabel('楼层', { exact: true }).selectOption(floor.id);
-  if (!before) {
-    await expect(page.getByTestId('current-floor')).toContainText(building.name);
-    await page.reload();
-    await expect(page.getByLabel('楼层', { exact: true })).toHaveValue(floor.id);
-  }
+  await expect(page.getByTestId('current-floor')).toContainText(building.name);
+  await page.reload();
+  await expect(page.getByLabel('楼层', { exact: true })).toHaveValue(floor.id);
   const plan = page.locator('.floor-plan');
   await expect(plan.locator('button')).toHaveCount(6);
   await plan.locator('img').evaluate((img: HTMLImageElement) => img.decode());
   const occupied = plan.getByRole('button', { name: /321.*已入住/ });
   await expect(occupied).toBeVisible();
-  await capture('floor');
-  if (!before) {
-    expect(await plan.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
-    for (const label of ['可入住', '已入住', '待清扫', '已停用']) {
-      const legend = page.locator('[aria-label="房态图例"]').getByText(label, { exact: true });
-      const fill = await legend.evaluate(el => getComputedStyle(el).backgroundColor);
-      await expect(plan.getByRole('button', { name: new RegExp(label) }).first()).toHaveCSS('background-color', fill);
-    }
+  await shot(page, 'inventory-floor.png');
+  expect(await plan.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+  for (const label of ['可入住', '已入住', '待清扫', '已停用']) {
+    const legend = page.locator('[aria-label="房态图例"]').getByText(label, { exact: true });
+    const fill = await legend.evaluate(el => getComputedStyle(el).backgroundColor);
+    await expect(plan.getByRole('button', { name: new RegExp(label) }).first()).toHaveCSS('background-color', fill);
   }
   await occupied.click();
-  const drawer = page.getByRole('dialog', { name: '房间 321' });
+  const drawer = page.getByRole('dialog', { name: building.name + ' 321' });
   await expect(drawer).toContainText('床位编号');
-  await capture('detail');
-  if (!before) {
-    await expect(drawer).toContainText('合成领卡人甲');
-    await expect(drawer).toContainText('合成研习组');
-    await expect(drawer).toContainText(expiresOn);
-    const balance = drawer.getByRole('link', { name: /未收 2 张/ });
-    await expect(balance).toHaveAttribute('href', new RegExp(active.id));
-    const url = await balance.getAttribute('href');
-    await balance.click();
-    await expect(drawer.getByRole('region', { name: '房卡批次' })).toContainText('已收 1 张');
-    await page.goto(url!);
-    await expect(drawer.getByRole('region', { name: '房卡批次' })).toContainText(building.name + ' 321');
-    await drawer.getByRole('button', { name: '关闭详情' }).click();
-    await plan.getByRole('button', { name: /326.*待清扫/ }).click();
-    const cleaning = page.getByRole('dialog', { name: '房间 326' });
-    await expect(cleaning).toContainText('清扫进行中 · 负责人 合成保洁');
-    await expect(cleaning).not.toContainText('合成领卡人乙');
-  }
+  await shot(page, 'inventory-detail.png');
+  await expect(drawer).toContainText('合成领卡人甲');
+  await expect(drawer).toContainText('合成研习组');
+  await expect(drawer).toContainText(`住到 ${expiresOn.slice(5)} 晚（${departureOn.slice(5)} 离店）`);
+  await expect(drawer).not.toContainText(/预计离店|房卡到期/);
+  const balance = drawer.getByRole('link', { name: /未收 2 张/ });
+  await expect(balance).toHaveAttribute('href', new RegExp(active.id));
+  const url = await balance.getAttribute('href');
+  await balance.click();
+  await expect(drawer.getByRole('region', { name: '房卡批次' })).toContainText('已收 1 张');
+  await page.goto(url!);
+  await expect(drawer.getByRole('region', { name: '房卡批次' })).toContainText(building.name + ' 321');
+  await expect(page).not.toHaveURL(/batch=/);
+  await drawer.getByRole('button', { name: '关闭详情' }).click();
+  await occupied.click();
+  await expect(balance).toHaveAttribute('aria-expanded', 'false');
+  await drawer.getByRole('button', { name: '关闭详情' }).click();
+  await plan.getByRole('button', { name: /326.*待清扫/ }).click();
+  const cleaning = page.getByRole('dialog', { name: building.name + ' 326' });
+  await expect(cleaning).toContainText('清扫进行中 · 负责人 合成保洁');
+  await expect(cleaning).not.toContainText('合成领卡人乙');
+  await cleaning.getByRole('button', { name: '关闭详情' }).click();
+  await page.getByRole('navigation', { name: '同组导航' }).getByRole('link', { name: '房态', exact: true }).click();
+  await expect(page).toHaveURL(/\/rooms$/);
+  await selectFloorA(page);
+  await page.goBack();
+  await expect(balance).toHaveAttribute('aria-expanded', 'false');
+  const filtered = page.waitForRequest(request => {
+    const { pathname, searchParams } = new URL(request.url());
+    return pathname === '/api/card-batches' && searchParams.get('q') === '321'
+      && searchParams.get('expiresFrom') === expiresOn && searchParams.get('expiresTo') === expiresOn;
+  });
+  await drawer.getByRole('button', { name: '去收卡' }).click();
+  await filtered;
+  await expect(page.getByTestId('ledger-batch-' + active.id).getByRole('button', { name: '收回' })).toBeFocused();
   await page.goto('/tasks');
   await page.getByLabel('筛选楼栋', { exact: true }).selectOption(building.id);
   await page.getByLabel('筛选楼层', { exact: true }).selectOption(floor.id);
   await expect(page.getByTestId('task-row')).toHaveCount(1);
   await expect(page.locator(`[data-task-id="${task.id}"]`)).toBeVisible();
   await expect(page.getByTestId('task-list')).toHaveAttribute('aria-busy', 'false');
-  await capture('tasks');
-  if (before) return;
+  await shot(page, 'inventory-tasks.png');
   await expect(page.getByTestId('task-row')).toContainText(building.name + ' 326');
   await expect(page.getByTestId('task-list')).not.toContainText('请先联系前台调整');
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/tasks/options', async route => {
+    await delayed;
+    await route.continue();
+  }, { times: 1 });
   await page.getByRole('link', { name: '改派', exact: true }).click();
   await expect(page.getByTestId('task-detail')).not.toContainText('请先联系前台调整');
-  await page.getByLabel('负责员工', { exact: true }).selectOption({ label: '合成前台' });
+  const assignee = page.getByLabel('负责员工', { exact: true });
+  await expect(assignee.locator('option:checked')).toHaveText('合成保洁');
+  release();
+  await expect(assignee.locator('option').filter({ hasText: '合成前台' })).toBeAttached();
+  await expect(assignee.locator('option:checked')).toHaveText('合成保洁');
+  await assignee.selectOption({ label: '合成前台' });
   await page.getByRole('button', { name: '确认分派' }).click();
   await expect(page.getByTestId('task-detail')).toContainText('负责员工：合成前台');
 });

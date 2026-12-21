@@ -5,6 +5,39 @@ import { taskStatusLabels } from '../tasks';
 
 type Batch = NonNullable<RoomCurrent['stays'][number]['batch']>;
 
+export function stayDates(stay: RoomCurrent['stays'][number]) {
+  if (!stay.batch || !stay.departureOn) return `预计离店 ${stay.departureOn ?? '未登记'}`;
+  // 续住可能改变离店日，最后一晚以住宿段为准。
+  const lastNight = new Date(stay.departureOn + 'T00:00:00Z');
+  lastNight.setUTCDate(lastNight.getUTCDate() - 1);
+  return `住到 ${lastNight.toISOString().slice(5, 10)} 晚（${stay.departureOn.slice(5)} 离店）`;
+}
+
+export function filterLedger(roomNumber: string, batch: Batch) {
+  // 首页只接受表单筛选，房号可能跨楼重复，用到期日缩小范围后再按批次定位。
+  const ledger = document.querySelector('.card-ledger');
+  const form = ledger?.querySelector<HTMLFormElement>('form.ledger-filters');
+  const search = form?.querySelector<HTMLInputElement>('.ledger-search input');
+  if (!ledger || !form || !search) return;
+  const advanced = form.querySelector('details');
+  if (advanced) advanced.open = true;
+  for (const input of [search, ...form.querySelectorAll<HTMLInputElement>('input[type=date]')]) {
+    input.value = input === search ? roomNumber : batch.expiresOn;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  form.requestSubmit();
+  const results = ledger.querySelector('[aria-label="房卡批次"]');
+  if (!results) return;
+  const observer = new MutationObserver(() => {
+    if (results.getAttribute('aria-busy') === 'true') return;
+    observer.disconnect();
+    if (document.activeElement !== document.body) return;
+    const row = results.querySelector(`[data-testid="ledger-batch-${batch.id}"]`);
+    row?.querySelector<HTMLButtonElement>('button.el-button--primary, .ledger-row-collect')?.focus();
+  });
+  observer.observe(results, { attributes: true, attributeFilter: ['aria-busy'] });
+}
+
 export function cardBalance(batch: Pick<Batch, 'cardCount' | 'returnedCount' | 'rooms'>) {
   const remaining = batch.cardCount - batch.returnedCount;
   return (batch.rooms.length > 1 ? '整批' : '') + (remaining ? `未收 ${remaining} 张` : '已收齐');
