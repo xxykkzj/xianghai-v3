@@ -1,8 +1,8 @@
 import { h, type FunctionalComponent } from 'vue';
 import { ElButton } from 'element-plus';
 import type { CardBatch } from '@hms/contracts';
-import { departureRooms, roomLabel, roomOccupancyLabel } from '../../ledger/form';
-import { batchBadges, remainingCards } from '../../ledger/status';
+import { roomLabel, roomOccupancyLabel } from '../../ledger/form';
+import { batchBadges, remainingCards, returnAction } from '../../ledger/status';
 import { statusTokens } from '../../status/tokens';
 
 type Props = { batch: CardBatch; canManage: boolean; writeBlocked: boolean };
@@ -26,8 +26,7 @@ export const CardLedgerRow: FunctionalComponent<Props, Emits> = ({ batch, canMan
     headcount && ' · ' + headcount,
   ] : context);
   const badges = batchBadges(batch);
-  const collectLabel = remaining > 0 ? '收回' : departureRooms(batch).length ? '离店与注销'
-    : !batch.markedDisabledInLock ? '补记注销' : '';
+  const action = returnAction(batch);
 
   return h('li', { class: 'ledger-row', 'data-testid': `ledger-batch-${batch.id}` }, [
     h('button', {
@@ -50,10 +49,10 @@ export const CardLedgerRow: FunctionalComponent<Props, Emits> = ({ batch, canMan
       h('span', { 'aria-hidden': 'true' }, '·'),
       h('time', { datetime: batch.expiresOn, class: { 'danger-text': batch.status === 'overdue' } }, batch.expiresOn),
     ]),
-    canManage && collectLabel && h(ElButton, {
+    canManage && action && h(ElButton, {
       class: 'ledger-row-collect', size: 'small', type: remaining > 0 ? 'primary' : '',
       disabled: writeBlocked, onClick: () => emit('collect'),
-    }, () => collectLabel),
+    }, () => action.label),
   ]);
 };
 

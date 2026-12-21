@@ -23,8 +23,10 @@ onMounted(() => { if (props.initialBatch) emit('batch-consumed'); });
         :aria-controls="`batch-${stay.batch.id}`" @click.exact.prevent="expanded = expanded === stay.batch.id ? null : stay.batch.id">
         {{ cardBalance(stay.batch) }} · {{ expanded === stay.batch.id ? '收起批次' : '查看批次' }}
       </a>
-      <RouterLink v-if="stay.batch.returnedCount < stay.batch.cardCount && session.has('reservations.manage')"
-        class="collect text-link" :to="{ path: '/', query: { batch: stay.batch.id } }">去收卡</RouterLink>
+      <RouterLink v-if="session.has('reservations.manage')"
+        class="collect text-link" :to="{ path: '/', query: { batch: stay.batch.id, room: room.id } }">
+        {{ stay.batch.returnedCount < stay.batch.cardCount ? '去收卡' : '办理离店' }}
+      </RouterLink>
       <section v-show="expanded === stay.batch.id" :id="`batch-${stay.batch.id}`" aria-label="房卡批次">
         <strong>房卡批次 · {{ displayTime(stay.batch.issuedAt) }} 制卡</strong>
         <p>共 {{ stay.batch.cardCount }} 张 · 已收 {{ stay.batch.returnedCount }} 张</p>

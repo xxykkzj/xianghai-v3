@@ -1,5 +1,17 @@
 import { expect, it } from 'vitest';
-import { batchBadges, headcountLabel, remainingCards } from './status';
+import { batchBadges, headcountLabel, initialDepartureLinks, remainingCards } from './status';
+
+it('LED-04 台账预选整批，房态只按房间 ID 预选在住的房间，失效链接不回退整批', () => {
+  const east = { roomId: 'east', linkId: 'a', stayId: 's1', canDepart: true };
+  const west = { roomId: 'west', linkId: 'b', stayId: 's2', canDepart: true };
+  expect(initialDepartureLinks([east, west], undefined)).toEqual(['a', 'b']);
+  expect(initialDepartureLinks([east, west], 'west')).toEqual(['b']);
+  for (const source of [null, '', 'unknown', ['east', 'west']]) {
+    expect(initialDepartureLinks([east, west], source)).toBeNull();
+  }
+  expect(initialDepartureLinks([{ ...east, canDepart: false }, west], 'east')).toBeNull();
+  expect(initialDepartureLinks([{ ...east, departed: true }, west], 'east')).toBeNull();
+});
 
 it('剩余张数与人数使用各自的口径', () => {
   expect(remainingCards({ cardCount: 37, returnedCount: 7 })).toBe(30);
