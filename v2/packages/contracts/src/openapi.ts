@@ -344,12 +344,20 @@ export const openApiDocument = {
         ...reservationRead('listCardBatches', reservationReadCapability, 'CardBatchList',
           Object.entries(ledger.CardBatchQuerySchema.shape).map(([name, field]) => ({
             name, in: 'query', required: false, schema: jsonSchema(field),
+            ...(name === 'q' ? { deprecated: true, description: '仅兼容旧客户端。有关键词请改用 POST /api/card-batches/search。' } : {}),
           }))),
         tags: ['LED-03'], description: '默认在用含过期未收，按到期日筛选时含首尾两天。按制卡时间倒序分页。',
       },
       post: {
         ...reservationWrite('createCardBatch', reservationManageCapability, 'CreateCardBatch', 'CardBatchResponse', '201', []),
         tags: ['LED-01', 'LED-02'], description: '占房区间为北京时间今天至到期日次日，左闭右开。旧卡风险确认使用原幂等键和 confirmCardRisk，改为只登记需换新键。',
+      },
+    },
+    '/api/card-batches/search': {
+      post: {
+        ...reservationWrite('searchCardBatches', reservationReadCapability, 'CardBatchQuery', 'CardBatchList', '200', []),
+        tags: ['LED-03'], description: '台账只读筛选。关键词仅放请求正文，沿用列表的筛选和分页规则，不保存查询回执。',
+        responses: { '200': response('CardBatchList', '匹配的房卡批次与分页信息。'), ...errors },
       },
     },
     '/api/card-batches/{id}/returns': {
@@ -422,6 +430,7 @@ export const openApiDocument = {
     },
     schemas: {
       CreateCardBatch: jsonSchema(ledger.CreateCardBatchSchema, 'input'),
+      CardBatchQuery: jsonSchema(ledger.CardBatchQuerySchema, 'input'),
       ReturnCards: jsonSchema(ledger.ReturnCardsSchema),
       EditCardBatchRooms: jsonSchema(ledger.EditCardBatchRoomsSchema, 'input'),
       CardBatchResponse: jsonSchema(ledger.CardBatchResponseSchema),

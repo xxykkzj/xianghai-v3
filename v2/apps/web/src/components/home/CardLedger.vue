@@ -6,7 +6,7 @@ import {
   type CardBatch, type CardBatchQuery,
 } from '@hms/contracts';
 import { useLatestRead } from '../../integrations/read';
-import { cardBatchListUrl, writeCardBatch, type LedgerWrite } from '../../ledger/api';
+import { cardBatchListRequest, writeCardBatch, type LedgerWrite } from '../../ledger/api';
 import { purposeLabels, roomIssueText, roomLabel, roomOccupancyLabel } from '../../ledger/form';
 import { batchBadges, headcountLabel, remainingCards, returnAction } from '../../ledger/status';
 import { useProtectedOperation } from '../../reservations/operation';
@@ -190,14 +190,14 @@ function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
 async function refresh() {
   reader.value.value = null;
   if (hasBatchLink.value) {
-    if (batchId.value) return reader.load(cardBatchListUrl({ batchId: batchId.value, status: 'all', page: 1, pageSize }));
+    if (batchId.value) return reader.load(cardBatchListRequest({ batchId: batchId.value, status: 'all', page: 1, pageSize }));
     reader.invalidate();
     return null;
   }
-  const page = await reader.load(cardBatchListUrl(query.value));
+  const page = await reader.load(cardBatchListRequest(query.value));
   if (page && page.page > 1 && (page.page - 1) * page.pageSize >= page.total) {
     query.value = { ...query.value, page: Math.max(1, Math.ceil(page.total / page.pageSize)) };
-    return reader.load(cardBatchListUrl(query.value));
+    return reader.load(cardBatchListRequest(query.value));
   }
   return page;
 }

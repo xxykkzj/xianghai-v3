@@ -189,7 +189,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   await acceptApprovalEvent(app.runtime,{...event,eventId:randomUUID(),action:'REVOKE'});
   expect((await detail()).allowedActions).not.toContain('REGISTER');
   expect((await write('/card-batches',initial)).json()).toMatchObject({code:'APPROVAL_REVOKED'});
-  const ledger=CardBatchListSchema.parse((await read('/card-batches?status=all&q='+encodeURIComponent(recipientName))).json());
+  const ledger=CardBatchListSchema.parse((await write('/card-batches/search',{status:'all',q:recipientName})).json());
   expect(ledger.items).toHaveLength(3);
   for(const item of ledger.items)expect(item).toMatchObject({approvalInboxId:approval.id,approvalRevoked:item.id!==batch.id,returnedCount:item.id===batch.id?2:0});
  });
@@ -223,7 +223,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   expect(await app.runtime.db.selectFrom('approval_inbox').selectAll().where('id','=',approval.id).executeTakeFirstOrThrow()).toMatchObject({
    source_revision_id:before.source_revision_id,normalized_revision_id:before.normalized_revision_id,claim_token:null,
   });
-  const ledger=CardBatchListSchema.parse((await read('/card-batches?status=all&q='+encodeURIComponent(recipientName))).json());
+  const ledger=CardBatchListSchema.parse((await write('/card-batches/search',{status:'all',q:recipientName})).json());
   expect(ledger.items).toEqual([expect.objectContaining({id:batch.id,approvalRevoked:true})]);
  });
  it('LED-08 detail and list count the current corrected draft or historical normalized roster',async()=>{

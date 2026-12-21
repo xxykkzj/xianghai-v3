@@ -9,7 +9,8 @@ import { departureRooms, roomLabel, type LedgerRoom } from './form';
 
 const batches = '/api/card-batches';
 
-export function cardBatchListUrl(query: CardBatchQuery): string {
+export function cardBatchListRequest(query: CardBatchQuery) {
+  if (query.q) return { url: batches + '/search', body: query };
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== '') params.set(key, String(value));

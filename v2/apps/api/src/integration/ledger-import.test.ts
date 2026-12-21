@@ -117,7 +117,8 @@ it('LED-07 管理员逐行预览确认，已撤与未选房间不关联，历史
   expect(await db.selectFrom('task').select('id').where('room_id', 'in', rooms).execute()).toEqual([]);
   expect(await db.selectFrom('audit_event').select('entity_id').where('action', '=', 'reservation.ledger.imported')
     .where('entity_id', 'in', ids).execute()).toHaveLength(2);
-  const listing = await app.app.inject({ url: '/api/card-batches?' + new URLSearchParams({ q: numbers[0]!, status: 'all' }), headers: front });
+  const listing = await app.app.inject({ method: 'POST', url: '/api/card-batches/search',
+    headers: { origin, ...front, 'idempotency-key': randomUUID() }, payload: { q: numbers[0]!, status: 'all' } });
   const { items } = CardBatchListSchema.parse(listing.json());
   expect(items).toMatchObject([{ id: ids[0], source: 'IMPORT', needsReview: true, issuedByName: '合成制卡人', withdrawnRoomTokens: [numbers[2]] }]);
   const edit = await app.app.inject({ method: 'PATCH', url: `/api/card-batches/${ids[0]}/rooms`,

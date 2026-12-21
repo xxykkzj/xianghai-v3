@@ -1,6 +1,6 @@
 import { shot, takingShots, testWithShots } from './helpers/shots.js';
 import { createRequire } from 'node:module';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import {
   BuildingResponseSchema, CardBatchListSchema, CardBatchResponseSchema, createApiError, FloorResponseSchema,
   ReservationResponseSchema, RoomResponseSchema, RoomTypeResponseSchema, TaskPageSchema,
@@ -20,10 +20,7 @@ function tomorrow() {
 }
 
 async function batches(page: Page, q: string, status = 'all') {
-  const query = new URLSearchParams({ q, status });
-  const response = await page.request.get('/api' + ledgerPath + '?' + query);
-  expect(response.status()).toBe(200);
-  return CardBatchListSchema.parse(await response.json()).items;
+  return CardBatchListSchema.parse(await reportWrite(page, ledgerPath + '/search', { q, status })).items;
 }
 
 async function createBatch(page: Page, name: string, data: object = {}) {
@@ -191,14 +188,27 @@ testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋�
   await expect(searchHistory).toHaveValue(east.label);
   await expect(stays).toHaveAttribute('aria-pressed', 'true');
   await test.step('台账无匹配时复用首页历史，按原批次只读查看', async () => {
+    const urls: string[] = [];
+    const recordUrl = (request: Request) => { urls.push(request.url()); };
+    page.on('request', recordUrl);
+    const filtered = page.waitForResponse(response => new URL(response.url()).pathname === '/api/card-batches/search');
     await search.fill(name);
     await search.press('Enter');
+    const result = await filtered;
+    expect(result.status()).toBe(200);
+    expect(result.request().method()).toBe('POST');
+    expect(result.request().postDataJSON()).toMatchObject({ q: name, status: 'in_use' });
+    expect(new URL(result.url()).search).toBe('');
     const fallback = ledger(page).getByRole('button', { name: '到入住历史搜索', exact: true });
     await expect(fallback).toBeVisible();
     const read = page.waitForResponse(response => new URL(response.url()).pathname === '/api/people/stay-history/search'
       && response.request().method() === 'POST' && response.request().postDataJSON().q === name);
     await fallback.click();
-    expect((await read).ok()).toBe(true);
+    const historyResponse = await read;
+    page.off('request', recordUrl);
+    expect(historyResponse.ok()).toBe(true);
+    expect(new URL(historyResponse.url()).search).toBe('');
+    expect(decodeURIComponent(urls.join('\n'))).not.toContain(name);
     await expect(searchHistory).toHaveValue(name);
     await expect(historyRow).toContainText(`领卡人 ${name}，住客未登记`);
     await expect(page).toHaveURL(/\/$/u);
@@ -1004,13 +1014,12 @@ test('LED-03 服务器分页保留筛选并可回到原页', async ({ page }) =>
   await expect(ledger(page).getByText('第 2 / 2 页 · 共 21 批')).toBeVisible();
   const name = names[0]!;
   await search.fill(name);
-  const filtered = page.waitForResponse(response => {
-    const { pathname, searchParams } = new URL(response.url());
-    return pathname === '/api' + ledgerPath && searchParams.get('status') === 'all';
-  });
+  const filtered = page.waitForResponse(response => new URL(response.url()).pathname === '/api/card-batches/search');
   await ledger(page).getByRole('combobox', { name: '状态', exact: true }).selectOption('all');
   const response = await filtered;
-  expect(new URL(response.url()).searchParams.get('q')).toBe(name);
+  expect(new URL(response.url()).search).toBe('');
+  expect(response.request().method()).toBe('POST');
+  expect(response.request().postDataJSON()).toMatchObject({ q: name, status: 'all', page: 1 });
   expect(CardBatchListSchema.parse(await response.json())).toMatchObject({ page: 1, total: 1 });
   await expect(visible).toHaveCount(1);
   await expect(visible.first()).toContainText(name);
