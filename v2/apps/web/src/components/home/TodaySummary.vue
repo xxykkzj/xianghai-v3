@@ -16,7 +16,7 @@ const metrics: readonly { key: ReportDashboardMetric; label: string }[] = [
   { key: 'PEOPLE_CURRENT', label: '当前在住' },
   { key: 'PEOPLE_PENDING_ARRIVAL', label: '待到' },
   { key: 'PEOPLE_PENDING_DEPARTURE', label: '应离未离' },
-  { key: 'PEOPLE_OVERDUE', label: '逾期' },
+  { key: 'PEOPLE_OVERDUE', label: '逾期未退住宿' },
   { key: 'ROOMS_AVAILABLE', label: '可用房间' },
   { key: 'ROOMS_NEEDS_CLEANING', label: '待清扫房间' },
 ];
@@ -70,14 +70,15 @@ onMounted(() => { void refresh(); });
       <KpiStrip :items="items"><template #action><RouterLink v-if="canVisit('/reports', session.has)" to="/reports">完整统计</RouterLink></template></KpiStrip>
       <div v-if="uncertain.length" class="today-unknowns">
         <div v-for="metric in uncertain" :key="metric.key" :data-testid="`today-unknown-${metric.key}`">
-          <span>{{ metric.label }}：未登记 · 已知小计 {{ metric.value.knownValue }} · 未登记范围 {{ metric.value.unknownCount }} 项</span>
+          <span>{{ metric.label }}：<template v-if="metric.value.knownValue">已登记 {{ metric.value.knownValue }} 人，另有 </template>{{ metric.value.unknownCount }} 间按房登记，人数未登记</span>
           <HelpTip :title="`${metric.label}说明`">
-            <p>已知小计 {{ metric.value.knownValue }}；未登记范围 {{ metric.value.unknownCount }} 项，不能据此推算人数。</p>
+            <p>按房登记的房间没有住客人数，无法计算总人数。</p>
             <p v-for="reason in metric.value.unknownReasons" :key="reason">{{ reason }}</p>
           </HelpTip>
         </div>
       </div>
       <p class="muted today-basis" data-testid="today-summary-basis">{{ reader.value.value.query.date }} · 北京时间 · 同一统计快照</p>
+      <p class="muted today-basis">逾期未退住宿按计划离店日统计人数，台账的逾期未收按房卡到期日统计批次。</p>
     </template>
     <div class="today-refresh"><el-button size="small" :loading="reader.loading.value" @click="refresh">刷新今日数字</el-button></div>
     <DetailDrawer v-model="drawerOpen" :title="selected ? `${selected.title} · 明细` : '统计明细'">

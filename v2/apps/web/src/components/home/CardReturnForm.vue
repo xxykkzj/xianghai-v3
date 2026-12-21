@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { CardBatch, ReturnCards } from '@hms/contracts';
-import { departureRooms, parseReturnCount, parseReturnForm, roomLabel } from '../../ledger/form';
+import { defaultDeparture, departureRooms, parseReturnCount, parseReturnForm, roomLabel } from '../../ledger/form';
 import { remainingCards } from '../../ledger/status';
 
 const props = defineProps<{ batch: CardBatch; disabled: boolean }>();
@@ -12,6 +12,9 @@ const disabledInLock = ref(false);
 const remaining = computed(() => remainingCards(props.batch));
 const rooms = computed(() => departureRooms(props.batch));
 const depart = ref(false);
+watch(mode, value => {
+  depart.value = defaultDeparture(value, props.batch.expiresOn, rooms.value.length > 0);
+}, { immediate: true });
 const selectedLinks = ref(rooms.value.map(room => room.linkId));
 const result = computed(() => parseReturnForm(mode.value, amount.value, props.batch, disabledInLock.value,
   depart.value ? rooms.value.filter(room => selectedLinks.value.includes(room.linkId)) : undefined));
@@ -24,6 +27,7 @@ function submit() {
 <template>
   <form class="ledger-fields" @submit.prevent="submit">
     <p>{{ batch.recipientName }} · 未收 {{ remaining }} 张（已收 {{ batch.returnedCount }} / {{ batch.cardCount }}）</p>
+    <p>到期日 {{ batch.expiresOn }}（北京时间）</p>
     <fieldset v-if="remaining > 0" :disabled="disabled">
       <legend>收回范围</legend>
       <label class="checkbox-label"><input v-model="mode" type="radio" value="all" />收回全部 {{ remaining }} 张</label>

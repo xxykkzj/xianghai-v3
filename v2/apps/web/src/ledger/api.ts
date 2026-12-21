@@ -46,7 +46,10 @@ export async function loadLedgerRooms(date: string, signal: AbortSignal): Promis
       const url = `/api/floors/${floor.id}/rooms?date=${date}`;
       const { rooms } = await request(url, FloorRoomsResponseSchema, { signal });
       return rooms.filter(room => room.kind === 'GUEST' && !room.archived)
-        .map(room => ({ roomId: room.id, roomNumber: room.number, buildingName: building.name }));
+        .map(room => ({
+          roomId: room.id, roomNumber: room.number, buildingName: building.name,
+          genderPolicy: room.effectiveGenderPolicy ?? 'ANY', state: room.state,
+        }));
     }))).flat();
   }));
   return choices.flat().sort((a, b) => roomLabel(a).localeCompare(roomLabel(b), 'zh-CN', { numeric: true }));

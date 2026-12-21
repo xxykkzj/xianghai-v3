@@ -75,7 +75,7 @@ export const AllocationPreviewSchema = AllocationPlanSchema;
 export const AllocationIssueCodeSchema = z.enum(['ALLOCATION_CAPACITY', 'ALLOCATION_GENDER', 'ALLOCATION_CONFLICT', 'ALLOCATION_CLOSED', 'PERSON_STAY_CONFLICT', 'MEMBER_ALREADY_ASSIGNED', 'MEMBER_INVALID', 'ROOM_NOT_AVAILABLE', 'UTILITY_NOT_LODGING', 'STALE_VERSION', 'RESERVATION_STATE_CONFLICT', 'CARD_RETURN_REQUIRED', 'DATE_OUTSIDE_RESERVATION']);
 export const AllocationIssueSchema = z.strictObject({
   code: AllocationIssueCodeSchema, message: z.string().min(1).max(500), clientId: IdSchema.nullable(), roomId: IdSchema.nullable(),
-  roomNumber: z.string().max(40).nullable(), memberIds: z.array(IdSchema).max(500),
+  roomNumber: z.string().max(40).nullable(), buildingName: z.string().max(100).optional(), memberIds: z.array(IdSchema).max(500),
   reservationId: IdSchema.nullable(), reservationReference: z.string().max(100).nullable(), during: DateRangeSchema.nullable(),
 });
 export const AllocationConflictDetailsSchema = z.strictObject({ issues: z.array(AllocationIssueSchema).max(2000) });

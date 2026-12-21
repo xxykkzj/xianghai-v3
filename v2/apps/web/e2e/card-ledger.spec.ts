@@ -38,7 +38,7 @@ async function findBatch(page: Page, name: string) {
   await expect(ledger(page).getByText(name, { exact: true })).toBeVisible();
 }
 
-async function createRoom(page: Page, prefix: string, number: string, keyMode: 'MANUAL' | 'DEVICE' = 'MANUAL') {
+async function createRoom(page: Page, prefix: string, number: string, keyMode: 'MANUAL' | 'DEVICE' = 'MANUAL', genderPolicy: 'MALE' | 'ANY' = 'MALE') {
   const building = BuildingResponseSchema.parse(await reportWrite(page, '/buildings', {
     name: unique(prefix), keyMode: 'MANUAL',
   })).building;
@@ -46,7 +46,7 @@ async function createRoom(page: Page, prefix: string, number: string, keyMode: '
     buildingId: building.id, name: '合成台账一层', sortOrder: 1,
   })).floor;
   const type = RoomTypeResponseSchema.parse(await reportWrite(page, '/room-types', {
-    name: unique('台账房型'), defaultBedCount: 2, genderPolicy: 'MALE', referencePriceCents: null,
+    name: unique('台账房型'), defaultBedCount: 2, genderPolicy, referencePriceCents: null,
   })).roomType;
   const room = RoomResponseSchema.parse(await reportWrite(page, '/rooms', {
     buildingId: building.id, floorId: floor.id, roomTypeId: type.id, kind: 'GUEST', number,
@@ -60,6 +60,98 @@ async function createRoom(page: Page, prefix: string, number: string, keyMode: '
   }
   return { roomId: room.id, floorId: floor.id, label: building.name + '/' + number };
 }
+
+test('T42 跨栋提示选择 102 后保存，到期收回全部默认离店', async ({ page }, info) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1280, height: 960 });
+  await reportLogin(page);
+  const east = await createRoom(page, '东楼', '102', 'MANUAL', 'ANY');
+  const west = await createRoom(page, '西楼', '102');
+  await logout(page);
+  await reportLogin(page, '合成前台');
+  const name = unique('当日到期');
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const baseline = process.env['T42_BASELINE'] === '1';
+  if (!baseline) await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      for (const drawer of document.querySelectorAll('.detail-drawer')) {
+        if (drawer.getClientRects().length && drawer.textContent?.includes('房卡风险核对')) {
+          document.body.dataset['riskFlash'] = 'true';
+        }
+      }
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  async function shot(scene: string) {
+    const file = 't42-' + scene + (baseline ? '-before.png' : '-after.png');
+    const path = info.outputPath('shots', file);
+    await page.screenshot({ path, animations: 'disabled' });
+    await info.attach(file, { path, contentType: 'image/png' });
+  }
+  await ledger(page).getByRole('button', { name: '登记房卡', exact: true }).click();
+  const form = page.getByRole('dialog', { name: '登记房卡', exact: true });
+  await form.getByLabel('领卡人').fill(name);
+  await form.getByLabel('到期日', { exact: true }).fill(today);
+  const room = form.getByLabel('房号', { exact: true });
+  const save = form.getByRole('button', { name: '保存登记' });
+  if (!baseline) {
+    await room.fill('合成不存在的房间');
+    await form.getByRole('button', { name: /未找到房间/ }).click();
+    await expect(room).toBeFocused();
+  }
+  await room.fill('102');
+  if (baseline) {
+    await expect(form.getByLabel('从房源选房')).toBeVisible();
+    await shot('rooms');
+    await room.fill(east.label);
+  } else {
+    const list = form.getByRole('listbox', { name: '匹配的房间' });
+    const option = list.getByRole('option').filter({ hasText: east.label });
+    await expect(option).toContainText('可入住');
+    await expect(list.getByRole('option').filter({ hasText: west.label })).toContainText('可入住');
+    await expect(save).toBeDisabled();
+    await shot('rooms');
+    await option.click();
+    await expect(room).toHaveValue(east.label);
+    await expect(list).toBeHidden();
+    await expect(save).toBeDisabled();
+    await form.getByRole('button', { name: /请选择.*入住性别/ }).click();
+    await expect(form.getByLabel(/入住性别/)).toBeFocused();
+    await expect(form.getByLabel(/入住性别/)).toHaveValue('');
+    await expect(form.locator('select[name^="gender-"] option:checked')).toHaveText('请选择');
+  }
+  await form.getByLabel(/入住性别/).selectOption('FEMALE');
+  await save.click();
+  await expect(form).toBeHidden();
+  const [batch] = await batches(page, name, 'in_use');
+  expect(batch).toMatchObject({ expiresOn: today, rooms: [{ roomId: east.roomId, gender: 'FEMALE', canDepart: true }] });
+  await findBatch(page, name);
+  const row = batchRow(page, batch!.id);
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toContainText(east.label);
+  if (!baseline) {
+    const cell = row.locator('td').filter({ hasText: east.label }).locator('.data-table-value');
+    await expect.poll(() => cell.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  }
+  await shot('desktop');
+  await row.getByRole('button', { name: '收回', exact: true }).click();
+  const collect = page.getByRole('dialog', { name: '收回房卡' });
+  const depart = collect.getByRole('checkbox', { name: '同时办理离店' });
+  const all = collect.getByRole('radio', { name: /收回全部/ });
+  await expect(all).toBeChecked();
+  await expect(depart).toBeChecked({ checked: !baseline });
+  await shot('return');
+  await collect.getByRole('radio', { name: '部分收回' }).check();
+  await expect(depart).not.toBeChecked();
+  await all.check();
+  if (baseline) await depart.check();
+  await expect(depart).toBeChecked();
+  await expect(collect.getByRole('checkbox', { name: east.label })).toBeChecked();
+  await collect.getByRole('button', { name: '确认收回并离店' }).click();
+  await expect(collect).toBeHidden();
+  if (!baseline) await expect(page.locator('body')).not.toHaveAttribute('data-risk-flash', 'true');
+  expect((await batches(page, name, 'returned'))[0]?.rooms[0]?.departed).toBe(true);
+});
 
 test('LED-01/02 前台直接登记跨栋同号两间房，整房入住并追溯关联住宿段已有单卡', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -324,7 +416,7 @@ test('LED-02 房间冲突可只登记待核对，随后补加、移除误录房�
   await form.getByRole('button', { name: '保存登记' }).click();
   const outcome = form.locator('.outcome-notice');
   await expect(outcome).toContainText(/已有住宿安排|冲突/);
-  await expect(outcome.locator('.conflict-list')).toContainText('101');
+  await expect(outcome.locator('.conflict-list')).toContainText(occupied.label);
   await expect(form.getByRole('button', { name: '只登记不占房' })).toBeVisible();
   await outcome.scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath('shots', 'room-conflict.png') });
