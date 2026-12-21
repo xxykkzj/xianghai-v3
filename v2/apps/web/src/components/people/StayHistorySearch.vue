@@ -59,6 +59,8 @@ function openFromLedger(search: string | { roomId: string; label: string }) {
     q.value = '';
     choose({ roomId: search.roomId }, search.label);
   }
+  // 条件变更由查询监听处理。只有已经结束的同一查询需要主动重读。
+  if (applied && applied === query.value && !pending.value) void loadFirstPage(applied);
   historyHeading.value?.focus();
 }
 
