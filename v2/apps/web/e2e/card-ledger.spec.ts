@@ -457,10 +457,15 @@ testWithShots('LED-04 HK-01 跨栋同号房分次收卡，按所选房间离店�
   await expect(departDialog.getByRole('button', { name: /请勾选办理离店或已在必达确认注销/ })).toBeVisible();
   await departCheck.check();
   await lastRoom.check();
+  await departDialog.getByRole('checkbox', { name: '已在必达确认本批全部注销' }).check();
+  const scope = departDialog.getByText('本次确认注销的全部房间');
+  await expect(scope).toContainText(first.label);
+  await expect(scope).toContainText(second.label);
+  await shot(page, 'card-return-lock-scope.png');
   await confirmDepart.click();
   await expect(departDialog).toBeHidden();
   const [updated] = await batches(page, batch.recipientName);
-  expect(updated).toMatchObject({ returnedCount: batch.cardCount, rooms: expect.arrayContaining([
+  expect(updated).toMatchObject({ returnedCount: batch.cardCount, markedDisabledInLock: true, rooms: expect.arrayContaining([
     expect.objectContaining({ roomId: first.roomId, departed: true }),
     expect.objectContaining({ roomId: second.roomId, departed: true }),
   ]) });
@@ -474,7 +479,8 @@ testWithShots('LED-02 房间冲突可只登记待核对，随后补加、移除�
     rooms: [{ roomId: occupied.roomId }],
   });
   const original = CardBatchResponseSchema.parse(await reportWrite(page, ledgerPath + '/' + occupiedBatch.id + '/returns',
-    { count: 0, expectedReturnedCount: occupiedBatch.returnedCount, markedDisabledInLock: true })).batch;
+    { count: 0, expectedReturnedCount: occupiedBatch.returnedCount, markedDisabledInLock: true,
+      expectedRoomLinkIds: occupiedBatch.rooms.map(room => room.linkId) })).batch;
   const name = unique('冲突领卡');
   await ledger(page).getByRole('button', { name: '登记房卡', exact: true }).click();
   const form = page.getByRole('dialog', { name: '登记房卡' });

@@ -215,14 +215,16 @@ export function parseReturnCount(text: string, remaining: number): number | null
 }
 
 export function parseReturnForm(
-  mode: 'all' | 'partial' | 'lock', amount: string, batch: Pick<CardBatch, 'cardCount' | 'returnedCount'>, disabledInLock: boolean,
+  mode: 'all' | 'partial' | 'lock', amount: string,
+  batch: Pick<CardBatch, 'cardCount' | 'returnedCount'> & { rooms: readonly { linkId: string }[] }, disabledInLock: boolean,
   departures?: Pick<CardBatch['rooms'][number], 'linkId' | 'stayId' | 'stayVersion'>[],
 ): ReturnCards | null {
   const remaining = batch.cardCount - batch.returnedCount;
   const count = mode === 'lock' ? 0 : parseReturnCount(mode === 'all' ? String(remaining) : amount, remaining);
   if (count === null) return null;
   const result = ReturnCardsSchema.safeParse({
-    count, expectedReturnedCount: batch.returnedCount, ...(disabledInLock ? { markedDisabledInLock: true } : {}),
+    count, expectedReturnedCount: batch.returnedCount,
+    ...(disabledInLock ? { markedDisabledInLock: true, expectedRoomLinkIds: batch.rooms.map(room => room.linkId) } : {}),
     ...(departures ? {
       confirmDeparture: true, departureLinkIds: departures.map(room => room.linkId),
       expectedStayVersions: Object.fromEntries(departures.map(room => [room.stayId, room.stayVersion])),

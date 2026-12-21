@@ -83,6 +83,13 @@ export async function createBatch(db: ReservationTransaction, runtime: Runtime, 
 export async function returnCards(db: ReservationTransaction, actor: string, id: string, input: ReturnCards) {
   const today = businessDateAt(await stayClock(db));
   const before = await loadBatch(db, id, today);
+  if (input.markedDisabledInLock) {
+    // 旧请求仍可按原键取回执。首次送达时，缺少清单只允许确认无房批次。
+    const expected = new Set(input.expectedRoomLinkIds);
+    if (expected.size !== before.rooms.length || before.rooms.some(room => !expected.has(room.linkId))) {
+      throw new ApiFailure(409, 'LEDGER_ROOMS_STALE');
+    }
+  }
   if (before.returnedCount !== input.expectedReturnedCount) throw new ApiFailure(409, 'LEDGER_RETURN_STALE');
   const total = input.count === 0 && input.confirmDeparture ? before.returnedCount
     : ledgerReturnTotal(before.cardCount, before.returnedCount, input.count, input.markedDisabledInLock);
@@ -114,7 +121,10 @@ export async function editBatchRooms(db: ReservationTransaction, runtime: Runtim
   after.needsReview = after.rooms.some(room => room.stayId === null);
   const fallback = input.action === 'add' && input.manualFallback === true;
   after.manualFallback ||= fallback;
-  await db.updateTable('card_batch').set({ needs_review: after.needsReview, manual_fallback: after.manualFallback })
+  // 整批注销不能覆盖新加的房间，移除房间则没有扩大范围。
+  if (input.action === 'add') after.markedDisabledInLock = false;
+  await db.updateTable('card_batch').set({ needs_review: after.needsReview, manual_fallback: after.manualFallback,
+    marked_disabled_in_lock: after.markedDisabledInLock })
     .where('id', '=', id).execute();
   const result = withCardRiskAudit(change(before, after, { manualFallback: fallback, checkoutRoomIds: addition?.checkoutRoomIds ?? [] }), addition?.proof ?? null);
   if (removal) {

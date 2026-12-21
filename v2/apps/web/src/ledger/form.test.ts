@@ -136,12 +136,14 @@ describe('房卡登记表单', () => {
     expect(parseReturnCount('1', 0)).toBeNull();
   });
 
-  it('仅补记注销需要明确确认，收齐后仍可提交且数量为零', () => {
-    expect(parseReturnForm('lock', '', { cardCount: 5, returnedCount: 5 }, false)).toBeNull();
-    expect(parseReturnForm('lock', '', { cardCount: 5, returnedCount: 5 }, true)).toEqual({ count: 0, expectedReturnedCount: 5, markedDisabledInLock: true });
-    expect(parseReturnForm('lock', '5', { cardCount: 10, returnedCount: 5 }, true)).toEqual({ count: 0, expectedReturnedCount: 5, markedDisabledInLock: true });
-    expect(parseReturnForm('partial', '0', { cardCount: 5, returnedCount: 0 }, true)).toBeNull();
-    expect(parseReturnForm('partial', '2', { cardCount: 6, returnedCount: 1 }, false)).toEqual({ count: 2, expectedReturnedCount: 1 });
+  it('LED-04 仅补记注销需要明确确认，收齐后仍可提交且数量为零', () => {
+    const batch = { cardCount: 5, returnedCount: 5, rooms: [] };
+    const confirmation = { count: 0, expectedReturnedCount: 5, markedDisabledInLock: true, expectedRoomLinkIds: [] };
+    expect(parseReturnForm('lock', '', batch, false)).toBeNull();
+    expect(parseReturnForm('lock', '', batch, true)).toEqual(confirmation);
+    expect(parseReturnForm('lock', '5', { ...batch, cardCount: 10 }, true)).toEqual(confirmation);
+    expect(parseReturnForm('partial', '0', { ...batch, returnedCount: 0 }, true)).toBeNull();
+    expect(parseReturnForm('partial', '2', { ...batch, returnedCount: 1 }, false)).toEqual({ count: 2, expectedReturnedCount: 1 });
   });
 
   it('人工补登确认只用于需要占房的登记', () => {
@@ -165,12 +167,16 @@ describe('房卡登记表单', () => {
     }
   });
 
-  it('收卡和离店可一起提交，房间选择不能为空，禁用时能给出具体原因', () => {
+  it('LED-04 收卡和离店可一起提交，注销覆盖整批，离店只含勾选房间', () => {
     const linkId = '00000000-0000-4000-8000-000000000001';
     const stayId = '00000000-0000-4000-8000-000000000002';
     const room = { linkId, stayId, stayVersion: 4 };
-    const batch = { cardCount: 5, returnedCount: 2, markedDisabledInLock: false };
-    const returnedBatch = { cardCount: 5, returnedCount: 5, markedDisabledInLock: false };
+    const other = { linkId: '00000000-0000-4000-8000-000000000003' };
+    const batch = { cardCount: 5, returnedCount: 2, markedDisabledInLock: false, rooms: [room, other] };
+    const returnedBatch = { ...batch, returnedCount: 5 };
+    expect(parseReturnForm('partial', '2', batch, true, [room])).toMatchObject({
+      markedDisabledInLock: true, expectedRoomLinkIds: [linkId, other.linkId], departureLinkIds: [linkId],
+    });
     expect(parseReturnForm('partial', '2', batch, false, [room])).toEqual({
       count: 2, expectedReturnedCount: 2, expectedStayVersions: { [stayId]: 4 }, confirmDeparture: true, departureLinkIds: [linkId],
     });
