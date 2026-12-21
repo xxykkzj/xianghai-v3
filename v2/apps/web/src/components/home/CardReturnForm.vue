@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { CardBatch, ReturnCards } from '@hms/contracts';
-import { defaultDeparture, departureRooms, parseReturnCount, parseReturnForm, roomLabel } from '../../ledger/form';
+import {
+  defaultDeparture, departureRooms, parseReturnForm, returnFormIssue, roomLabel, type FieldIssue,
+} from '../../ledger/form';
 import { remainingCards } from '../../ledger/status';
+import LedgerFieldHint from './LedgerFieldHint.vue';
 
 const props = defineProps<{ batch: CardBatch; disabled: boolean }>();
 const emit = defineEmits<{ save: [input: ReturnCards] }>();
@@ -13,11 +16,15 @@ const remaining = computed(() => remainingCards(props.batch));
 const rooms = computed(() => departureRooms(props.batch));
 const depart = ref(false);
 watch(mode, value => {
-  depart.value = defaultDeparture(value, props.batch.expiresOn, rooms.value.length > 0);
+  depart.value = defaultDeparture(value, props.batch.expiresOn, rooms.value.length > 0, remaining.value);
 }, { immediate: true });
 const selectedLinks = ref(rooms.value.map(room => room.linkId));
 const result = computed(() => parseReturnForm(mode.value, amount.value, props.batch, disabledInLock.value,
   depart.value ? rooms.value.filter(room => selectedLinks.value.includes(room.linkId)) : undefined));
+const issue = computed<FieldIssue | undefined>(() =>
+  returnFormIssue(mode.value, amount.value, props.batch, disabledInLock.value, depart.value, rooms.value, selectedLinks.value)
+  ?? (!result.value ? { field: depart.value ? 'depart' : 'disabledInLock', error: '请核对收回或离店选项。' } : undefined),
+);
 
 function submit() {
   if (!props.disabled && result.value) emit('save', result.value);
@@ -35,24 +42,24 @@ function submit() {
       <label v-if="!batch.markedDisabledInLock" class="checkbox-label"><input v-model="mode" type="radio" value="lock" />仅补记必达注销</label>
     </fieldset>
     <label v-if="mode === 'partial'">本次收回张数
-      <input v-model="amount" inputmode="numeric" :disabled="disabled" />
+      <input name="amount" v-model="amount" inputmode="numeric" :disabled="disabled" />
     </label>
-    <p v-if="mode === 'partial' && amount && parseReturnCount(amount, remaining) === null" class="verification-note" role="status">请输入 1 至 {{ remaining }} 的整数。</p>
     <template v-if="rooms.length">
       <label class="checkbox-label">
-        <input v-model="depart" type="checkbox" :disabled="disabled" />{{ remaining ? '同时办理离店' : '办理离店' }}
+        <input name="depart" v-model="depart" type="checkbox" :disabled="disabled" />{{ remaining ? '同时办理离店' : '办理离店' }}
       </label>
       <fieldset v-if="depart" :disabled="disabled">
         <legend>本次离店房间</legend>
         <label v-for="room in rooms" :key="room.linkId" class="checkbox-label">
-          <input v-model="selectedLinks" type="checkbox" :value="room.linkId" />{{ roomLabel(room) }}
+          <input :name="'departure-' + room.linkId" v-model="selectedLinks" type="checkbox" :value="room.linkId" />{{ roomLabel(room) }}
         </label>
       </fieldset>
     </template>
     <p>必达注销：{{ batch.markedDisabledInLock ? '已确认' : '未确认' }}</p>
     <label v-if="!batch.markedDisabledInLock" class="checkbox-label">
-      <input v-model="disabledInLock" type="checkbox" :disabled="disabled" />已在必达确认本批全部注销
+      <input name="disabledInLock" v-model="disabledInLock" type="checkbox" :disabled="disabled" />已在必达确认本批全部注销
     </label>
+    <LedgerFieldHint v-if="issue" :issue="issue" />
     <div class="ledger-actions">
       <el-button type="primary" native-type="submit" :disabled="disabled || !result">{{ depart ? (mode === 'lock' ? '确认离店' : '确认收回并离店') : mode === 'lock' ? '确认补记注销' : '确认收回' }}</el-button>
     </div>

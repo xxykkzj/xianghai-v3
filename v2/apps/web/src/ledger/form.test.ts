@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  batchTimeBounds, defaultDeparture, newBatchForm, parseBatchForm, parseReturnCount, parseReturnForm,
-  parseRooms, replaceRoom, roomIssueText, roomLabel, roomOccupancyLabel, roomSelection, suggestRooms, type LedgerRoom,
+  batchTimeBounds, defaultDeparture, newBatchForm, normalizeRoomQuery, parseBatchForm, parseReturnCount, parseReturnForm,
+  parseRooms, replaceRoom, returnFormIssue, roomIssueText, roomLabel, roomOccupancyLabel, roomSelection, roomSuggestions,
+  suggestRooms, type LedgerRoom,
 } from './form';
 
 afterEach(() => { vi.useRealTimers(); });
@@ -48,12 +49,21 @@ describe('房卡登记表单', () => {
     });
   });
 
-  it('输入 102 跨栋提示并保留房态，楼栋可输入部分名称和房号前缀', () => {
+  it('输入 102 跨栋提示并保留房态，选房补逗号、排除已选并按规范化收起下拉', () => {
     const rooms = [east, west].map(room => ({ ...room, roomNumber: '102' }));
     expect(suggestRooms('102', rooms).map(room => room.state.baseState)).toEqual(['AVAILABLE', 'NEEDS_CLEANING']);
     for (const query of ['东楼', '东楼1', '东楼 ／ 10']) expect(suggestRooms(query, rooms)).toEqual([rooms[0]]);
     expect(suggestRooms('', rooms)).toEqual([]);
-    expect(replaceRoom('西楼，东楼1、103', 5, rooms[0]!).text).toBe('西楼，合成东楼/102、103');
+    expect(normalizeRoomQuery(' 合成 东楼 ／ 102， ')).toBe('合成东楼/102,');
+    expect(replaceRoom('102', 3, rooms[0]!)).toEqual({ text: '合成东楼/102，', cursor: 9 });
+    expect(replaceRoom('合成东楼/102，102', 12, rooms[1]!)).toEqual({ text: '合成东楼/102，合成西楼/102，', cursor: 18 });
+    expect(replaceRoom('西楼，东楼1、103', 5, rooms[0]!)).toEqual({ text: '西楼，合成东楼/102、103', cursor: 11 });
+    expect(roomSuggestions('102', 3, rooms)).toEqual(rooms);
+    expect(roomSuggestions('合成东楼/102，102', 12, rooms)).toEqual([rooms[1]]);
+    expect(roomSuggestions('合成东楼/102，', 9, rooms)).toEqual([]);
+    expect(roomSuggestions(' 合成东楼 ／ 102 ', 12, rooms)).toEqual([]);
+    expect(roomSuggestions('合成东楼/102', 8, rooms)).toEqual([]);
+    expect(parseRooms(' 合成 东楼 ／ 102 ', rooms)).toEqual({ rooms: [rooms[0]], errors: [] });
   });
 
   it('未识别、重号和漏选性别都能定位，限定房间自动遵循规则', () => {
@@ -67,7 +77,7 @@ describe('房卡登记表单', () => {
     expect(parseBatchForm(newBatchForm(false), [], false)).toMatchObject({ field: 'recipientName' });
   });
 
-  it('收回全部只在有在住房间且北京时间已到期时默认离店', () => {
+  it('收回全部在到期时默认离店，卡已收齐且有在住房间从离店与注销进入时默认离店', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-20T16:00:00Z'));
     expect(defaultDeparture('all', '2026-12-20', true)).toBe(true);
@@ -76,6 +86,9 @@ describe('房卡登记表单', () => {
     expect(defaultDeparture('all', '2026-12-21', false)).toBe(false);
     expect(defaultDeparture('partial', '2026-12-21', true)).toBe(false);
     expect(defaultDeparture('lock', '2026-12-20', true)).toBe(false);
+    expect(defaultDeparture('lock', '2026-12-22', true, 0)).toBe(true);
+    expect(defaultDeparture('lock', '2026-12-20', false, 0)).toBe(false);
+    expect(defaultDeparture('lock', '2026-12-20', true, 2)).toBe(false);
   });
 
   it('冲突带楼栋和房号，旧回执仍能显示原因', () => {
@@ -132,15 +145,24 @@ describe('房卡登记表单', () => {
     }
   });
 
-  it('收卡和离店可一起提交，房间选择不能为空', () => {
+  it('收卡和离店可一起提交，房间选择不能为空，禁用时能给出具体原因', () => {
     const linkId = '00000000-0000-4000-8000-000000000001';
     const stayId = '00000000-0000-4000-8000-000000000002';
     const room = { linkId, stayId, stayVersion: 4 };
-    const batch = { cardCount: 5, returnedCount: 2 };
+    const batch = { cardCount: 5, returnedCount: 2, markedDisabledInLock: false };
+    const returnedBatch = { cardCount: 5, returnedCount: 5, markedDisabledInLock: false };
     expect(parseReturnForm('partial', '2', batch, false, [room])).toEqual({
       count: 2, expectedReturnedCount: 2, expectedStayVersions: { [stayId]: 4 }, confirmDeparture: true, departureLinkIds: [linkId],
     });
     expect(parseReturnForm('all', '', batch, false, [])).toBeNull();
-    expect(parseReturnForm('lock', '', { cardCount: 5, returnedCount: 5 }, false, [room])).toMatchObject({ count: 0, confirmDeparture: true });
+    expect(parseReturnForm('lock', '', returnedBatch, false, [room])).toMatchObject({ count: 0, confirmDeparture: true });
+    expect(returnFormIssue('partial', '', batch, false, false, [room], [linkId])).toEqual({ field: 'amount', error: '请填写本次收回张数。' });
+    expect(returnFormIssue('partial', '9', batch, false, false, [room], [linkId])).toEqual({ field: 'amount', error: '请输入 1 至 3 的整数。' });
+    expect(returnFormIssue('all', '', batch, false, true, [room], [])).toEqual({ field: 'departure-' + linkId, error: '请至少选择一间离店房间。' });
+    expect(returnFormIssue('lock', '', returnedBatch, false, false, [room], [linkId])).toEqual({ field: 'depart', error: '请勾选办理离店或已在必达确认注销。' });
+    expect(returnFormIssue('lock', '', returnedBatch, false, false, [], [])).toEqual({ field: 'disabledInLock', error: '请勾选已在必达确认本批全部注销。' });
+    expect(returnFormIssue('lock', '', { ...returnedBatch, markedDisabledInLock: true }, false, false, [room], [linkId]))
+      .toEqual({ field: 'depart', error: '请勾选办理离店。' });
+    expect(returnFormIssue('lock', '', returnedBatch, false, true, [room], [linkId])).toBeUndefined();
   });
 });

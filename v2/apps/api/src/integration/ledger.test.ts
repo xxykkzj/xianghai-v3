@@ -41,14 +41,14 @@ async function list(query: Record<string, string>) {
   expect(result.statusCode, result.body).toBe(200);
   return CardBatchListSchema.parse(result.json());
 }
-async function room(gender: 'MALE' | 'FEMALE' = 'MALE') {
+async function room(gender: 'MALE' | 'FEMALE' = 'MALE', names?: { buildingName?: string; roomNumber?: string }) {
   const building = randomUUID(), floor = randomUUID(), type = randomUUID(), roomId = randomUUID();
   await app.runtime.db.transaction().execute(async db => {
-    await db.insertInto('building').values({ id: building, name: syntheticLabel(building), key_mode: 'MANUAL' }).execute();
+    await db.insertInto('building').values({ id: building, name: names?.buildingName ?? syntheticLabel(building), key_mode: 'MANUAL' }).execute();
     await db.insertInto('floor').values({ id: floor, building_id: building, name: syntheticLabel(floor) }).execute();
     await db.insertInto('room_type').values({ id: type, name: syntheticLabel(type), default_bed_count: 2, gender_policy: gender }).execute();
     await db.insertInto('room').values({ id: roomId, building_id: building, floor_id: floor, room_type_id: type,
-      number: syntheticLabel(roomId), kind: 'GUEST' }).execute();
+      number: names?.roomNumber ?? syntheticLabel(roomId), kind: 'GUEST' }).execute();
     await db.insertInto('bed').values(['甲','乙'].map(label => ({ id: randomUUID(), room_id: roomId, label }))).execute();
   });
   return { roomId, gender };
@@ -69,7 +69,7 @@ async function audit(type: 'room' | 'card_batch', id: string) {
   return result.json<{ events: { action: string; entity_id: string }[] }>().events;
 }
 
-it('LED-01 LED-02 一批多间，空名单整房占床，支持按房搜索，无逐卡操作', async () => {
+it('LED-01 LED-02 LED-03 一批多间，空名单整房占床，支持按楼栋与房号搜索，无逐卡操作', async () => {
   const data = input(await room(), await room('FEMALE'));
   const batch = await create({ ...data, cardNumbers: ['968031', null] });
   expect(batch).toMatchObject({ headcount: null, cardNumbers: ['NO.968031', null], status: 'in_use', needsReview: false });
@@ -84,6 +84,17 @@ it('LED-01 LED-02 一批多间，空名单整房占床，支持按房搜索，�
     expect(await db.selectFrom('key_card').select('id').where('room_stay_id','=',stay.id).execute()).toEqual([]);
     expect((await list({ q: link.roomNumber })).items).toContainEqual(batch);
   }
+  const tag = randomUUID().slice(0, 8);
+  const eastBuilding = '合成东楼' + tag, westBuilding = '合成西楼' + tag;
+  const eastBatch = await create(input(await room('MALE', { buildingName: eastBuilding, roomNumber: '102' })));
+  const westBatch = await create(input(await room('MALE', { buildingName: westBuilding, roomNumber: '102' })));
+  for (const q of [eastBuilding, eastBuilding + '/102', eastBuilding + ' ／ 102', eastBuilding + '102', eastBuilding + ' 102']) {
+    const found = (await list({ q })).items;
+    expect(found).toContainEqual(eastBatch);
+    expect(found).not.toContainEqual(westBatch);
+  }
+  expect((await list({ q: '102' })).items).toEqual(expect.arrayContaining([eastBatch, westBatch]));
+  expect((await list({ q: '/' })).items).not.toContainEqual(eastBatch);
 });
 
 it('LED-01 LED-02 LED-05 补登记按北京零点后的实际时刻制卡、占床和查询入住历史', async () => {
