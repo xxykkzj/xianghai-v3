@@ -8,10 +8,11 @@ import {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('房卡登记表单', () => {
-  it('默认到期日按北京时间跨月跨日，访客默认一张', () => {
+  it('LED-01 LED-08 默认到期日按北京时间跨月跨日，手工默认访客，审批默认宾客卡', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2025-03-31T15:59:59Z'));
     expect(newBatchForm(false)).toMatchObject({ purpose: 'VISITOR', cardCount: '1', expiresOn: '2025-04-01' });
+    expect(newBatchForm(false, true).purpose).toBe('GUEST');
     vi.setSystemTime(new Date('2025-03-31T16:00:00Z'));
     expect(newBatchForm(true)).toMatchObject({ purpose: 'GUEST', expiresOn: '2025-04-02' });
   });

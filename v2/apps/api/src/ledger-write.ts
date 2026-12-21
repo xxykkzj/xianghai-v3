@@ -60,6 +60,18 @@ export async function createBatch(db: ReservationTransaction, runtime: Runtime, 
     const { inbox, mapping } = await lockApprovalAndTemplate(db, runtime, input.approvalInboxId);
     if (inbox.revoked_at) throw new ApiFailure(409, 'APPROVAL_REVOKED');
     if (!canRegisterApproval(inbox, mapping)) throw new ApiFailure(409, 'APPROVAL_DETAILS_UNAVAILABLE');
+    // 人数未登记时，新增批次后已登记人数仍为 null。比较所见进度，允许核对后继续加批。
+    const expected = input.expectedApprovalProgress;
+    const { effective_total: total, registered_count: registered } = inbox;
+    const { batches } = await db.selectFrom('card_batch').where('approval_inbox_id', '=', inbox.id)
+      .select(eb => eb.fn.countAll().as('batches')).executeTakeFirstOrThrow();
+    if (!expected || expected.version !== inbox.version || expected.total !== total ||
+      expected.registered !== registered || expected.batchCount !== Number(batches)) {
+      const progress = registered === null || total === null ? '人数待核对' : `已办 ${registered} 人 / 共 ${total} 人`;
+      throw new ApiFailure(409, 'APPROVAL_PROGRESS_STALE', {
+        fields: [{ field: 'members', message: `当前已登记 ${batches} 批，${progress}。` }],
+      });
+    }
   }
   await db.insertInto('card_batch').values({
     approval_inbox_id: input.approvalInboxId ?? null,
