@@ -62,6 +62,7 @@ function submit() {
     <label v-if="!batch.markedDisabledInLock" class="checkbox-label">
       <input name="disabledInLock" v-model="disabledInLock" type="checkbox" :disabled="disabled" />已在必达确认本批全部注销
     </label>
+    <p v-if="disabledInLock && batch.rooms.length">本次确认注销的全部房间：{{ batch.rooms.map(roomLabel).join('、') }}</p>
     <LedgerFieldHint v-if="issue" :issue="issue" />
     <div class="ledger-actions">
       <el-button type="primary" native-type="submit" :disabled="disabled || !result">{{ depart ? (mode === 'lock' ? '确认离店' : '确认收回并离店') : mode === 'lock' ? '确认补记注销' : '确认收回' }}</el-button>

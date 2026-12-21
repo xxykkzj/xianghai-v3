@@ -107,7 +107,8 @@ describe('INV-G KEY-03 card registration after reopening the browser', () => {
     const base = '/api/card-batches';
     const url = kind === 'create' ? base : `${base}/${cardId}/${kind === 'rooms' ? 'rooms' : 'returns'}`;
     const method = kind === 'rooms' ? 'PATCH' : 'POST';
-    const body = kind === 'departure' ? { count: 1, expectedReturnedCount: 2, confirmDeparture: true, departureLinkIds: [cardId], expectedStayVersions: { [cardId]: 3 } }
+    const body = kind === 'departure' ? { count: 1, expectedReturnedCount: 2, confirmDeparture: true, departureLinkIds: [cardId],
+      expectedStayVersions: { [cardId]: 3 }, markedDisabledInLock: true, expectedRoomLinkIds: [cardId, crypto.randomUUID()] }
       : kind === 'rooms' ? { action: 'add', rooms: [{ roomId: cardId }] } : { recipientName: '合成领卡人', remarks: '合成备注' };
     mocks.request.mockRejectedValueOnce(new RequestFailure('unknown', 'CONNECTION_INTERRUPTED', '断网'));
     await op.run(url, body, schema, method);

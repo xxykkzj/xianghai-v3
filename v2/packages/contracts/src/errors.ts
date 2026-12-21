@@ -91,6 +91,7 @@ export const errorMessages = {
   OUTCOME_UNKNOWN: '尚无法确认本次操作的结果，请刷新核对后再继续办理。',
   STALE_VERSION: '资料已更新，请刷新后核对再提交。',
   LEDGER_RETURN_STALE: '情况已变化，请刷新后重新确认',
+  LEDGER_ROOMS_STALE: '本批房间已变化或缺少原房间清单，请返回台账核对全部房间后再确认必达注销。',
   INVENTORY_DUPLICATE: '未归档的目录或房间已使用此名称或房号，或有效床位中存在重复床号，请核对。',
   ROOM_IN_USE: '已有有效住宿或关联资料，暂时不能执行此操作。',
   ROOM_CLOSURE_CONFLICT: '停用区间与已有住宿冲突，请核对列出的订单。',

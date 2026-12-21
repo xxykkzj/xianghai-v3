@@ -188,7 +188,8 @@ describe('LED-02 KEY-09 台账与整房注销', () => {
    .executeTakeFirst()).toEqual({ business_error: 'ROOM_CHECKOUT_CONFIRMATION_STALE' });
   const preview = async () => RoomCheckoutPreviewSchema.parse((await read('/rooms/' + f.room + '/lock-checkout-preview')).json());
   expect((await preview()).impact.unboundCardCount).toBe(2);
-  expect((await write(returns, { count: 0, expectedReturnedCount: 1, markedDisabledInLock: true })).statusCode).toBe(200);
+  expect((await write(returns, { count: 0, expectedReturnedCount: 1, markedDisabledInLock: true,
+   expectedRoomLinkIds: saved.rooms.map(room => room.linkId) })).statusCode).toBe(200);
   expect((await preview()).impact.unboundCardCount).toBe(0);
  });
 });

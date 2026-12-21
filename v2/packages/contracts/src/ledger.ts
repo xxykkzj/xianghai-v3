@@ -59,6 +59,9 @@ export const ReturnCardsSchema = z.strictObject({
   count: z.int32().nonnegative(),
   expectedStayVersions: z.record(IdSchema.toLowerCase(), count).optional().describe('仅含本次确认离店的住宿段 ID 和版本。'),
   markedDisabledInLock: z.boolean().optional(),
+  expectedRoomLinkIds: z.array(IdSchema.toLowerCase())
+    .refine(ids => new Set(ids).size === ids.length, '同一房间关联不能重复。')
+    .optional().describe('确认整批必达注销时提交所有当前房间关联 ID，含仅登记和已离店的房间。无房间传空数组。'),
   confirmDeparture: z.boolean().optional().describe('确认离店，未指定房间时结束本批次全部在住段。'),
   departureLinkIds: z.array(IdSchema.toLowerCase()).min(1).max(500)
     .refine(ids => new Set(ids).size === ids.length, '同一房间关联只能选择一次。').optional(),
