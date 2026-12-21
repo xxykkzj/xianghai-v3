@@ -22,6 +22,7 @@ import type { DataTableColumn } from '../ui/data-table';
 import CardBatchForm from './CardBatchForm.vue';
 import CardReturnForm from './CardReturnForm.vue';
 import CardBatchDetail from './CardBatchDetail.vue';
+import CardLedgerReceipt from './CardLedgerReceipt.vue';
 import { CardLedgerRow } from './CardLedgerRow';
 import CardRiskConfirmationPanel from '../stays/CardRiskConfirmationPanel.vue';
 
@@ -85,8 +86,11 @@ const drawerOpen = computed({
   set: (open: boolean) => { if (!open && (mode.value || risk.pending.value)) closeDrawer(); },
 });
 const checkoutNotice = ref('');
+const receipt = shallowRef<ReturnType<typeof CardBatchResponseSchema.parse> | null>(null);
 const operation = useProtectedOperation('card-ledger', async body => {
-  const { batch, departedRooms, checkoutWarning } = CardBatchResponseSchema.parse(body);
+  const result = CardBatchResponseSchema.parse(body);
+  const { batch, departedRooms, checkoutWarning } = result;
+  receipt.value = result;
   emit('history-changed');
   if (checkoutWarning) {
     const affected = batch.rooms.filter(room => checkoutWarning.roomIds.includes(room.roomId)).map(roomLabel);
@@ -147,6 +151,7 @@ function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
   if (intake.loading.value || operation.busy.value || risk.pending.value) return;
   if (action !== 'detail' && writeBlocked.value) return;
   checkoutNotice.value = '';
+  receipt.value = null;
   operation.success.value = '';
   if (!operation.blocked.value) operation.failure.value = null;
   selected.value = batch ?? null;
@@ -196,6 +201,7 @@ function changeStatus(event: Event) {
 async function save(write: LedgerWrite) {
   if (writeBlocked.value) return;
   checkoutNotice.value = '';
+  receipt.value = null;
   canRegisterOnly.value = false;
   occupationAttempt = write.kind !== 'return' && 'registerOnly' in write.input
     && !write.input.registerOnly && write.input.rooms.length > 0;
@@ -284,6 +290,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
     </div>
     <p v-if="!drawerOpen && checkoutNotice" class="verification-note" role="alert"><strong>{{ checkoutNotice }}</strong></p>
     <ProtectedOperationNotice v-if="!drawerOpen" :operation="risk.noticeOperation" />
+    <CardLedgerReceipt v-if="!drawerOpen && canManage && receipt" :receipt="receipt" />
     <OutcomeNotice v-if="reader.failure.value" :failure="reader.failure.value" />
     <OutcomeNotice v-if="intake.failure.value" :failure="intake.failure.value" />
     <p v-if="intakeError" role="alert">{{ intakeError }}</p>
@@ -366,6 +373,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
       <div class="ledger-fields">
         <p v-if="drawerOpen && checkoutNotice" class="verification-note" role="alert"><strong>{{ checkoutNotice }}</strong></p>
         <ProtectedOperationNotice v-if="drawerOpen" :operation="risk.noticeOperation" />
+        <CardLedgerReceipt v-if="drawerOpen && canManage && receipt" :receipt="receipt" />
         <CardRiskConfirmationPanel v-if="risk.pending.value" :key="risk.pending.value.snapshot" :risk="risk.pending.value"
           v-model:confirmed="risk.confirmed.value" :stale="risk.stale.value" :disabled="operationBlocked"
           :request-id="risk.requestId.value" :action-label="mode === 'detail' ? '加房' : '登记房卡'"

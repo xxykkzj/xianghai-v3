@@ -141,6 +141,7 @@ testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋�
   await expect(historyRow.getByText('在住', { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(searchHistory).toHaveValue(roomLabel);
   await expect(stays).toHaveAttribute('aria-pressed', 'true');
+  await expect(ledger(page).getByTestId('card-ledger-receipt')).toHaveCount(0);
   const [batch] = await batches(page, name, 'in_use');
   expect(batch).toMatchObject({ expiresOn: today, rooms: [{ roomId: east.roomId, gender: 'FEMALE', canDepart: true }] });
   const search = ledger(page).getByLabel('领卡人、团队或楼栋房号');
@@ -172,18 +173,14 @@ testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋�
   await expect(searchHistory).toHaveValue(roomLabel);
   await expect(stays).toHaveAttribute('aria-pressed', 'true');
 
-  if (!takingShots()) return;
-
   const nav = page.getByRole('navigation', { name: '工作导航', exact: true });
-  await test.step('在房态中打开本次离店生成的清扫任务', async () => {
-    await nav.getByRole('link', { name: '房态与清扫', exact: true }).click();
-    await page.getByLabel('楼栋', { exact: true }).selectOption({ label: east.buildingName });
-    await page.getByLabel('楼层', { exact: true }).selectOption(east.floorId);
-    await expect(page.getByTestId('current-floor')).toContainText(east.buildingName);
-    await page.getByRole('button', { name: /^102 .*待清扫/ }).click();
+  await test.step('从离店回执打开原房间的清扫任务', async () => {
+    const receipt = ledger(page).getByTestId('card-ledger-receipt');
+    await receipt.getByRole('button', { name: '查看清扫 ' + east.label, exact: true }).click();
     const detail = page.getByRole('dialog', { name: roomLabel, exact: true });
     const cleaning = detail.getByRole('link', { name: '清扫待处理 · 尚未领取', exact: true });
     await expect(cleaning).toBeVisible();
+    if (!takingShots()) return;
     await shot(page, 'card-ledger-cleaning-handoff.png');
     await cleaning.click();
     const task = page.getByTestId('task-detail');
@@ -192,6 +189,7 @@ testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋�
     await expect(page.getByTestId('task-room-state')).toContainText('当前房态：待清扫');
   });
 
+  if (!takingShots()) return;
   await nav.getByRole('link', { name: '入住历史', exact: true }).click();
   for (const { step, query, filename } of [
     { step: '按领卡人查询同一笔登记', query: name, filename: 'stay-history-by-name.png' },
@@ -404,6 +402,14 @@ testWithShots('LED-04 HK-01 跨栋同号房分次收卡，按所选房间离店�
   });
   await expect(form).toBeHidden();
   await expect(ledger(page).getByText('已退房 1 间，已生成清扫任务。', { exact: true })).toBeVisible();
+  const receipt = ledger(page).getByTestId('card-ledger-receipt');
+  await expect(receipt.getByRole('list', { name: '本次离店房间', exact: true }).getByRole('listitem')).toHaveCount(1);
+  await expect(receipt.getByRole('button', { name: '查看清扫 ' + first.label, exact: true })).toBeVisible();
+  await expect(receipt).toContainText(first.label);
+  await expect(receipt).not.toContainText(second.label);
+  await expect(receipt).toContainText('本批已收 1 / 3 张 · 未登记必达注销');
+  await receipt.scrollIntoViewIfNeeded();
+  await shot(page, 'card-departure-receipt.png');
   const reservation = ReservationResponseSchema.parse(await (await page.request.get('/api/reservations/' + firstLink.reservationId)).json()).reservation;
   expect(reservation.stays.find(stay => stay.roomId === first.roomId)?.status).toBe('CHECKED_OUT');
   expect(reservation.stays.find(stay => stay.roomId === second.roomId)?.status).toBe('IN_HOUSE');
@@ -464,6 +470,9 @@ testWithShots('LED-04 HK-01 跨栋同号房分次收卡，按所选房间离店�
   await shot(page, 'card-return-lock-scope.png');
   await confirmDepart.click();
   await expect(departDialog).toBeHidden();
+  await expect(receipt).toContainText(second.label);
+  await expect(receipt).not.toContainText(first.label);
+  await expect(receipt).toContainText('本批已收 3 / 3 张 · 已登记必达注销');
   const [updated] = await batches(page, batch.recipientName);
   expect(updated).toMatchObject({ returnedCount: batch.cardCount, markedDisabledInLock: true, rooms: expect.arrayContaining([
     expect.objectContaining({ roomId: first.roomId, departed: true }),
@@ -472,6 +481,7 @@ testWithShots('LED-04 HK-01 跨栋同号房分次收卡，按所选房间离店�
 });
 
 testWithShots('LED-02 房间冲突可只登记待核对，随后补加、移除误录房间', async ({ page }) => {
+  test.setTimeout(60_000);
   await reportLogin(page);
   const occupied = await createRoom(page, '已住房楼', '101');
   const extra = await createRoom(page, '待加房楼', '102');
@@ -496,6 +506,12 @@ testWithShots('LED-02 房间冲突可只登记待核对，随后补加、移除�
   expect(await batches(page, name)).toEqual([]);
   await form.getByRole('button', { name: '只登记不占房' }).click();
   await expect(form).toBeHidden();
+  const receipt = ledger(page).getByTestId('card-ledger-receipt');
+  const unoccupied = receipt.getByRole('list', { name: '仅登记未占房的房间', exact: true });
+  await expect(receipt).toContainText('以下房间只登记领卡，未占房。');
+  await expect(unoccupied.getByRole('listitem')).toHaveText([occupied.label]);
+  await receipt.scrollIntoViewIfNeeded();
+  await shot(page, 'card-register-only-receipt.png');
   const [batch] = await batches(page, name);
   expect(batch).toMatchObject({ needsReview: true, rooms: [{ roomId: occupied.roomId, stayId: null }] });
   expect((await batches(page, original.recipientName))[0]).toEqual(original);
@@ -516,6 +532,32 @@ testWithShots('LED-02 房间冲突可只登记待核对，随后补加、移除�
   await detail.getByRole('button', { name: '确认移除' }).click();
   await expect(added).toHaveCount(0);
   expect((await batches(page, name))[0]).toMatchObject({ rooms: [{ roomId: occupied.roomId, stayId: null }] });
+
+  await page.keyboard.press('Escape');
+  await expect(detail).toBeHidden();
+  const expiredName = unique('过期补记');
+  const beijingNow = Date.now() + 8 * 3_600_000;
+  const expiredOn = new Date(beijingNow - 86_400_000).toISOString().slice(0, 10);
+  const actualTime = new Date(beijingNow - 2 * 86_400_000).toISOString().slice(0, 16);
+  await ledger(page).getByRole('button', { name: '登记房卡', exact: true }).click();
+  await form.getByLabel('领卡人').fill(expiredName);
+  await form.getByLabel('到期日', { exact: true }).fill(expiredOn);
+  await form.getByLabel('房号', { exact: true }).fill(occupied.label + '，' + extra.label);
+  await form.getByRole('checkbox', { name: '不是现在发生的？', exact: true }).check();
+  await form.getByLabel('实际制卡时间（北京时间）', { exact: true }).fill(actualTime);
+  await form.getByRole('button', { name: '保存登记' }).click();
+  await expect(form).toBeHidden();
+  await expect(receipt).toContainText('以下房间只登记领卡，未占房。');
+  await expect(unoccupied.getByRole('listitem')).toHaveCount(2);
+  await expect(unoccupied).toContainText(occupied.label);
+  await expect(unoccupied).toContainText(extra.label);
+  const [expiredBatch] = await batches(page, expiredName);
+  expect(expiredBatch).toMatchObject({ needsReview: true, rooms: expect.arrayContaining([
+    expect.objectContaining({ roomId: occupied.roomId, stayId: null }),
+    expect.objectContaining({ roomId: extra.roomId, stayId: null }),
+  ]) });
+  await receipt.scrollIntoViewIfNeeded();
+  await shot(page, 'card-expired-registration-receipt.png');
 });
 
 test('KEY-10 设备楼登记和加房须明确确认人工补登', async ({ page }) => {
