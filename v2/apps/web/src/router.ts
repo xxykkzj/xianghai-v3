@@ -1,7 +1,8 @@
-import { createRouter, createWebHistory } from 'vue-router';
+import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router';
 import { useSession } from './stores/session';
 import { onPasswordRequired } from './api';
-import { accountReturnPath, canVisit, passwordChangeLocation } from './route-access';
+import { runSessionNavigation, sessionNavigationPending } from './account-session';
+import { accountReturnPath, canVisit, loginLocation, passwordChangeLocation, routePath } from './route-access';
 const AuditView=()=>import('./views/AuditView.vue');
 const OperationsView=()=>import('./views/OperationsView.vue');
 const BlacklistsView=()=>import('./views/BlacklistsView.vue');
@@ -95,31 +96,62 @@ export const router = createRouter({
   ],
 });
 
-router.beforeEach(async (to) => {
-  // The callback clears credentials from its URL before making any API request.
-  if (to.path === '/auth/dingtalk/callback') return true;
-  const store = useSession();
-  await store.refresh();
-  if (!store.session && !['/login','/auth/dingtalk/callback'].includes(to.path)) return '/login';
-  if (store.session && to.path === '/login') return accountReturnPath(to.query['returnTo'], store.has);
-  const setup = store.session?.accountSetup;
-  if (setup?.profileCompleted && setup.mustChangePassword && to.path !== '/my') {
+function sessionRedirect(to: RouteLocationNormalized, store: ReturnType<typeof useSession>, forbidden = '/forbidden') {
+  const path = routePath(to.path);
+  if (path === '/auth/dingtalk/callback') return;
+  if (!store.session) {
+    if (path !== '/login') return loginLocation(path === '/my' ? to.query['returnTo'] : to.fullPath);
+    return;
+  }
+  if (path === '/login') return accountReturnPath(to.query['returnTo'], store.has);
+  const setup = store.session.accountSetup;
+  if (setup?.profileCompleted && setup.mustChangePassword && path !== '/my') {
     return passwordChangeLocation(accountReturnPath(to.fullPath, store.has));
   }
-  if (!canVisit(to.path, store.has)) return '/forbidden';
-  return true;
-});
+  if (!canVisit(path, store.has)) return forbidden;
+}
 
-let passwordRedirect: Promise<unknown> | undefined;
+let guardedRoute: RouteLocationNormalized | undefined;
+function checkGuard(to: RouteLocationNormalized) {
+  const target = sessionRedirect(to, useSession());
+  // A redirect to the current page can finish as a duplicate without running another guard.
+  if (target) finishGuard(to);
+  return target ?? true;
+}
+router.beforeEach(async (to) => {
+  guardedRoute = to;
+  // The callback clears credentials from its URL before making any API request.
+  if (routePath(to.path) === '/auth/dingtalk/callback') return true;
+  await useSession().refresh();
+  return checkGuard(to);
+});
+router.beforeResolve(checkGuard);
+function finishGuard(to: RouteLocationNormalized) {
+  if (guardedRoute === to) guardedRoute = undefined;
+}
+router.afterEach(finishGuard);
+router.onError((_error, to) => finishGuard(to));
+
+export async function correctSessionRoute() {
+  // Navigations already in flight are checked against the session by the guards.
+  if (guardedRoute || sessionNavigationPending(router)) return;
+  const route = router.currentRoute.value;
+  if (routePath(route.path) === '/login') return;
+  const store = useSession();
+  const target = sessionRedirect(route, store, store.roles.length ? '/forbidden' : '/');
+  if (target) await runSessionNavigation(router, () => router.replace(target));
+}
+
 onPasswordRequired(() => {
   const store = useSession();
   const csrf = store.session?.csrfToken;
   return () => {
     // A response for the old session can arrive after the password and session have changed.
-    if (!csrf || store.session?.csrfToken !== csrf || passwordRedirect) return;
+    if (!csrf || store.session?.csrfToken !== csrf || guardedRoute || sessionNavigationPending(router)) return;
     const route = router.currentRoute.value;
-    if (route.path === '/my' && route.query['password'] === 'required') return;
-    const returnTo = accountReturnPath(route.path === '/my' ? route.query['returnTo'] : route.fullPath, store.has);
-    passwordRedirect = router.replace(passwordChangeLocation(returnTo)).finally(() => { passwordRedirect = undefined; });
+    const accountPage = routePath(route.path) === '/my';
+    if (accountPage && route.query['password'] === 'required') return;
+    const returnTo = accountReturnPath(accountPage ? route.query['returnTo'] : route.fullPath, store.has);
+    void runSessionNavigation(router, () => router.replace(passwordChangeLocation(returnTo)));
   };
 });

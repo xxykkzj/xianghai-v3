@@ -71,7 +71,10 @@ export async function changeAccountPassword(runtime: Runtime, request: FastifyRe
   return accountMutation(runtime,request,target,'account.password:'+target,{ newPassword, currentPassword: currentPassword ?? null },admin,async (db,actor) => {
     const account = await db.selectFrom('employee_account').selectAll().where('staff_id','=',target).executeTakeFirst();
     if (!account) throw new ApiFailure(404,'NOT_FOUND');
-    if (!admin && !await verifyAccountPassword(currentPassword!,account)) throw new ApiFailure(401,'ACCOUNT_PASSWORD_INVALID');
+    if (currentPassword !== undefined) {
+      if (!await verifyAccountPassword(currentPassword, account)) throw new ApiFailure(401, 'ACCOUNT_PASSWORD_INVALID');
+      if (Buffer.from(newPassword).equals(Buffer.from(currentPassword))) throw new ApiFailure(400, 'ACCOUNT_PASSWORD_UNCHANGED');
+    }
     await db.updateTable('employee_account').set({ password_salt: hashed.salt, password_hash: hashed.hash, must_change_password: admin, version: sql`version+1` }).where('staff_id','=',target).execute();
     await audit(db,actor,target,admin ? 'account.password.reset' : 'account.password.changed',request.id);
     return { status: 200, body: { ok: true } };

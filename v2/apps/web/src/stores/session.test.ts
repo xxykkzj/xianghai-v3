@@ -50,10 +50,22 @@ it('IAM-04 session epoch changes on authorization changes but not identical refr
     mocks.request.mockResolvedValue(dto('合成前台'));
     await store.refresh();
     const initial = store.epoch;
+    mocks.request.mockResolvedValue(dto('合成新称呼', ['reservations.read', 'session.read']));
     await store.refresh();
     expect(store.epoch).toBe(initial);
     mocks.request.mockResolvedValue(dto('合成前台', ['session.read']));
     await store.refresh();
     expect(store.epoch).toBeGreaterThan(initial);
     expect(store.has('reservations.read')).toBe(false);
+});
+
+it('R06 a password setup change can correct an open page without a role change', async () => {
+    const store = useSession();
+    const current = dto('合成前台');
+    mocks.request.mockResolvedValueOnce({ ...current, accountSetup: { profileCompleted: true, mustChangePassword: false } });
+    await store.refresh();
+    const initial = store.epoch;
+    mocks.request.mockResolvedValueOnce({ ...current, accountSetup: { profileCompleted: true, mustChangePassword: true } });
+    await store.refresh();
+    expect(store.epoch).toBe(initial + 1);
 });

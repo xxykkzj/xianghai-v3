@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import { ElDrawer } from 'element-plus';
 import { AccountConfigSchema } from '@hms/contracts';
 import { request } from '../../api';
-import { accountReturnPath, canVisit } from '../../route-access';
+import { canVisit, routePath } from '../../route-access';
+import { correctSessionRoute } from '../../router';
 import AccountWelcome from '../AccountWelcome.vue';
 import { activeItem, itemsForGroup, mobileItems, visibleGroups } from '../../navigation';
 import { useSession } from '../../stores/session';
@@ -14,7 +15,6 @@ import MobileTabBar from './MobileTabBar.vue';
 import AccountMenu from './AccountMenu.vue';
 
 const session = useSession();
-const router = useRouter();
 const route = useRoute();
 const development = import.meta.env.DEV;
 const moreOpen = ref(false);
@@ -41,14 +41,11 @@ const routeAllowed = computed(() => canVisit(route.path, session.has));
 const accountSetup = computed(() => session.session?.accountSetup);
 const needsName = computed(() => accountSetup.value?.profileCompleted === false);
 const needsPassword = computed(() => accountSetup.value?.mustChangePassword === true);
-const accountPage = computed(() => route.path === '/my');
-const showView = computed(() => routeAllowed.value && !needsName.value && (!needsPassword.value || accountPage.value));
-watch(() => session.session, (value, previous) => {
-  if (!value && previous) {
-    const returnTo = accountReturnPath(route.query['returnTo'], () => true);
-    void router.replace(accountPage.value && returnTo !== '/' ? { path: '/login', query: { returnTo } } : '/login');
-  }
-  else if (value && previous && !routeAllowed.value) void router.replace(value.roles.length ? '/forbidden' : '/');
+const accountPage = computed(() => routePath(route.path) === '/my');
+const showView = computed(() => ['/login', '/auth/dingtalk/callback'].includes(routePath(route.path)) ||
+  (session.session && routeAllowed.value && !needsName.value && (!needsPassword.value || accountPage.value)));
+watch(() => session.epoch, () => {
+  void correctSessionRoute();
   moreOpen.value = false;
 });
 watch(() => route.fullPath, () => { moreOpen.value = false; });
