@@ -26,9 +26,6 @@ services:
       <<: *offline
       V2_ORIGIN: https://${V2_PUBLIC_ADDRESS:?}
       V2_O1_DEMO: 'true'
-      O1_DINGTALK_MODE: ${V2_DINGTALK_MODE:-disabled}
-      O1_DINGTALK_CLIENT_ID: ${V2_DINGTALK_CLIENT_ID:-}
-      O1_DINGTALK_CORP_ID: ${V2_DINGTALK_CORP_ID:-}
     profiles: [init]
     image: local/xianghai-o1-bootstrap:current
     user: ${O1_USER:?}

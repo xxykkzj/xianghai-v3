@@ -1,3 +1,4 @@
+export { sql } from 'kysely';
 export { createDatabase } from './database.js';
 export { migrate, verifyMigrations, migrationsDirectory } from './migrate.js';
 export { initializeEnvironment, markerDigest, validateEnvironment, bootstrapProductionDatabase, migrateEnvironmentDatabase } from './environment.js';

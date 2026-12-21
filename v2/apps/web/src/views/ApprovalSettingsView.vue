@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import PageHeader from '../components/ui/PageHeader.vue';
-import { computed, onMounted, ref, shallowRef } from 'vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import {
+    ApprovalStreamStatusSchema,
     ApprovalMappingsResponseSchema,
     ApprovalMappingResponseSchema,
     ApprovalBackfillResponseSchema,
@@ -21,6 +22,21 @@ import ProtectedOperationNotice from '../components/ProtectedOperationNotice.vue
 const session = useSession(),
     reader = useLatestRead(ApprovalMappingsResponseSchema),
     backfillReader = useLatestRead(ApprovalBackfillResponseSchema);
+const stream = useLatestRead(ApprovalStreamStatusSchema);
+const connection = computed(() => stream.failure.value ? null : stream.value.value);
+const eventTime = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
+});
+let poll: ReturnType<typeof setInterval> | undefined;
+function refreshStream() {
+    if (!stream.loading.value) void stream.load('/api/approval-stream-status');
+}
+onMounted(() => {
+    if (!session.has('approval.mappings.manage')) return;
+    refreshStream();
+    poll = setInterval(refreshStream, 15000);
+});
+onUnmounted(() => clearInterval(poll));
 const selected = shallowRef<ApprovalMapping | null>(null),
     mapping = ref<ApprovalMappingInput | null>(null),
     mappingId = ref(''),
@@ -204,6 +220,18 @@ onMounted(async () => {
         <PageHeader title="审批映射与补漏">
             <template #actions><RouterLink to="/approvals">审批列表</RouterLink></template>
         </PageHeader>
+        <section v-if="session.has('approval.mappings.manage')" class="inventory-panel" aria-label="钉钉审批连接">
+            <h2>钉钉审批连接</h2>
+            <p>
+                <template v-if="stream.failure.value">暂时无法读取连接状态</template>
+                <template v-else-if="!connection">正在查询…</template>
+                <template v-else-if="connection.state === 'CONNECTED'">已连接</template>
+                <template v-else-if="connection.state === 'UNCONFIGURED'">未配置</template>
+                <template v-else>连接失败，{{ connection.reason }}</template>
+            </p>
+            <p v-if="connection">最近收到事件（北京时间）{{ connection.lastEventAt ? eventTime.format(new Date(connection.lastEventAt)) : '暂无记录' }}</p>
+            <el-button :loading="stream.loading.value" @click="refreshStream">刷新连接状态</el-button>
+        </section>
         <ProtectedOperationNotice :operation="operation" /><OutcomeNotice
             v-if="reader.failure.value"
             :failure="reader.failure.value"

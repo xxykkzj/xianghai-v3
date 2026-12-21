@@ -4,7 +4,7 @@ import { fromKysely } from 'pg-boss';
 import type { FastifyRequest } from 'fastify';
 import { ApprovalBackfillResponseSchema, type CreateApprovalBackfill } from '@hms/contracts';
 import type { EncryptedApprovalPayload } from '@hms/domain/server';
-import type { Runtime } from './runtime.js';
+import { approvalQueueOptions, legacyApprovalQueue, scopedApprovalQueue, type Runtime } from './runtime.js';
 import { ApiFailure } from './errors.js';
 import { asJson } from './inventory-common.js';
 import { approvalWrite, loadApprovalPayload, requireApprovals, type ApprovalDatabase } from './approval-common.js';
@@ -74,8 +74,32 @@ export async function backfillApprovalTotals(runtime: Runtime) {
  }
 }
 
+type ApprovalJob = { inboxId?: string; phase?: string; backfillId?: string };
 export async function startApprovalWorker(runtime: Runtime) {
- await runtime.boss.work<{inboxId?:string;phase?:string;backfillId?:string},void>(
+ if (!runtime.approvals) return;
+ const { scopeId } = runtime.approvals;
+ if (runtime.approvalQueue === scopedApprovalQueue(scopeId)) {
+  // 旧版共用队列里的任务按持久记录分流，不能用当前应用的凭据处理别的范围。
+  await runtime.boss.createQueue(legacyApprovalQueue, approvalQueueOptions);
+  await runtime.boss.work<ApprovalJob, void>(legacyApprovalQueue, { transactional: false }, async jobs => {
+   for (const { data } of jobs) {
+    const owner = data.backfillId
+     ? await runtime.db.selectFrom('approval_backfill').select('scope_id').where('id', '=', data.backfillId).executeTakeFirst()
+     : data.inboxId && await runtime.db.selectFrom('approval_inbox').select('scope_id').where('id', '=', data.inboxId).executeTakeFirst();
+    if (!owner) continue;
+    const queue = scopedApprovalQueue(owner.scope_id);
+    await runtime.boss.createQueue(queue, approvalQueueOptions);
+    if (!await runtime.boss.send(queue, data)) throw new Error('APPROVAL_ENQUEUE_FAILED');
+   }
+  });
+  // 切回时队列记录可能已经过期。补拉游标和会话锁保证重复唤醒不会重复处理。
+  const unfinished = await runtime.db.selectFrom('approval_backfill').select('id')
+   .where('scope_id', '=', scopeId).where('state', 'in', ['PENDING', 'RUNNING']).execute();
+  for (const { id } of unfinished) {
+   if (!await runtime.boss.send(runtime.approvalQueue, { backfillId: id })) throw new Error('APPROVAL_ENQUEUE_FAILED');
+  }
+ }
+ await runtime.boss.work<ApprovalJob,void>(
   runtime.approvalQueue, { transactional:false, pollingIntervalSeconds:0.5 }, async jobs => {
    for (const {data: {inboxId, phase, backfillId}} of jobs) {
     if (backfillId) await processApprovalBackfill(runtime, backfillId);

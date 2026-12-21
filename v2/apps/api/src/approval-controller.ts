@@ -6,6 +6,7 @@ import { IdSchema, ApprovalProcessingStateSchema, ApprovalsResponseSchema, Creat
 import { RUNTIME, type Runtime } from './runtime.js';
 import { Access } from './policy.js';
 import { ApiFailure } from './errors.js';
+import { readStreamStatus } from './approval-stream.js';
 import { requireApprovals } from './approval-common.js';
 import { approvalRows, approvalSummary, approvalResponse } from './approval-read.js';
 import { createCorrection, correctionResponse, saveCorrection } from './approval-corrections.js';
@@ -52,6 +53,8 @@ export class ApprovalController {
  }
  @Post('approvals/:id/ignore') @Access('approvals.manage',true)
  async ignore(@Param('id')id:string,@Body()body:unknown,@Req()request:FastifyRequest,@Res()reply:FastifyReply){const result=await ignoreApproval(this.runtime,request,uuid(id),parse(ApprovalIgnoreSchema,body));return reply.status(result.status).send(result.body);}
+ @Get('approval-stream-status') @Access('approval.mappings.manage')
+ streamStatus(){return readStreamStatus(this.runtime.db, this.runtime.approvals?.stream ? this.runtime.approvals.scopeId : undefined);}
  @Get('approval-mappings') @Access('approval.mappings.manage')
  mappings(){return approvalMappings(this.runtime);}
  @Put('approval-mappings/:id') @Access('approval.mappings.manage',true)

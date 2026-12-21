@@ -8,6 +8,7 @@ import { ApprovalDomainError, maskIdentityDocument, redactSensitive } from '@hms
 import { ProtectedApprovalPayloadSchema, type ProtectedApprovalPayload } from '@hms/contracts/server';
 import type { EncryptedApprovalPayload } from '@hms/domain/server';
 import type { Runtime } from './runtime.js';
+import { demoScope, demoTemplate } from './configured-services.js';
 import { ApiFailure } from './errors.js';
 import { authenticate } from './authentication.js';
 import { idempotent, type Outcome } from './mutations.js';
@@ -66,10 +67,15 @@ export async function queueApproval(db:ApprovalTransaction,runtime:Runtime,inbox
 }
 export async function approvalAttempt(db:ApprovalTransaction,inboxId:string,phase:'FETCH'|'PARSE'|'SOURCE',outcome:'SUCCEEDED'|'FAILED'|'SKIPPED',safeCode:string|null=null,actorId:string|null=null,revisionId:string|null=null,eventId:string|null=null){await db.insertInto('approval_attempt').values({id:randomUUID(),inbox_id:inboxId,phase,outcome,safe_code:safeCode,actor_id:actorId,revision_id:revisionId,event_id:eventId}).execute();}
 function approvalIssueIdentity(issue:ApprovalIssue){return JSON.stringify([issue.code,issue.phase,issue.severity,issue.blocks,issue.rowId,issue.originalRowNumber,issue.field]);}
+export async function isDemoApproval(db:ApprovalDatabase, inboxId:string) {
+ const row = await db.selectFrom('approval_inbox').select(['scope_id','template_id']).where('id','=',inboxId).executeTakeFirst();
+ // 升级前生成的演示记录可能仍在官方应用范围内。
+ return row?.template_id === demoTemplate || row?.scope_id === demoScope || row?.scope_id.startsWith(demoScope + ':') || row?.scope_id === 'o1:offline';
+}
 export async function notifyApproval(db:ApprovalTransaction,runtime:Runtime,inboxId:string,issues:readonly ApprovalIssue[],previousIssues:readonly ApprovalIssue[]=[]){
  // Compare stable business fields, not JSON object/array serialization order. Callers hold the inbox row lock.
  const seen=new Set(previousIssues.map(approvalIssueIdentity)),newIssues=issues.filter(issue=>{const key=approvalIssueIdentity(issue);if(seen.has(key))return false;seen.add(key);return true;});
- if(!newIssues.length)return;const eventId=randomUUID();await db.insertInto('outbox').values({id:eventId,topic:'approval.attention',payload:{approvalId:inboxId,issueCodes:[...new Set(newIssues.map(i=>i.code))],text:'住宿审批需要核对，请前台打开审批收件箱处理。'},last_error:null,completed_at:null}).execute();
+ if(!newIssues.length || await isDemoApproval(db,inboxId))return;const eventId=randomUUID();await db.insertInto('outbox').values({id:eventId,topic:'approval.attention',payload:{approvalId:inboxId,issueCodes:[...new Set(newIssues.map(i=>i.code))],text:'住宿审批需要核对，请前台打开审批收件箱处理。'},last_error:null,completed_at:null}).execute();
  if(!await runtime.boss.send(runtime.outboxQueue,{eventId},{db:fromKysely(db)}))throw new Error('APPROVAL_NOTIFICATION_ENQUEUE_FAILED');
 }
 async function approvalAuditSnapshot(db:ApprovalTransaction,runtime:Runtime,actorId:string,operation:string,body?:JsonValue):Promise<{entityType:string;entityId:string;facts:JsonValue}|null>{

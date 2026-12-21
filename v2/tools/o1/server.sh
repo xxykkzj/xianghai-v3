@@ -11,8 +11,19 @@ compose() {
     -f "$home/compose.yml" -f "$home/compose.yaml" "$@"
 }
 
+stream_status() {
+  local worker started
+  if worker=$(compose ps -q worker) && [[ -n $worker ]] &&
+     started=$(docker inspect --format '{{.State.StartedAt}}' "$worker") &&
+     compose exec -T -e "O1_WORKER_STARTED=$started" worker node apps/api/dist/worker.js --stream-status; then
+    return
+  fi
+  echo '钉钉 Stream 状态读取失败，请检查 worker 容器'
+}
+
 status() {
   compose ps --all
+  stream_status
   printf 'https://%s/login\n' "$(sed -n 's/^V2_PUBLIC_ADDRESS=//p' "$home/deployment.env")"
 }
 
@@ -41,7 +52,7 @@ providers() {
   (( ${#updates[@]} > 0 )) || return 1
   staged=$(mktemp "$home/providers.XXXXXXXX")
   trap 'rm -f -- "$staged"' EXIT
-  while IFS= read -r line; do
+  while IFS= read -r line || [[ -n $line ]]; do
     key=${line%%=*}
     if [[ $key != V2_DINGTALK_* && $key != V2_WECHAT_* ]]; then
       printf '%s\n' "$line"
@@ -64,14 +75,32 @@ providers() {
     [[ -n ${updates[V2_WECHAT_APP_ID]:-} && -n ${updates[V2_WECHAT_APP_SECRET]:-} ]] || return 1
     (( ${#updates[V2_WECHAT_APP_ID]} <= 200 )) || return 1
   fi
+  # awk 只补齐末尾换行，逐行保留原键值和顺序，不把差异输出到日志。
+  local keep='!/^V2_(DINGTALK|WECHAT)_/ {print}'
+  cmp -s <(awk "$keep" "$file") <(awk "$keep" "$staged") || {
+    echo '非提供方配置发生变化，已取消更新' >&2
+    return 1
+  }
   chmod 600 "$staged"
+  local backup=$home/runtime.env.bak
+  install -m 600 "$file" "$backup"
   mv "$staged" "$file"
   trap - EXIT
-  compose up -d --no-deps --pull never --force-recreate --wait --wait-timeout 120 "${services[@]}"
-  # Each DingTalk app has its own encrypted inbox. Keep existing demo sites usable after a switch.
-  if [[ ${#services[@]} == 2 && -s $home/demo-accounts.txt ]]; then
-    compose run --rm --no-deps -T bootstrap node --import tsx tools/o1/demo.ts --approvals-only
+  local -a recreate=(up -d --no-deps --pull never --force-recreate --wait --wait-timeout 120)
+  if ! compose "${recreate[@]}" "${services[@]}"; then
+    install -m 600 "$backup" "$staged"
+    mv "$staged" "$file"
+    echo '容器重建失败，已恢复 runtime.env' >&2
+    if compose "${recreate[@]}" "${services[@]}"; then
+      echo '已按原配置启动容器' >&2
+      stream_status
+    else
+      echo '按原配置重建容器失败，请检查服务状态' >&2
+    fi
+    return 1
   fi
+  echo '容器已启动'
+  stream_status
 }
 
 case "${1:-}" in
@@ -165,10 +194,17 @@ compose stop edge worker api
 admin=$(openssl rand -hex 32)
 result=$(printf '%s\n' "$admin" | compose run --rm --no-deps -T bootstrap)
 case "$result" in
-  O1_ADMIN_CREATED) printf 'o1-admin / %s\n' "$admin" ;;
+  O1_ADMIN_CREATED)
+    credentials=$(mktemp "$home/admin.XXXXXXXX")
+    printf 'o1-admin %s\n' "$admin" >"$credentials"
+    chmod 600 "$credentials"
+    mv "$credentials" "$home/admin-account.txt"
+    echo 'o1-admin 初始密码保存在 /opt/xianghai-o1/admin-account.txt'
+    ;;
   O1_ADMIN_EXISTS) echo 'O1_ADMIN_EXISTS' ;;
   *) echo 'O1 bootstrap failed' >&2; exit 1 ;;
 esac
 unset admin
 compose up -d --pull never --wait --wait-timeout 300 api worker edge
+echo '容器已启动'
 status

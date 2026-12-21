@@ -1,15 +1,67 @@
 import { randomUUID } from 'node:crypto';
 import { ApprovalMappingInputSchema, CreateCardBatchSchema } from '@hms/contracts';
 import { ProviderApprovalFormSchema } from '@hms/contracts/server';
-import { parseApprovalPayload } from '@hms/domain/server';
+import { sql } from '@hms/db';
+import { parseApprovalPayload, type EncryptedApprovalPayload } from '@hms/domain/server';
 import { approvalAttempt, approvalJson, requireApprovals, saveApprovalRevision, type ApprovalTransaction } from '../../apps/api/src/approval-common.js';
-import { demoTemplate } from '../../apps/api/src/configured-services.js';
+import { demoScope, demoTemplate } from '../../apps/api/src/configured-services.js';
 import { asJson } from '../../apps/api/src/inventory-common.js';
 import { createBatch } from '../../apps/api/src/ledger-write.js';
 import type { Runtime } from '../../apps/api/src/runtime.js';
 
+const labels = ['讲堂', '茶会', '花艺', '读书会'];
+
+async function moveLegacyDemos(db: ApprovalTransaction, runtime: Runtime) {
+  const { vault } = requireApprovals(runtime);
+  const mappings = await db.selectFrom('approval_mapping as m')
+    .innerJoin('audit_event as a', join => join.on(sql<boolean>`a.entity_id = m.id::text`))
+    .select(['m.scope_id', 'm.id']).where('a.action', '=', 'o1.demo.approvals')
+    .where('a.entity_type', '=', 'approval_mapping').where('m.template_id', '=', demoTemplate)
+    .where(eb => eb.or([eb('m.scope_id', '=', 'o1:offline'), eb('m.scope_id', 'like', 'dingtalk:%')]))
+    .orderBy('m.created_at').execute();
+  if (!mappings.length) return;
+
+  // 只在 O1 导入事务持有表锁期间放开这三项保护，保留原审批、修订和领卡批次的 ID。
+  await sql`alter table approval_mapping disable trigger approval_mapping_identity`.execute(db);
+  await sql`alter table approval_inbox disable trigger approval_inbox_identity`.execute(db);
+  await sql`alter table approval_payload_revision disable trigger approval_revision_history`.execute(db);
+  for (const mapping of mappings) {
+    // 旧应用可能各有同名实例，额外的副本单独归档，保留各自的领卡历史。
+    const exists = await db.selectFrom('approval_mapping').select('id')
+      .where('scope_id', '=', demoScope).where('template_id', '=', demoTemplate).executeTakeFirst();
+    const target = exists ? demoScope + ':archive:' + mapping.id : demoScope;
+    const inboxes = await db.selectFrom('approval_inbox').select('id')
+      .where('scope_id', '=', mapping.scope_id).where('template_id', '=', demoTemplate)
+      .where('instance_id', 'in', labels.map(label => '合成审批-' + label)).execute();
+    for (const inbox of inboxes) {
+      const revisions = await db.selectFrom('approval_payload_revision').selectAll().where('inbox_id', '=', inbox.id).execute();
+      for (const revision of revisions) {
+        // 范围参与密文认证，直接换 scope_id 会使旧审批无法读取。
+        const context = { inboxId: inbox.id, revisionId: revision.id, kind: revision.kind };
+        const value = vault.decrypt(revision.payload_encrypted as unknown as EncryptedApprovalPayload,
+          { ...context, scopeId: mapping.scope_id });
+        await db.updateTable('approval_payload_revision').set({
+          payload_encrypted: asJson(vault.encrypt(value, { ...context, scopeId: target })),
+          content_hmac: revision.content_hmac === null ? null : vault.fingerprint(value),
+        }).where('id', '=', revision.id).execute();
+      }
+      await db.updateTable('approval_inbox').set({ scope_id: target }).where('id', '=', inbox.id).execute();
+    }
+    await db.updateTable('approval_mapping').set({ scope_id: target }).where('id', '=', mapping.id).execute();
+    await db.insertInto('audit_event').values({
+      actor_id: null, action: 'o1.demo.approvals.moved', entity_type: 'approval_mapping', entity_id: mapping.id,
+      before_after: { count: inboxes.length, archived: !!exists }, request_id: randomUUID(),
+    }).execute();
+  }
+  await sql`alter table approval_payload_revision enable trigger approval_revision_history`.execute(db);
+  await sql`alter table approval_inbox enable trigger approval_inbox_identity`.execute(db);
+  await sql`alter table approval_mapping enable trigger approval_mapping_identity`.execute(db);
+}
+
 export async function demoApprovals(db: ApprovalTransaction, runtime: Runtime, actor: string, day: (offset: number) => string) {
   const { scopeId } = requireApprovals(runtime);
+  if (scopeId !== demoScope) throw new Error('O1_DEMO_SCOPE_REQUIRED');
+  await moveLegacyDemos(db, runtime);
   if (await db.selectFrom('approval_mapping').select('id').where('scope_id', '=', scopeId)
     .where('template_id', '=', demoTemplate).executeTakeFirst()) return;
 
@@ -24,7 +76,7 @@ export async function demoApprovals(db: ApprovalTransaction, runtime: Runtime, a
     id: mappingId, template_id: demoTemplate, scope_id: scopeId, enabled: true, mapping: asJson(mapping),
     created_by: actor, updated_by: actor,
   }).execute();
-  for (const label of ['讲堂', '茶会', '花艺', '读书会']) {
+  for (const label of labels) {
     const id = randomUUID(), instanceId = '合成审批-' + label;
     const revoked = label === '花艺', partial = label === '茶会';
     const recipientName = '合成' + label + '领队', teamName = '合成' + label;

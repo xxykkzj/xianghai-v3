@@ -20,6 +20,12 @@ beforeAll(async()=>{
  admin=await login(staff.admin);front=await login(staff.front);cleaner=await login(staff.cleaner);
 });
 afterAll(async()=>{await app?.close();});
+it('only administrators can read Stream status, including when no adapter is configured', async () => {
+ expect((await read('/approval-stream-status', front)).statusCode).toBe(403);
+ const response = await read('/approval-stream-status', admin);
+ expect(response.statusCode).toBe(200);
+ expect(response.json()).toEqual({ state: 'UNCONFIGURED', reason: null, lastEventAt: null });
+});
 async function login(id:string){const r=await app.app.inject({method:'POST',url:'/api/dev/login',headers:{origin,'idempotency-key':randomUUID()},payload:{staffId:id}});expect(r.statusCode,r.body).toBe(201);return{cookie:r.cookies.map(c=>`${c.name}=${c.value}`).join('; '),csrf:r.json<{csrfToken:string}>().csrfToken};}
 function read(url:string,who=front){return app.app.inject({url:'/api'+url,headers:{cookie:who.cookie}});}
 function write(url:string,payload:object,who=front,method:'POST'|'PUT'='POST',key:string=randomUUID()){return app.app.inject({method,url:'/api'+url,payload,headers:{cookie:who.cookie,origin,'x-csrf-token':who.csrf,'idempotency-key':key}});}

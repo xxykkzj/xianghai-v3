@@ -3,7 +3,9 @@
 **/coverage
 **/test-results
 **/playwright-report
-.runtime
+**/.runtime
+**/*.env
+**/providers.env.*
 .local
 .git
 .env

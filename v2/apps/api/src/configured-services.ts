@@ -2,6 +2,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { createDingTalkProviders, createWechatProvider } from '@hms/providers';
 import type { RuntimeOptions } from './runtime.js';
 import { personalDataConfig, personalDataServices } from './personal-data.js';
+export const demoScope = 'o1:demo';
 export const demoTemplate = 'O1-SYNTHETIC';
 function dingTalkScope(corpId: string, clientId: string) {
  return 'dingtalk:' + createHash('sha256').update(JSON.stringify([corpId, clientId])).digest('hex');
@@ -28,8 +29,7 @@ export function configuredServices(environment: NodeJS.ProcessEnv = process.env)
  if (demo) {
   // O1 的合成模板可离线登记，补拉和重试不能把演示实例号发到钉钉。
   const official = config.approvals;
-  const scopeId = official?.scopeId ?? (environment['O1_DINGTALK_MODE'] === 'official'
-   ? dingTalkScope(required('O1_DINGTALK_CORP_ID'), required('O1_DINGTALK_CLIENT_ID')) : 'o1:offline');
+  const scopeId = official?.scopeId ?? demoScope;
   config.approvals = {
    ...official, scopeId, activeKeyVersion: personalData.activeKeyVersion,
    encryptionKeys: personalData.draftEncryptionKeys, fingerprintKey: key('approvals', scopeId),
