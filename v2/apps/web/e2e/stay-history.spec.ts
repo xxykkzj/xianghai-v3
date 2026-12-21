@@ -156,11 +156,12 @@ testWithShots('LED-05 360px 历史截图与回访日期状态', async ({ page })
   await page.getByLabel('搜索姓名或楼栋房号').fill(repeatGuest.name);
   const results = page.getByTestId('stay-history-results');
   await expect(results.locator('[data-history-id]')).toHaveCount(3);
-  await shot(page, 'stay-history-360.png', true);
+  await shot(page, 'stay-history-360.png');
 
   const inHouse = results.locator('[data-history-id="stay:in-house"]');
   const checkedOut = results.locator('[data-history-id="stay:checked-out"]');
   const cardOnly = results.locator('[data-history-id="card:only"]');
+  const issuedAt = cardOnly.getByText(/领卡\s+2026.01.01.*00:10/u);
 
   await expect(inHouse.getByText('在住', { exact: true })).toBeVisible();
   await expect(inHouse.getByText(/入住\s+2026.01.08.*00:05/u)).toBeVisible();
@@ -171,10 +172,20 @@ testWithShots('LED-05 360px 历史截图与回访日期状态', async ({ page })
   await expect(checkedOut.getByText(/离店\s+2026.01.06.*00:45/u)).toBeVisible();
   await expect(cardOnly.getByText('仅领卡', { exact: true })).toBeVisible();
   await expect(cardOnly.getByText('已收齐', { exact: true })).toBeVisible();
-  await expect(cardOnly.getByText(/领卡\s+2026.01.01.*00:10/u)).toBeVisible();
+  await expect(issuedAt).toBeVisible();
   await expect(cardOnly.getByText(/(?:入住|离店)\s+2026/u)).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   await expect.poll(() => results.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+
+  const mobileNav = page.getByRole('navigation', { name: '手机导航', exact: true });
+  await expect(mobileNav).toBeVisible();
+  await cardOnly.evaluate(row => row.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await expect(issuedAt).toBeInViewport({ ratio: 1 });
+  await expect.poll(async () => {
+    const [time, nav] = await Promise.all([issuedAt.boundingBox(), mobileNav.boundingBox()]);
+    return time && nav ? time.y + time.height - nav.y : Infinity;
+  }, { message: '末笔领卡时间应完整显示在手机导航上方' }).toBeLessThanOrEqual(0);
+  await shot(page, 'stay-history-360-last-row.png');
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(inHouse.getByText('在住', { exact: true })).toBeVisible();
