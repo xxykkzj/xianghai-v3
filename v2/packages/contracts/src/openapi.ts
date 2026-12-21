@@ -362,7 +362,7 @@ export const openApiDocument = {
     },
     '/api/card-batches/{id}/returns': {
       post: { ...reservationWrite('returnBatchCards', reservationManageCapability, 'ReturnCards', 'CardBatchResponse'),
-        tags: ['LED-04'], description: '本次收回张数累加，count 为 0 时必须确认必达注销，不触发退房。' },
+        tags: ['LED-04'], description: '本次收回张数累加。count 为 0 时至少确认必达注销或离店之一，未收张数不变。确认离店时按 departureLinkIds 退所选在住房间，未指定时结束本批次全部在住段。' },
     },
     '/api/card-batches/{id}/rooms': {
       patch: { ...reservationWrite('editCardBatchRooms', reservationManageCapability, 'EditCardBatchRooms', 'CardBatchResponse'),
