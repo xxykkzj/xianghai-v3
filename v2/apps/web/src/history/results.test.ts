@@ -11,18 +11,27 @@ const cardOnly: StayHistoryRecord = {
   }, cards: [], status: 'overdue',
 };
 
+const person = { id: '00000000-0000-4000-8000-000000000002', name: '合成住客', maskedPhone: null, maskedDocument: null };
+const stay: StayHistoryRecord = {
+  ...cardOnly, kind: 'stay', person, room: { id: 'synthetic', building: '东楼', number: '0201' },
+  actualCheckInAt: '2026-01-01T16:05:00.000Z', status: 'IN_HOUSE',
+};
+
 it('仅领卡使用领卡人姓名，实际到离时间留空', () => {
-  expect(historyName(cardOnly)).toBe('合成领卡人');
+  expect(historyName(cardOnly)).toBe('领卡人 合成领卡人');
   expect(historyTime(cardOnly.actualCheckInAt)).toBe('—');
   expect(historyTime(cardOnly.actualCheckOutAt)).toBe('—');
   expect(historyStatus(cardOnly.status)[1]).toBe('逾期未收齐');
 });
 
-it('关联批次的实际住宿显示领卡人，其他实际住宿显示住客', () => {
-  const person = { id: '00000000-0000-4000-8000-000000000002', name: '合成住客', maskedPhone: null, maskedDocument: null };
-  const stay = { ...cardOnly, kind: 'stay' as const, person };
-  expect(historyName(stay)).toBe('合成领卡人');
-  expect(historyName({ ...stay, batch: null })).toBe('合成住客');
+it('有登记住客的实际住宿优先显示住客姓名', () => {
+  expect(historyName(stay)).toBe('住客 合成住客');
+  expect(historyName({ ...stay, batch: null })).toBe('住客 合成住客');
+});
+
+it('无登记住客的实际住宿明确标明住客未登记', () => {
+  expect(historyName({ ...stay, person: null })).toBe('领卡人 合成领卡人，住客未登记');
+  expect(historyName({ ...stay, person: null, batch: null })).toBe('住客未登记');
 });
 
 it('显示北京日期、楼栋及原样房号并保持电话打码', () => {

@@ -31,7 +31,12 @@ const compactColumns = columns.filter(column => ['kind', 'name', 'in'].includes(
     <template #cell="{ row, column }">
       <template v-if="column.key === 'kind'">{{ stayHistoryKindLabel[row.kind] }}</template>
       <template v-else-if="column.key === 'name'">
-        {{ historyName(row) }}<small v-if="row.person && historyPhone(row.person.maskedPhone)"> · {{ historyPhone(row.person.maskedPhone) }}</small>
+        <div class="history-name">
+          {{ historyName(row) }}<template v-if="row.kind !== 'card_only' && row.person">
+            <small v-if="historyPhone(row.person.maskedPhone)"> · {{ historyPhone(row.person.maskedPhone) }}</small>
+            <div v-if="row.batch" class="muted">领卡人 {{ row.batch.recipientName }}</div>
+          </template>
+        </div>
       </template>
       <template v-else-if="column.key === 'room'">{{ historyRoom(row.room) }}</template>
       <template v-else-if="column.key === 'in'">{{ historyTime(row.actualCheckInAt ?? row.batch?.issuedAt ?? null) }}</template>
@@ -46,10 +51,13 @@ const compactColumns = columns.filter(column => ['kind', 'name', 'in'].includes(
       <dl class="history-detail">
         <dt>房间</dt><dd>{{ historyRoom(detail.room) }}</dd>
         <dt>状态</dt><dd><StatusBadge :state="historyStatus(detail.status)[0]" :label="historyStatus(detail.status)[1]" /></dd>
-        <dt>住客</dt><dd>{{ detail.person?.name ?? '未登记' }}</dd>
-        <template v-if="detail.person">
+        <dt>住客</dt><dd>{{ detail.kind === 'card_only' ? '未登记' : detail.person?.name ?? '未登记' }}</dd>
+        <template v-if="detail.kind !== 'card_only' && detail.person">
           <dt>电话</dt><dd>{{ historyPhone(detail.person.maskedPhone) ?? '未登记' }}</dd>
           <dt>证件</dt><dd>{{ detail.person.maskedDocument ?? '未登记' }}</dd>
+        </template>
+        <template v-if="detail.batch">
+          <dt>领卡人</dt><dd>{{ detail.batch.recipientName }}</dd>
         </template>
         <dt>实际到店</dt><dd>{{ historyTime(detail.actualCheckInAt) }}</dd>
         <dt>实际离店</dt><dd>{{ historyTime(detail.actualCheckOutAt) }}</dd>
@@ -68,7 +76,6 @@ const compactColumns = columns.filter(column => ['kind', 'name', 'in'].includes(
           </dd>
         </template>
         <template v-if="detail.batch">
-          <dt>领卡人</dt><dd>{{ detail.batch.recipientName }}</dd>
           <dt>领卡时间</dt><dd>{{ historyTime(detail.batch.issuedAt) }}</dd>
           <dt>房卡批次</dt>
           <dd>
@@ -89,6 +96,7 @@ const compactColumns = columns.filter(column => ['kind', 'name', 'in'].includes(
 </template>
 
 <style scoped>
+.history-name { white-space: normal; overflow-wrap: anywhere; }
 .history-detail { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
 .history-detail dd { margin: 0; overflow-wrap: anywhere; }
 </style>
