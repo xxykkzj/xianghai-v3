@@ -9,15 +9,16 @@ it('INV-05 LED-02 HK-06 详情只关联当前住宿，保洁摘要不含领卡�
   const f = await teamFixture();
   try {
     const building = randomUUID(), floor = randomUUID(), roomId = randomUUID(), type = randomUUID();
-    const db = f.app.runtime.db;
-    await db.insertInto('building').values({ id: building, name: syntheticLabel(building), key_mode: 'MANUAL' }).execute();
-    await db.insertInto('floor').values([
-      { id: randomUUID(), building_id: building, name: '合成空层', sort_order: 1 },
-      { id: floor, building_id: building, name: '合成二层', sort_order: 2 },
-    ]).execute();
-    await db.insertInto('room_type').values({ id: type, name: syntheticLabel(type), gender_policy: 'MALE', default_bed_count: 1 }).execute();
-    await db.insertInto('room').values({ id: roomId, building_id: building, floor_id: floor, room_type_id: type, number: '201', kind: 'GUEST' }).execute();
-    await db.insertInto('bed').values({ id: randomUUID(), room_id: roomId, label: '合成床' }).execute();
+    await f.app.runtime.db.transaction().execute(async db => {
+      await db.insertInto('building').values({ id: building, name: syntheticLabel(building), key_mode: 'MANUAL' }).execute();
+      await db.insertInto('floor').values([
+        { id: randomUUID(), building_id: building, name: '合成空层', sort_order: 1 },
+        { id: floor, building_id: building, name: '合成二层', sort_order: 2 },
+      ]).execute();
+      await db.insertInto('room_type').values({ id: type, name: syntheticLabel(type), gender_policy: 'MALE', default_bed_count: 1 }).execute();
+      await db.insertInto('room').values({ id: roomId, building_id: building, floor_id: floor, room_type_id: type, number: '201', kind: 'GUEST' }).execute();
+      await db.insertInto('bed').values({ id: randomUUID(), room_id: roomId, label: '合成床', active: true }).execute();
+    });
     const catalog = BuildingsResponseSchema.parse((await f.read('/buildings')).json());
     expect(catalog.buildings.find(item => item.id === building)?.firstRoomFloorId).toBe(floor);
 
