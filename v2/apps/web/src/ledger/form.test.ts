@@ -50,7 +50,7 @@ describe('房卡登记表单', () => {
     });
   });
 
-  it('LED-02 房号提示优先完全匹配，同等匹配默认选可入住，排除已选房间', () => {
+  it('LED-01 LED-02 房号提示优先完全匹配，同等匹配默认选可入住，排除已选房间', () => {
     const rooms = [east, west].map(room => ({ ...room, roomNumber: '102' }));
     expect(suggestRooms('102', rooms).map(room => room.state.baseState)).toEqual(['AVAILABLE', 'NEEDS_CLEANING']);
     const occupied: LedgerRoom = { ...rooms[1]!, state: { baseState: 'IN_HOUSE', needsVerification: false } };
@@ -58,6 +58,16 @@ describe('房卡登记表单', () => {
     expect(roomSuggestions('102', 3, [occupied, partial, rooms[0]!])).toEqual([rooms[0], occupied, partial]);
     expect(roomSuggestions('10', 2, [occupied, partial])).toEqual([partial, occupied]);
     expect(roomSuggestions('102', 3, [occupied])).toEqual([occupied]);
+    const occupiedEast: LedgerRoom = { ...rooms[0]!, state: occupied.state };
+    const catalog = [partial, occupiedEast, rooms[1]!];
+    for (const query of ['合成东楼102', ' 合成 东楼　102 ', '合成东楼 / 102', '合成东楼 ／ 102']) {
+      expect(suggestRooms(query, catalog)[0]).toBe(occupiedEast);
+      expect(parseRooms(query, catalog)).toEqual({ rooms: [occupiedEast], errors: [] });
+    }
+    expect(roomSuggestions('合成东楼102', 7, catalog)[0]).toBe(occupiedEast);
+    const alreadySelected = '合成东楼/102，合成东楼102';
+    expect(roomSuggestions(alreadySelected, alreadySelected.length, catalog)).toEqual([]);
+    expect(roomSuggestions('合成东楼/102，102', 12, catalog)[0]).toBe(rooms[1]);
     for (const query of ['东楼', '东楼1', '东楼 ／ 10']) expect(suggestRooms(query, rooms)).toEqual([rooms[0]]);
     expect(suggestRooms('', rooms)).toEqual([]);
     expect(normalizeRoomQuery(' 合成 东楼 ／ 102， ')).toBe('合成东楼/102,');

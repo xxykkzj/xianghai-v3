@@ -17,6 +17,7 @@ const catalog = shallowRef<LedgerRoom[] | null>(null);
 const available = computed(() => (catalog.value ?? []).filter(room => !props.excluded?.includes(room.roomId)));
 const failure = shallowRef<RequestFailure | null>(null);
 const loading = ref(false);
+const loadingMessage = '正在读取房源，请等加载完成后再选房。';
 const text = ref('');
 const root = ref<HTMLDivElement>();
 const input = ref<HTMLInputElement>();
@@ -133,7 +134,13 @@ async function choose(room: LedgerRoom) {
 }
 
 function navigate(event: KeyboardEvent) {
-  if (event.isComposing || !suggestions.value.length) return;
+  if (event.isComposing) return;
+  if (event.key === 'Enter' && loading.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  if (!suggestions.value.length) return;
   const room = suggestions.value[active.value];
   if (event.key === 'Escape') {
     expanded.value = false;
@@ -161,7 +168,7 @@ watch(() => props.allowManualFallback, allowed => { if (!allowed) manualFallback
 watch([text, genders], () => emit('edited'), { deep: true });
 watch([parsed, genders, failure, editing], () => {
   model.value = text.value.trim() && !catalog.value
-    ? { rooms: [], issue: { field: 'rooms', error: failure.value ? '房源读取失败，请重读房源或清空房号。' : '正在读取房源…' } }
+    ? { rooms: [], issue: { field: 'rooms', error: failure.value ? '房源读取失败，请重读房源或清空房号。' : loadingMessage } }
     : roomSelection(parsed.value, genders.value, editing.value);
 }, { immediate: true, deep: true });
 onScopeDispose(() => {
@@ -196,7 +203,7 @@ onScopeDispose(() => {
     </div>
     <OutcomeNotice v-if="failure" :failure="failure" />
     <div v-if="failure"><el-button :disabled="disabled" @click="load">重读房源</el-button></div>
-    <p v-if="loading" role="status">正在读取房源…</p>
+    <p v-if="loading" role="status">{{ loadingMessage }}</p>
     <template v-if="allowManualFallback">
       <p class="verification-note">设备模式楼栋请走设备制卡。设备离线且已在必达人工制卡时，可在此补登。</p>
       <label class="checkbox-label">

@@ -34,6 +34,14 @@ export function normalizeRoomQuery(value: string): string {
   return value.replace(/\s+/gu, '').replace(/／/gu, '/').replace(/，/gu, ',');
 }
 
+function normalizedRoomLabels(room: LedgerRoom) {
+  return {
+    qualified: normalizeRoomQuery(roomLabel(room)),
+    number: normalizeRoomQuery(room.roomNumber),
+    joined: normalizeRoomQuery((room.buildingName ?? '') + room.roomNumber),
+  };
+}
+
 export function replaceRoom(text: string, cursor: number, room: LedgerRoom) {
   const { start, end } = roomToken(text, cursor);
   const trailing = text.slice(end);
@@ -43,28 +51,36 @@ export function replaceRoom(text: string, cursor: number, room: LedgerRoom) {
 }
 
 export function suggestRooms(query: string, catalog: readonly LedgerRoom[], excluded?: ReadonlySet<string>) {
-  const compact = (value: string) => value.replace(/[\s／/]/gu, '').toLowerCase();
-  const match = compact(query);
-  if (!match) return [];
   const normalized = normalizeRoomQuery(query).toLowerCase();
-  const priority = (room: LedgerRoom) => {
-    const exact = [room.roomNumber, roomLabel(room)].some(value => normalizeRoomQuery(value).toLowerCase() === normalized);
-    return Number(exact) * 2 + Number(room.state.baseState === 'AVAILABLE');
-  };
-  return catalog
-    .filter(room => !excluded?.has(room.roomId) && compact(roomLabel(room)).includes(match))
-    .sort((a, b) => priority(b) - priority(a));
+  const match = normalized.replaceAll('/', '');
+  if (!match) return [];
+  const matches = catalog.flatMap(room => {
+    const { qualified, number, joined } = normalizedRoomLabels(room);
+    const label = qualified.toLowerCase();
+    if (!label.replaceAll('/', '').includes(match)) return [];
+    const exact = label === normalized ? 2 : Number([number, joined].some(value => value.toLowerCase() === normalized));
+    return [{ room, exact }];
+  });
+  const selectable = matches.filter(({ room }) => !excluded?.has(room.roomId));
+  // 精确房间已选过时，回车不能改选房号相近的另一间。
+  if (matches.some(({ exact }) => exact > 0) && !selectable.some(({ exact }) => exact > 0)) return [];
+  return selectable
+    .sort((a, b) => b.exact - a.exact
+      || Number(b.room.state.baseState === 'AVAILABLE') - Number(a.room.state.baseState === 'AVAILABLE'))
+    .map(({ room }) => room);
 }
 
 export function parseRooms(text: string, catalog: readonly LedgerRoom[]) {
   const rooms = new Map<string, LedgerRoom>();
   const errors: { message: string; unmatched?: true }[] = [];
+  const matches = catalog.map(room => ({ room, labels: normalizedRoomLabels(room) }));
   for (const raw of text.split(separator)) {
     const value = raw.trim().replace(/\s*[／/]\s*/gu, '/');
     const normalized = normalizeRoomQuery(raw);
     if (!normalized) continue;
-    const qualified = catalog.filter(room => normalizeRoomQuery(roomLabel(room)) === normalized);
-    const found = qualified.length ? qualified : catalog.filter(room => normalizeRoomQuery(room.roomNumber) === normalized);
+    const qualified = matches.filter(({ labels }) => labels.qualified === normalized);
+    const found = (qualified.length ? qualified : matches.filter(({ labels }) => labels.number === normalized || labels.joined === normalized))
+      .map(({ room }) => room);
     const room = found[0];
     if (found.length > 1) errors.push({ message: '房号「' + value + '」有重号，请指定楼栋：' + found.map(roomLabel).join('、') + '。' });
     else if (!room) errors.push({ message: '未找到房间「' + value + '」。', unmatched: true });
