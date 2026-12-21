@@ -18,6 +18,9 @@ function date(value:unknown){
  if(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)){
   const result=new Date(value.replace(' ','T')+'+08:00');if(!Number.isFinite(result.getTime())||new Date(result.getTime()+8*3600000).toISOString().slice(0,19)!==value.replace(' ','T'))return fail();return result.toISOString();
  }
+ // DingTalk v1.0 workflow returns minute-precision times such as 2026-12-21T16:00Z that are Beijing wall time despite the Z.
+ const minute=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z$/.exec(value);
+ if(minute){const result=new Date(minute[1]+':00+08:00');return Number.isFinite(result.getTime())?result.toISOString():fail();}
  const checked=z.iso.datetime({offset:true}).safeParse(value);return checked.success?new Date(checked.data).toISOString():fail();
 }
 function finalAction(status:string,result:string|undefined):ProviderApprovalAction{
