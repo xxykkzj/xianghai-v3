@@ -10,6 +10,7 @@ function fail():never{throw new ProviderFailure('PROVIDER_RESPONSE_INVALID');}
 function unique(values:string[]){if(new Set(values).size!==values.length)fail();}
 function parseJsonOnce(value:unknown):unknown{if(typeof value!=='string')return fail();try{return parseProviderJson(value);}catch{return fail();}}
 function cell(raw:unknown){const item=rawField.parse(raw),label=item.label??item.name??'',key=item.key??item.id??label;if(!key)return fail();return {key,label,componentType:item.componentType??item.type??'',value:item.value};}
+function rangeLabel(label:string){if(!label.startsWith('['))return label;try{const titles=JSON.parse(label);return Array.isArray(titles)&&typeof titles[0]==='string'&&titles[0]?titles[0]:label;}catch{return label;}}
 function cells(raw:unknown){const result=z.array(z.unknown()).max(100).parse(raw).map(cell);unique(result.map(item=>item.key));return result;}
 function date(value:unknown){
  if(typeof value==='number'&&Number.isSafeInteger(value)&&value>0)return new Date(value).toISOString();
@@ -33,7 +34,8 @@ export function decodeApproval(raw:unknown,context:ApprovalContext,submitterName
   if(value.tasks?.some(task=>task.processInstanceId!==undefined&&task.processInstanceId!==context.instanceId))fail();
   const fields=value.formComponentValues.map(item=>{
    const base=cell(item);
-   if(base.componentType==='DDDateRangeField')return {...base,value:z.array(scalar).min(2).max(3).parse(parseJsonOnce(item.value))};
+   // DingTalk names a range control by both of its titles, e.g. ["住宿日期","结束时间"]; operators map it by the first.
+   if(base.componentType==='DDDateRangeField')return {...base,label:rangeLabel(base.label),value:z.array(scalar).min(2).max(3).parse(parseJsonOnce(item.value))};
    if(base.componentType!=='TableField')return base;
    const rows=z.array(z.object({rowNumber:z.union([id,z.number().int().nonnegative().safe()]),rowValue:z.unknown()})).max(1000).parse(parseJsonOnce(item.value));
    unique(rows.map(row=>String(row.rowNumber)));
