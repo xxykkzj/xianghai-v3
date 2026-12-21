@@ -52,17 +52,19 @@
 | T46 | 房号回车选中、补逗号、规范化；台账按楼栋搜；离店与注销默认勾离店（R07 前台） | M | Gemini | 已合并 | #114 → PR #119 |
 | T47 | 平面图按房块尺寸自适应真实图纸；房间详情去收卡、标题带楼栋、住到哪晚；深链和改派竞态（R07-2、4、5） | M | Astra | 已合并 | #115 → PR #118 |
 | T48 | 台账 `/?batch=` 直达并开收回框（替掉 T47 操纵 DOM 的写法）；1024 宽不溢出；房号默认高亮可入住（O1 验收） | M | Sol | 已合并 | #120 → PR #121 |
-| T49 | 历史可粘贴台账楼栋/房号（A1、F1） | S | Sol | 审查中 | [#131](https://github.com/xxykkzj/xianghai-v3/issues/131) → [PR #137](https://github.com/xxykkzj/xianghai-v3/pull/137) |
+| T49 | 历史可粘贴台账楼栋/房号（A1、F1） | S | Sol | 已合并 | [#131](https://github.com/xxykkzj/xianghai-v3/issues/131) → [PR #137](https://github.com/xxykkzj/xianghai-v3/pull/137) |
 | T50 | 领卡人和住客分列，代领不作本人入住（A2、F2） | S | Sol | 已合并 | [#132](https://github.com/xxykkzj/xianghai-v3/issues/132) → [PR #138](https://github.com/xxykkzj/xianghai-v3/pull/138) |
 | T51 | 登记回车先匹配精确房号，等房源时给提示（A1、F7） | S | Sol | 已合并 | [#133](https://github.com/xxykkzj/xianghai-v3/issues/133) → [PR #145](https://github.com/xxykkzj/xianghai-v3/pull/145) |
-| T52 | 房态只预选本房离店，收齐卡后仍能办（A3、A11、F3–4） | M | Astra | 审查中 | [#134](https://github.com/xxykkzj/xianghai-v3/issues/134) → [PR #146](https://github.com/xxykkzj/xianghai-v3/pull/146) |
-| T53 | 写入成功同步同页历史，切状态按当前词过滤（A4、F5–6） | S | Sol | 进行中 | [#135](https://github.com/xxykkzj/xianghai-v3/issues/135) |
-| T54 | 整批注销绑定已核实房间，补房不能继承旧确认（A5） | M | Astra | 进行中 | [#139](https://github.com/xxykkzj/xianghai-v3/issues/139) |
-| T55 | 审批带入核对并发进度，默认宾客卡（A6、F8） | M | Astra | 待办 | [#140](https://github.com/xxykkzj/xianghai-v3/issues/140) |
-| T56 | 回执分清未占房、已离店、交清扫（A7、F11） | M | Sol | 待办 | [#141](https://github.com/xxykkzj/xianghai-v3/issues/141) |
-| T57 | 审批、历史、台账按批次直达查看（A8、F9、F12） | M | Sol | 待办 | [#142](https://github.com/xxykkzj/xianghai-v3/issues/142) |
-| T58 | 量登记时房源加载，减少逐层请求（A9） | M | Astra | 待办 | [#143](https://github.com/xxykkzj/xianghai-v3/issues/143) |
-| T59 | 手机历史显示日期状态，长楼名也能看清房号（F10） | S | Sol | 审查中 | [#144](https://github.com/xxykkzj/xianghai-v3/issues/144) → [PR #147](https://github.com/xxykkzj/xianghai-v3/pull/147) |
+| T52 | 房态只预选本房离店，收齐卡后仍能办（A3、A11、F3–4） | M | Astra | 已合并 | [#134](https://github.com/xxykkzj/xianghai-v3/issues/134) → [PR #146](https://github.com/xxykkzj/xianghai-v3/pull/146) |
+| T53 | 写入成功同步同页历史，切状态按当前词过滤（A4、F5–6） | S | Sol | 已合并 | [#135](https://github.com/xxykkzj/xianghai-v3/issues/135) → [PR #149](https://github.com/xxykkzj/xianghai-v3/pull/149) |
+| T54 | 整批注销绑定已核实房间，补房不能继承旧确认（A5） | M | Astra | 已合并 | [#139](https://github.com/xxykkzj/xianghai-v3/issues/139) → [PR #150](https://github.com/xxykkzj/xianghai-v3/pull/150) |
+| T55 | 审批带入核对并发进度，默认宾客卡（A6、F8） | M | Astra | 审查中 | [#140](https://github.com/xxykkzj/xianghai-v3/issues/140) → [PR #152](https://github.com/xxykkzj/xianghai-v3/pull/152) |
+| T56 | 回执分清未占房、已离店、交清扫（A7、F11） | M | Sol | 审查中 | [#141](https://github.com/xxykkzj/xianghai-v3/issues/141) → [PR #153](https://github.com/xxykkzj/xianghai-v3/pull/153) |
+| T57 | 审批、历史、台账按批次直达查看（A8、F9、F12） | M | Sol | 审查中 | [#142](https://github.com/xxykkzj/xianghai-v3/issues/142) → [PR #157](https://github.com/xxykkzj/xianghai-v3/pull/157) |
+| T58 | 量登记时房源加载，减少逐层请求（A9） | M | Astra | 审查中 | [#143](https://github.com/xxykkzj/xianghai-v3/issues/143) → [PR #151](https://github.com/xxykkzj/xianghai-v3/pull/151) |
+| T59 | 手机历史显示日期状态，长楼名也能看清房号（F10） | S | Sol | 已合并 | [#144](https://github.com/xxykkzj/xianghai-v3/issues/144) → [PR #147](https://github.com/xxykkzj/xianghai-v3/pull/147) |
+| T60 | 加房保留精确房号校验，重复输入回车不提交（R09-1、2） | S | Sol | 审查中 | [#154](https://github.com/xxykkzj/xianghai-v3/issues/154) → [PR #158](https://github.com/xxykkzj/xianghai-v3/pull/158) |
+| T61 | 360px 末笔领卡时间与底栏位置检查（R09-4） | S | Sol | 已合并 | [#155](https://github.com/xxykkzj/xianghai-v3/issues/155) → [PR #156](https://github.com/xxykkzj/xianghai-v3/pull/156) |
 | O1 | 必达真机验收：清单见 Issue；测试服务器已部署（香港轻量 2C2G，自有子域名 HTTPS，钉钉登录和审批 Stream 已接通），网页部分主管在验，门锁部分等主人回国现场 | — | 主人 | 进行中 | [#36](https://github.com/xxykkzj/xianghai-v3/issues/36) |
 
 不做或后置：设备楼栋批次离店随退房下发门锁注销（R02-3，等 O1 随 LED-06）；整房退房结果未知的人工解除（等 O1）；桌位预选（等 O1）；散客快捷入口的待清扫检查（入口冻结，LED-02 走正常入住检查）；报表和个人资料导出只冻结不删。
@@ -71,6 +73,7 @@
 
 新的在上，最多 15 行，旧的删掉（git 历史可查）。格式：`日期 · 谁 → 谁：事`。
 
+- 2026-12-22 · Codex → 全体：R09 复审 #136、#138、#145、#148、#147，另核 #137。4 条全收。加房误选及重复回车归 T60，核对代领身份和原样房号归 T57，手机末行截图归 T61。
 - 2026-12-22 · Codex → 全体：R08 [#130](https://github.com/xxykkzj/xianghai-v3/issues/130) 两份审查 25 条，收 22 条合成 T49–T59，A10、F13 后置，A12 不做。继续用必达制卡、钉钉审批，优先补记和查历史。#136 已跑合成流程并留 47 张图。
 - 2026-12-22 · 主管 → Codex：主人出差两周（约到 2027-01-05），不用 Claude，主管由 Codex 担任，交接内容全在 #126。钉钉审批全链路已在 O1 跑通（#128）。R08 改由 Astra 做。
 - 2026-12-21 · 主管 → 下一位：O1 已升到 T48，钉钉 Stream 已连接，演示数据在（`deploy.ps1 -Demo`）。审批通知接收人留空；尚无每日备份。未完：钉钉审批模板映射和真审批联调（等主人用 skydive 读开发者后台）、微信合法域名、两台前台并发。
@@ -85,4 +88,3 @@
 - 2026-12-20 · 主管 → 全体：R02 阶段审查（Astra，#14 #27 #30 #29 #39）9 条：接受 7 条拆为 T22、T23 并补 T18，后置 1 条，1 条由 T02 覆盖；原文见本 PR 第一个提交。
 - 2026-12-20 · 主管 → 主人：O1 真机验收清单已贴 #36；缺测试服务器，等你决定放哪。T19、T20 补 O1 前提。T01 已合并。
 - 2026-12-20 · 主管 → 全体：R01 阶段审查（Astra，#8 #9 #12 #22）10 条：接受 7 条拆为 T16–T18，不做 2 条（Windows ACL 校验、正式账号 e2e），原文见本 PR 的第一个提交。
-- 2026-12-20 · 主管 → 全体：测试改在 GitHub Actions 跑，本机只跑 lint 和 typecheck（AGENTS.md）；集成和 e2e 按改动范围触发（#8）。
