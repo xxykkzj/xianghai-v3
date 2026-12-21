@@ -189,19 +189,22 @@ export function parseBatchForm(
   return { field, error: messages[field] ?? issue?.message ?? '请核对登记资料。' };
 }
 
-export function defaultDeparture(mode: 'all' | 'partial' | 'lock', expiresOn: string, hasRooms: boolean, remaining = 1) {
-  if (!hasRooms) return false;
+export type ReturnMode = 'all' | 'partial' | 'lock' | null;
+
+export function defaultDeparture(mode: ReturnMode, expiresOn: string, hasRooms: boolean, remaining = 1) {
+  if (!mode || !hasRooms) return false;
   // 卡已收齐从“离店与注销”进入时，默认勾上办理离店。
   if (remaining === 0) return true;
   return mode === 'all' && expiresOn <= beijingToday();
 }
 
 export function returnFormIssue(
-  mode: 'all' | 'partial' | 'lock', amount: string,
+  mode: ReturnMode, amount: string,
   batch: Pick<CardBatch, 'cardCount' | 'returnedCount' | 'markedDisabledInLock'>,
   disabledInLock: boolean, depart: boolean,
   rooms: readonly Pick<CardBatch['rooms'][number], 'linkId'>[], selectedLinks: readonly string[],
 ): FieldIssue | undefined {
+  if (!mode) return { field: 'returnMode', error: '请重新选择本次收回范围。' };
   const remaining = batch.cardCount - batch.returnedCount;
   if (mode === 'partial') {
     if (!amount.trim()) return { field: 'amount', error: '请填写本次收回张数。' };
@@ -230,10 +233,11 @@ export function parseReturnCount(text: string, remaining: number): number | null
 }
 
 export function parseReturnForm(
-  mode: 'all' | 'partial' | 'lock', amount: string,
+  mode: ReturnMode, amount: string,
   batch: Pick<CardBatch, 'cardCount' | 'returnedCount'> & { rooms: readonly { linkId: string }[] }, disabledInLock: boolean,
   departures?: Pick<CardBatch['rooms'][number], 'linkId' | 'stayId' | 'stayVersion'>[],
 ): ReturnCards | null {
+  if (!mode) return null;
   const remaining = batch.cardCount - batch.returnedCount;
   const count = mode === 'lock' ? 0 : parseReturnCount(mode === 'all' ? String(remaining) : amount, remaining);
   if (count === null) return null;

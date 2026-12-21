@@ -119,6 +119,7 @@ describe('房卡登记表单', () => {
     expect(defaultDeparture('lock', '2026-12-22', true, 0)).toBe(true);
     expect(defaultDeparture('lock', '2026-12-20', false, 0)).toBe(false);
     expect(defaultDeparture('lock', '2026-12-20', true, 2)).toBe(false);
+    expect(defaultDeparture(null, '2026-12-20', true)).toBe(false);
   });
 
   it('冲突带楼栋和房号，旧回执仍能显示原因', () => {
@@ -184,6 +185,14 @@ describe('房卡登记表单', () => {
     const other = { linkId: '00000000-0000-4000-8000-000000000003' };
     const batch = { cardCount: 5, returnedCount: 2, markedDisabledInLock: false, rooms: [room, other] };
     const returnedBatch = { ...batch, returnedCount: 5 };
+    expect(parseReturnForm(null, '2', batch, true, [room])).toBeNull();
+    expect(returnFormIssue(null, '', batch, false, false, [room], [])).toMatchObject({ field: 'returnMode' });
+    const disabledBatch = { ...batch, markedDisabledInLock: true };
+    expect(parseReturnForm('lock', '', disabledBatch, false)).toBeNull();
+    expect(parseReturnForm('lock', '', disabledBatch, false, [])).toBeNull();
+    expect(parseReturnForm('lock', '', disabledBatch, false, [room])).toEqual({
+      count: 0, expectedReturnedCount: 2, expectedStayVersions: { [stayId]: 4 }, confirmDeparture: true, departureLinkIds: [linkId],
+    });
     expect(parseReturnForm('partial', '2', batch, true, [room])).toMatchObject({
       markedDisabledInLock: true, expectedRoomLinkIds: [linkId, other.linkId], departureLinkIds: [linkId],
     });

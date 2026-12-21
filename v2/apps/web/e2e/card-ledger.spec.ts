@@ -827,7 +827,8 @@ test('LED-07 隐藏行可手动导入，历史批次标明来源并锁定房间�
   await expect(detail.getByRole('button', { name: '移除', exact: true })).toHaveCount(0);
 });
 
-test('LED-04 另一个桌位先收回时拒绝超收并刷新未收数量', async ({ page }) => {
+testWithShots('LED-04 另一桌先收回时刷新未收数量，先加房时重新确认注销，未交卡可单独离店', async ({ page, browser }) => {
+  test.setTimeout(60_000);
   await reportLogin(page, '合成前台');
   const batch = await createBatch(page, unique('并发收卡'));
   await findBatch(page, batch.recipientName);
@@ -845,6 +846,80 @@ test('LED-04 另一个桌位先收回时拒绝超收并刷新未收数量', asyn
   await collect.getByRole('button', { name: '确认收回' }).click();
   await expect(collect).toBeHidden();
   expect((await batches(page, batch.recipientName))[0]?.returnedCount).toBe(3);
+
+  const other = await browser.newPage({ baseURL: new URL(page.url()).origin });
+  await reportLogin(other);
+  const first = await createRoom(other, '原住房', '101');
+  const second = await createRoom(other, '新加房', '102');
+  const current = await createBatch(page, unique('加房后注销'), {
+    expiresOn: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10), rooms: [{ roomId: first.roomId }],
+  });
+  await findBatch(page, current.recipientName);
+  const open = batchRow(page, current.id).getByRole('button', { name: '收回', exact: true });
+  await open.click();
+  const lockOnly = collect.getByRole('radio', { name: '仅补记必达注销' });
+  const lock = collect.getByRole('checkbox', { name: '已在必达确认本批全部注销' });
+  const mark = collect.getByRole('button', { name: '确认补记注销' });
+  await lockOnly.check();
+  await lock.check();
+
+  await findBatch(other, current.recipientName);
+  await batchRow(other, current.id).getByRole('button', { name: '详情', exact: true }).click();
+  const detail = other.getByRole('dialog', { name: '批次详情' });
+  await detail.getByRole('button', { name: '添加房间' }).click();
+  await detail.getByLabel('房号', { exact: true }).fill(second.label);
+  await detail.getByRole('button', { name: '保存房间' }).click();
+  await expect(detail.getByRole('listitem').filter({ hasText: second.label })).toContainText('住宿段');
+  await other.close();
+
+  await mark.click();
+  await expect(collect.getByRole('alert')).toContainText('本批房间已变化');
+  await expect(collect.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(collect.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(collect.getByRole('button', { name: '确认办理' })).toBeDisabled();
+  await shot(page, 'card-return-rooms-changed.png');
+  const depart = collect.getByRole('checkbox', { name: '同时办理离店' });
+  await collect.getByRole('radio', { name: '收回全部 3 张' }).check();
+  await expect(depart).not.toBeChecked();
+  await depart.check();
+  await expect(collect.getByRole('group', { name: '本次离店房间' }).getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(collect.getByRole('button', { name: '确认收回并离店' })).toBeDisabled();
+  await lockOnly.check();
+  await expect(mark).toBeDisabled();
+  await lock.check();
+  const scope = collect.getByText('本次确认注销的全部房间');
+  await expect(scope).toContainText(first.label);
+  await expect(scope).toContainText(second.label);
+  await mark.click();
+  await expect(collect).toBeHidden();
+  const [marked] = await batches(page, current.recipientName);
+  expect(marked).toMatchObject({ returnedCount: 0, markedDisabledInLock: true, rooms: [{ canDepart: true }, { canDepart: true }] });
+
+  await open.click();
+  await collect.getByRole('radio', { name: '本次不收卡' }).check();
+  await expect(lock).toHaveCount(0);
+  const confirm = collect.getByRole('button', { name: '确认离店', exact: true });
+  await expect(confirm).toBeDisabled();
+  await collect.getByRole('checkbox', { name: '办理离店', exact: true }).check();
+  await collect.getByRole('checkbox', { name: second.label, exact: true }).uncheck();
+  await shot(page, 'card-return-departure-only.png');
+  const returned = page.waitForResponse(response => response.url().endsWith('/' + current.id + '/returns')
+    && response.request().method() === 'POST');
+  await confirm.click();
+  const response = await returned;
+  const link = marked!.rooms.find(room => room.roomId === first.roomId)!;
+  expect(response.request().postDataJSON()).toEqual({
+    count: 0, expectedReturnedCount: 0, confirmDeparture: true, departureLinkIds: [link.linkId],
+    expectedStayVersions: { [link.stayId!]: link.stayVersion },
+  });
+  expect(CardBatchResponseSchema.parse(await response.json()).departedRooms).toMatchObject([{ roomId: first.roomId }]);
+  await expect(collect).toBeHidden();
+  expect((await batches(page, current.recipientName))[0]).toMatchObject({
+    cardCount: 3, returnedCount: 0, markedDisabledInLock: true, rooms: expect.arrayContaining([
+      expect.objectContaining({ roomId: first.roomId, departed: true }),
+      expect.objectContaining({ roomId: second.roomId, canDepart: true }),
+    ]),
+  });
 });
 
 test('LED-03 服务器分页保留筛选并可回到原页', async ({ page }) => {
