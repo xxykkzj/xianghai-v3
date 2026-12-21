@@ -109,11 +109,14 @@ export async function demoApprovals(db: ApprovalTransaction, runtime: Runtime, a
     await db.insertInto('approval_row_map').values(identities.map(row => ({
       inbox_id: id, source_revision_id: rawId, row_id: row.rowId, original_row_number: row.originalRowNumber,
     }))).execute();
-    await db.updateTable('approval_inbox').set({ source_revision_id: rawId, normalized_revision_id: revision, version: 2 })
-      .where('id', '=', id).execute();
+    const progress = await db.updateTable('approval_inbox').set({ source_revision_id: rawId, normalized_revision_id: revision, version: 2 })
+      .where('id', '=', id).returning(['version', 'effective_total', 'registered_count']).executeTakeFirstOrThrow();
     await approvalAttempt(db, id, 'PARSE', revoked ? 'SKIPPED' : 'SUCCEEDED', null, null, revision ?? rawId);
     if (partial) await createBatch(db, runtime, actor, CreateCardBatchSchema.parse({
       approvalInboxId: id, recipientName, teamName, headcount: 1, cardCount: 1, purpose: 'GUEST',
+      expectedApprovalProgress: {
+        version: progress.version, total: progress.effective_total, registered: progress.registered_count, batchCount: 0,
+      },
       arrivalOn, expiresOn, departureOn: day(4),
     }));
   }

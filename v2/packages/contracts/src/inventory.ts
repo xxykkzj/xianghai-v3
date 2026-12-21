@@ -49,6 +49,12 @@ const RoomFields = {
 };
 /** Safe for HOUSEKEEPING: no guest, reservation, lock code or raw operational facts. */
 export const RoomSummarySchema = z.strictObject({ ...RoomFields, effectiveGenderPolicy: GenderPolicySchema.optional() });
+export const RoomOptionsResponseSchema = z.strictObject({
+  rooms: z.array(z.strictObject({
+    roomId: IdSchema, roomNumber: RoomNumberSchema, buildingName: NameSchema, genderPolicy: GenderPolicySchema,
+    state: RoomStateSchema.pick({ baseState: true, needsVerification: true }),
+  })),
+});
 export const BedSchema = z.strictObject({ id: IdSchema, label: NameSchema });
 export const ClosureSchema = z.strictObject({
   id: IdSchema, roomId: IdSchema, version: VersionSchema, during: DateRangeSchema, type: ClosureTypeSchema,

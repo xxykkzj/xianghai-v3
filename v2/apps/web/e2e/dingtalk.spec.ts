@@ -361,6 +361,8 @@ testWithShots('LED-08：审批带入登记，前台修改后首页显示关联�
     await page.getByRole('button', { name: '带入登记', exact: true }).click();
     const form = page.getByRole('dialog', { name: '登记房卡', exact: true });
     await expect(form.getByLabel('领卡人')).toHaveValue('合成代提人');
+    await expect(form.getByLabel('用途')).toHaveValue('GUEST');
+    await expect(form.getByText('带入时已登记 0 人 / 共 6 人，剩余 6 人')).toBeVisible();
     await expect(form.getByLabel('人数')).toHaveValue('6');
     await expect(form.getByLabel('到达日期')).toHaveValue('2099-11-01');
     await expect(form.getByLabel('离开日期')).toHaveValue('2099-11-03');
@@ -376,6 +378,7 @@ testWithShots('LED-08：审批带入登记，前台修改后首页显示关联�
     await page.goto('/approvals');
     await page.locator('[data-approval-id="' + inbox.id + '"]').getByRole('button', { name: '再登记一批' }).click();
     await expect(form.getByLabel('人数')).toHaveValue('');
+    await expect(form.getByText('带入时已登记 6 人 / 共 6 人，剩余 0 人')).toBeVisible();
 });
 
 test('APR-04 PPL-03：只标记第三位黑名单，不使其他访客名单失效', async ({ page }, info) => {

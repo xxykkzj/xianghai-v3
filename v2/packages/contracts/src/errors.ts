@@ -72,6 +72,7 @@ export const errorMessages = {
   APPROVAL_DRAFT_STALE: '审批来源或映射已改变，请重新建立修正草稿。',
   APPROVAL_PAYLOAD_LIMIT: '审批内容超过安全处理上限，请拆分或联系管理员。',
   APPROVAL_DETAILS_UNAVAILABLE: '暂时无法读取审批详情，请稍后重试并核对处理结果。',
+  APPROVAL_PROGRESS_STALE: '审批登记进度已变化，请刷新页面核对最新进度后再登记。',
   APPROVAL_CORRECTION_REQUIRED: '审批还有需要修改的内容，请核对标出的行和字段。',
   NOTIFICATION_RETRY_FORBIDDEN: '当前通知不能重发；结果未知时请先核对，已送达人员不会重复发送。',
   NOTIFICATION_TEMPLATE_INVALID: '通知模板含不允许的字段，请使用列出的安全变量。',

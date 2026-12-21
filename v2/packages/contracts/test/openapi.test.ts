@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { operationsHealthSchema, apiErrorSchema, staffRoleMutationSchema, sessionSchema, UpdateBedsSchema, RoomSummarySchema, ImportPreviewResponseSchema, SaveReservationDraftSchema, AllocationPlanSchema, DraftResponseSchema, OperationReceiptSchema, CheckInSchema, CheckOutSchema, MoveStaySchema, StayOperationResponseSchema, StaySettingsResponseSchema } from '../src/index.js';
+import { operationsHealthSchema, apiErrorSchema, staffRoleMutationSchema, sessionSchema, UpdateBedsSchema, RoomSummarySchema, RoomOptionsResponseSchema, BusinessDateSchema, ImportPreviewResponseSchema, SaveReservationDraftSchema, AllocationPlanSchema, DraftResponseSchema, OperationReceiptSchema, CheckInSchema, CheckOutSchema, MoveStaySchema, StayOperationResponseSchema, StaySettingsResponseSchema } from '../src/index.js';
 import { openApiDocument } from '../src/openapi.js';
 
 function jsonSchema(schema: z.ZodType) {
@@ -32,7 +32,7 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
       '/api/operations/health', '/api/session', '/api/staff', '/api/staff/{id}/access',
       '/api/buildings', '/api/buildings/{id}', '/api/buildings/{id}/floors', '/api/buildings/{id}/archive',
       '/api/floors', '/api/floors/{id}', '/api/floors/{id}/archive', '/api/floors/{id}/plan', '/api/floors/{id}/rooms', '/api/plan-assets/{id}',
-      '/api/room-types', '/api/room-types/{id}', '/api/room-types/{id}/archive', '/api/rooms', '/api/rooms/{id}', '/api/rooms/{id}/archive', '/api/rooms/{id}/beds',
+      '/api/room-options', '/api/room-types', '/api/room-types/{id}', '/api/room-types/{id}/archive', '/api/rooms', '/api/rooms/{id}', '/api/rooms/{id}/archive', '/api/rooms/{id}/beds',
       '/api/rooms/{id}/closures/preview', '/api/rooms/{id}/closures', '/api/closures/{id}/cancel',
       '/api/inventory/imports/template', '/api/inventory/imports/preview', '/api/inventory/imports/{batchId}/commit',
       '/api/reservation-drafts/{id}', '/api/reservations', '/api/reservations/{id}', '/api/reservations/{id}/draft',
@@ -87,6 +87,11 @@ describe('INV-01 INV-02 INV-03 INV-04 INV-05 production inventory OpenAPI', () =
   it('uses the strict schemas for beds, summaries and import preview without exposing raw facts', () => {
     expect(openApiDocument.components.schemas.UpdateBeds).toEqual(jsonSchema(UpdateBedsSchema));
     expect(openApiDocument.components.schemas.RoomSummary).toEqual(jsonSchema(RoomSummarySchema));
+    expect(openApiDocument.components.schemas.RoomOptionsResponse).toEqual(jsonSchema(RoomOptionsResponseSchema));
+    const options = openApiDocument.paths['/api/room-options'].get;
+    expect(options['x-capability']).toBe('rooms.summary.read');
+    expect(options.parameters).toEqual([expect.objectContaining({ name: 'date', in: 'query', required: true, schema: jsonSchema(BusinessDateSchema) })]);
+    expect(options.responses['200'].content['application/json'].schema.$ref).toBe('#/components/schemas/RoomOptionsResponse');
     expect(openApiDocument.components.schemas.ImportPreviewResponse).toEqual(jsonSchema(ImportPreviewResponseSchema));
     expect(openApiDocument.paths['/api/floors/{id}/rooms'].get['x-capability']).toBe('rooms.summary.read');
     expect(openApiDocument.paths['/api/rooms/{id}'].get['x-capability']).toBe('rooms.detail.read');
