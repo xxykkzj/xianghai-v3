@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { StayHistoryRecord } from '@hms/contracts';
-import { historyCardState, historyName, historyPhone, historyRoom, historyStatus, historyTime, stayHistoryKindLabel } from '../../history/results';
+import { historyCardState, historyName, historyPhone, historyRoom, historyStart, historyStatus, historyTime, stayHistoryKindLabel } from '../../history/results';
 import DataTable from '../ui/DataTable.vue';
 import DetailDrawer from '../ui/DetailDrawer.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
@@ -12,11 +12,22 @@ const emit = defineEmits<{ 'load-more': [] }>();
 const selected = ref<string | null>(null);
 const detail = computed(() => props.rows.find(row => row.id === selected.value));
 watch(detail, row => { if (!row) selected.value = null; });
+const mobile = ref(false);
+let mobileViewport: MediaQueryList | undefined;
+function updateMobile(event: MediaQueryListEvent) {
+  mobile.value = event.matches;
+}
+onMounted(() => {
+  mobileViewport = window.matchMedia('(max-width: 767px)');
+  mobile.value = mobileViewport.matches;
+  mobileViewport.addEventListener('change', updateMobile);
+});
+onUnmounted(() => mobileViewport?.removeEventListener('change', updateMobile));
 const columns = [
   { key: 'kind', label: '类型', minWidth: 94, mobile: true },
   { key: 'name', label: '住客 / 领卡人', minWidth: 125, mobile: true },
   { key: 'room', label: '房间', minWidth: 105, mobile: true },
-  { key: 'in', label: '入住 / 领卡时间', minWidth: 140 },
+  { key: 'in', label: '入住 / 领卡时间', minWidth: 140, mobile: true },
   { key: 'out', label: '实际离店', minWidth: 140 },
   { key: 'status', label: '状态', minWidth: 100 },
 ] satisfies DataTableColumn[];
@@ -29,7 +40,10 @@ const compactColumns = columns.filter(column => ['kind', 'name', 'in'].includes(
   <DataTable :rows="rows" :columns="compact ? compactColumns : columns" :actions-width="90" :row-key="row => row.id" :row-attrs="row => ({ 'data-history-id': row.id })"
     :has-more="more" :loading="loading" aria-label="入住历史结果" data-testid="stay-history-results" @load-more="emit('load-more')">
     <template #cell="{ row, column }">
-      <template v-if="column.key === 'kind'">{{ stayHistoryKindLabel[row.kind] }}</template>
+      <template v-if="column.key === 'kind'">
+        <span>{{ stayHistoryKindLabel[row.kind] }}</span>
+        <span v-if="mobile" class="history-mobile-status"><StatusBadge :state="historyStatus(row.status)[0]" :label="historyStatus(row.status)[1]" /></span>
+      </template>
       <template v-else-if="column.key === 'name'">
         <div class="history-name">
           {{ historyName(row) }}<template v-if="row.kind !== 'card_only' && row.person">
@@ -38,10 +52,18 @@ const compactColumns = columns.filter(column => ['kind', 'name', 'in'].includes(
           </template>
         </div>
       </template>
-      <template v-else-if="column.key === 'room'">{{ historyRoom(row.room) }}</template>
-      <template v-else-if="column.key === 'in'">{{ historyTime(row.actualCheckInAt ?? row.batch?.issuedAt ?? null) }}</template>
+      <template v-else-if="column.key === 'room'">
+        <div v-if="row.room" class="history-room">
+          {{ row.room.building + ' ' }}<span class="history-room-number">{{ row.room.number }}</span>
+        </div>
+        <template v-else>{{ historyRoom(row.room) }}</template>
+      </template>
+      <template v-else-if="column.key === 'in'">
+        <span><template v-if="mobile">{{ historyStart(row).label + ' ' }}</template>{{ historyTime(historyStart(row).at) }}</span>
+        <div v-if="mobile && row.kind !== 'card_only' && row.actualCheckOutAt">离店 {{ historyTime(row.actualCheckOutAt) }}</div>
+      </template>
       <template v-else-if="column.key === 'out'">{{ historyTime(row.actualCheckOutAt) }}</template>
-      <StatusBadge v-else :state="historyStatus(row.status)[0]" :label="historyStatus(row.status)[1]" />
+      <StatusBadge v-else-if="!mobile" :state="historyStatus(row.status)[0]" :label="historyStatus(row.status)[1]" />
     </template>
     <template #actions="{ row }"><el-button @click="selected = row.id">查看详情</el-button></template>
   </DataTable>
@@ -96,7 +118,9 @@ const compactColumns = columns.filter(column => ['kind', 'name', 'in'].includes(
 </template>
 
 <style scoped>
-.history-name { white-space: normal; overflow-wrap: anywhere; }
+.history-name, .history-room { white-space: normal; overflow-wrap: anywhere; }
+.history-room-number { display: inline-block; max-width: 100%; }
+.history-mobile-status { display: inline-block; margin-inline-start: 8px; }
 .history-detail { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
 .history-detail dd { margin: 0; overflow-wrap: anywhere; }
 </style>

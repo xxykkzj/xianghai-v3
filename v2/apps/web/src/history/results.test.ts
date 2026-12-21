@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { historyName, historyPhone, historyRoom, historyStatus, historyTime } from './results';
+import { historyName, historyPhone, historyRoom, historyStart, historyStatus, historyTime } from './results';
 import type { StayHistoryRecord } from '@hms/contracts';
 
 const cardOnly: StayHistoryRecord = {
@@ -32,6 +32,16 @@ it('有登记住客的实际住宿优先显示住客姓名', () => {
 it('无登记住客的实际住宿明确标明住客未登记', () => {
   expect(historyName({ ...stay, person: null })).toBe('领卡人 合成领卡人，住客未登记');
   expect(historyName({ ...stay, person: null, batch: null })).toBe('住客未登记');
+});
+
+it('分别标注实际入住时间与领卡时间', () => {
+  const actualCheckInAt = '2026-01-02T16:20:00.000Z';
+  const arrival = historyStart({ ...stay, actualCheckInAt });
+  expect(arrival.label).toBe('入住');
+  expect(historyTime(arrival.at)).toMatch(/2026.01.03.*00:20/u);
+  expect(historyStart(cardOnly)).toEqual({ label: '领卡', at: cardOnly.batch!.issuedAt });
+  expect(historyStart({ ...stay, actualCheckInAt: null })).toEqual(historyStart(cardOnly));
+  expect(historyStart({ ...stay, actualCheckInAt: null, batch: null })).toEqual({ label: '入住', at: null });
 });
 
 it('显示北京日期、楼栋及原样房号并保持电话打码', () => {
