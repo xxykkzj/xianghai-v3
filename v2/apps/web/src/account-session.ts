@@ -35,13 +35,23 @@ async function revokeSession(csrfToken: string, idempotencyKey: string) {
 
 export async function logoutAccount(session: SessionStore, router: Router, idempotencyKey: string) {
   const csrf = session.session?.csrfToken;
-  if (csrf) await revokeSession(csrf, idempotencyKey);
+  const epoch = session.epoch;
+  try {
+    if (csrf) await revokeSession(csrf, idempotencyKey);
+  } catch (error) {
+    const failure = toFailure(error);
+    if (failure.code !== 'CSRF_INVALID') throw error;
+    if (session.epoch !== epoch) return;
+    const recoveryFailure = await recoverAccountSession(failure, session, router, epoch, '/', idempotencyKey);
+    if (recoveryFailure) throw recoveryFailure;
+    return;
+  }
   if (session.session?.csrfToken === csrf) await endAccountSession(session, router);
 }
 
 export async function recoverAccountSession(
-  error: unknown, session: SessionStore, router: Router, epoch: number, returnTo: string,
-): Promise<RequestFailure> {
+  error: unknown, session: SessionStore, router: Router, epoch: number, returnTo: string, idempotencyKey?: string,
+): Promise<RequestFailure | null> {
   const failure = toFailure(error);
   if (!['AUTH_REQUIRED', 'SESSION_EXPIRED', 'CSRF_INVALID'].includes(failure.code) || session.epoch !== epoch) return failure;
   const staffId = session.session?.staff.id;
@@ -55,7 +65,7 @@ export async function recoverAccountSession(
           await router.replace({ path: '/', force: true });
           return;
         }
-        await revokeSession(refreshed.csrfToken, crypto.randomUUID());
+        await revokeSession(refreshed.csrfToken, idempotencyKey ?? crypto.randomUUID());
         if (session.session?.csrfToken !== refreshed.csrfToken) return;
         session.clear();
       }
@@ -64,5 +74,5 @@ export async function recoverAccountSession(
   } catch (recoveryError) {
     return toFailure(recoveryError);
   }
-  return failure;
+  return null;
 }

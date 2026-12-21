@@ -9,7 +9,7 @@ export const errorMessages = {
   NAME_ALREADY_EXISTS: 'name already exist：此称呼已被使用，请换一个称呼。',
   ACCOUNT_PASSWORD_REQUIRED: '请先完成密码修改，再继续办理。',
   ACCOUNT_PASSWORD_INVALID: '当前密码验证未通过，请重新输入。',
-  ACCOUNT_PASSWORD_UNCHANGED: '新密码不能和初始密码相同',
+  ACCOUNT_PASSWORD_UNCHANGED: '新密码不能和当前密码相同',
 
   UAT_LOGIN_UNAVAILABLE: '账号密码登录暂未开放，请联系管理员。',
   UAT_LOGIN_INVALID: '账号或密码无效，或账号已到期、停用，请联系管理员核对。',

@@ -199,7 +199,7 @@ testWithShots('IAM-02 LED-03 初始密码登录的管理员保存称呼后改密
     const rejected = worker.waitForResponse(response => new URL(response.url()).pathname === '/api/account/password' && response.request().method() === 'PUT');
     await submit.click();
     expect((await rejected).status()).toBe(400);
-    await expect(worker.getByRole('alert').filter({ hasText: '新密码不能和初始密码相同' })).toBeVisible();
+    await expect(worker.getByRole('alert').filter({ hasText: '新密码不能和当前密码相同' })).toBeVisible();
     await expect(worker.getByRole('alert').filter({ hasText: '请先修改初始密码' })).toBeVisible();
     await worker.getByLabel('当前密码', { exact: true }).fill(initial);
     await worker.getByLabel('新密码（12–128个字符）').fill(changed);
