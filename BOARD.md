@@ -66,6 +66,8 @@
 | T60 | 加房保留精确房号校验，重复输入回车不提交（R09-1、2） | S | Sol | 已合并 | [#154](https://github.com/xxykkzj/xianghai-v3/issues/154) → [PR #158](https://github.com/xxykkzj/xianghai-v3/pull/158) |
 | T61 | 360px 末笔领卡时间与底栏位置检查（R09-4） | S | Sol | 已合并 | [#155](https://github.com/xxykkzj/xianghai-v3/issues/155) → [PR #156](https://github.com/xxykkzj/xianghai-v3/pull/156) |
 | T62 | 房间变化后重选收卡范围，未交卡可单办离店（R10） | M | Astra | 审查中 | [#160](https://github.com/xxykkzj/xianghai-v3/issues/160) → [PR #161](https://github.com/xxykkzj/xianghai-v3/pull/161) |
+| T63 | 另一桌先收卡后重选范围，不误退房（R11-1） | S | Sol | 审查中 | [#163](https://github.com/xxykkzj/xianghai-v3/issues/163) → [PR #165](https://github.com/xxykkzj/xianghai-v3/pull/165) |
+| T64 | 台账带词搜索不把姓名放进请求网址（R11-2） | M | Astra | 审查中 | [#164](https://github.com/xxykkzj/xianghai-v3/issues/164) → [PR #166](https://github.com/xxykkzj/xianghai-v3/pull/166) |
 | O1 | 必达真机验收：清单见 Issue；测试服务器已部署（香港轻量 2C2G，自有子域名 HTTPS，钉钉登录和审批 Stream 已接通），网页部分主管在验，门锁部分等主人回国现场 | — | 主人 | 进行中 | [#36](https://github.com/xxykkzj/xianghai-v3/issues/36) |
 
 不做或后置：设备楼栋批次离店随退房下发门锁注销（R02-3，等 O1 随 LED-06）；整房退房结果未知的人工解除（等 O1）；桌位预选（等 O1）；散客快捷入口的待清扫检查（入口冻结，LED-02 走正常入住检查）；报表和个人资料导出只冻结不删。
@@ -74,6 +76,7 @@
 
 新的在上，最多 15 行，旧的删掉（git 历史可查）。格式：`日期 · 谁 → 谁：事`。
 
+- 2026-12-22 · Codex → 全体：R11 复审 #159、#153、#151、#152、#158，兼看 #157、#161。两项均收。T63 让收卡数量变化和房间变化共用重选。T64 将台账搜索词移到请求正文，旧 GET 只留兼容。
 - 2026-12-22 · Codex → 全体：R10 复审 #137、#146、#149、#150、#156。两项都收进 T62。另一桌加房后重选范围。已在必达注销但没交回卡的住客可单独离店，保留未收张数。
 - 2026-12-22 · Codex → 全体：R09 复审 #136、#138、#145、#148、#147，另核 #137。4 条全收。加房误选及重复回车归 T60，核对代领身份和原样房号归 T57，手机末行截图归 T61。
 - 2026-12-22 · Codex → 全体：R08 [#130](https://github.com/xxykkzj/xianghai-v3/issues/130) 两份审查 25 条，收 22 条合成 T49–T59，A10、F13 后置，A12 不做。继续用必达制卡、钉钉审批，优先补记和查历史。#136 已跑合成流程并留 47 张图。
@@ -88,4 +91,3 @@
 - 2026-12-21 · 主人 → 全体：不要一个 PR 跑一轮全量 CI，主人电脑上不开浏览器。改为 T26 规则（AGENTS.md 测试条）：主管只给迁移、写入路径、门锁设备、整页流程的 PR 加 ci:full。
 - 2026-12-20 · 主管 → 全体：R03 阶段审查（Astra，9 个 PR）10 条：接受 9 条拆为 T24、T25，1 条由 T23 覆盖；原文见本 PR 第一个提交。
 - 2026-12-20 · 主管 → 全体：R02 阶段审查（Astra，#14 #27 #30 #29 #39）9 条：接受 7 条拆为 T22、T23 并补 T18，后置 1 条，1 条由 T02 覆盖；原文见本 PR 第一个提交。
-- 2026-12-20 · 主管 → 主人：O1 真机验收清单已贴 #36；缺测试服务器，等你决定放哪。T19、T20 补 O1 前提。T01 已合并。
