@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import type { LocationQuery } from 'vue-router';
 import type { CardBatch, ReturnCards } from '@hms/contracts';
 import {
   defaultDeparture, departureRooms, parseReturnForm, returnFormIssue, roomLabel, type FieldIssue,
 } from '../../ledger/form';
-import { remainingCards } from '../../ledger/status';
+import { initialDepartureLinks, remainingCards } from '../../ledger/status';
 import LedgerFieldHint from './LedgerFieldHint.vue';
 
-const props = defineProps<{ batch: CardBatch; disabled: boolean }>();
+const props = defineProps<{ batch: CardBatch; disabled: boolean; sourceRoom: LocationQuery[string] | undefined }>();
 const emit = defineEmits<{ save: [input: ReturnCards] }>();
 const mode = ref<'all' | 'partial' | 'lock'>(remainingCards(props.batch) > 0 ? 'all' : 'lock');
 const amount = ref('');
@@ -18,7 +19,8 @@ const depart = ref(false);
 watch(mode, value => {
   depart.value = defaultDeparture(value, props.batch.expiresOn, rooms.value.length > 0, remaining.value);
 }, { immediate: true });
-const selectedLinks = ref(rooms.value.map(room => room.linkId));
+const initialLinks = initialDepartureLinks(rooms.value, props.sourceRoom);
+const selectedLinks = ref(initialLinks ?? []);
 const result = computed(() => parseReturnForm(mode.value, amount.value, props.batch, disabledInLock.value,
   depart.value ? rooms.value.filter(room => selectedLinks.value.includes(room.linkId)) : undefined));
 const issue = computed<FieldIssue | undefined>(() =>
@@ -32,11 +34,12 @@ function submit() {
 </script>
 
 <template>
-  <form class="ledger-fields" @submit.prevent="submit">
+  <p v-if="!initialLinks" role="alert">来源房间已离店或不在本批在住房间中，请回房态核对。</p>
+  <form v-else class="ledger-fields" @submit.prevent="submit">
     <p>{{ batch.recipientName }} · 未收 {{ remaining }} 张（已收 {{ batch.returnedCount }} / {{ batch.cardCount }}）</p>
     <p>到期日 {{ batch.expiresOn }}（北京时间）</p>
     <fieldset v-if="remaining > 0" :disabled="disabled">
-      <legend>收回范围</legend>
+      <legend>{{ sourceRoom ? '收卡按整批计算，离店只退勾选的房间' : '收回范围' }}</legend>
       <label class="checkbox-label"><input v-model="mode" type="radio" value="all" />收回全部 {{ remaining }} 张</label>
       <label class="checkbox-label"><input v-model="mode" type="radio" value="partial" />部分收回</label>
       <label v-if="!batch.markedDisabledInLock" class="checkbox-label"><input v-model="mode" type="radio" value="lock" />仅补记必达注销</label>

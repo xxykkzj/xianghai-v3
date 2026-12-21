@@ -492,18 +492,21 @@ for (const portrait of [true, false]) {
 }
 
 async function floorScenario(page: Page) {
-  const { building, floor, rooms } = await createPlan(page, syntheticFloorPlan(['321', '322', '323', '324', '325', '326']));
+  const layout = syntheticFloorPlan(['321', '322', '323', '324', '325', '326']);
+  const { building, floor, rooms } = await createPlan(page, layout);
+  const otherBuilding = await createPlan(page, { png: layout.png, rooms: layout.rooms.slice(0, 1) });
   const date = (offset: number) => new Date(Date.now() + 8 * 3600000 + offset * 86400000).toISOString().slice(0, 10);
-  const expiresOn = date(2);
-  const issue = async (roomId: string, recipientName: string) => CardBatchResponseSchema.parse(await reportWrite(page, '/card-batches', {
-    recipientName, teamName: '合成研习组', cardCount: 3, expiresOn, purpose: 'GUEST', rooms: [{ roomId }],
+  const expiresOn = date(0);
+  const issue = async (recipientName: string, ...ids: string[]) => CardBatchResponseSchema.parse(await reportWrite(page, '/card-batches', {
+    recipientName, teamName: '合成研习组', cardCount: 3, expiresOn, purpose: 'GUEST', rooms: ids.map(roomId => ({ roomId })),
   })).batch;
-  const active = await issue(rooms[0]!.id, '合成领卡人甲');
+  const roomId = rooms[0]!.id;
+  const active = await issue('合成领卡人甲', roomId, otherBuilding.rooms[0]!.id);
   await reportWrite(page, '/card-batches/' + active.id + '/returns', { count: 1, expectedReturnedCount: 0 });
   const other = CardBatchResponseSchema.parse(await reportWrite(page, '/card-batches', {
     recipientName: '合成领卡人丙', cardCount: 3, expiresOn, purpose: 'GUEST',
   })).batch;
-  const departed = await issue(rooms[5]!.id, '合成领卡人乙');
+  const departed = await issue('合成领卡人乙', rooms[5]!.id);
   const link = departed.rooms[0]!;
   await reportWrite(page, '/card-batches/' + departed.id + '/returns', {
     count: 3, expectedReturnedCount: 0, confirmDeparture: true, expectedStayVersions: { [link.stayId!]: link.stayVersion },
@@ -515,16 +518,16 @@ async function floorScenario(page: Page) {
     expectedVersion: started.task.version, assigneeId: '00000000-0000-4000-8000-000000000003',
   });
   await reportWrite(page, '/rooms/' + rooms[2]!.id + '/closures', {
-    expectedVersion: rooms[2]!.version, during: { from: date(0), to: expiresOn }, type: 'MAINTENANCE', reason: '合成检修',
+    expectedVersion: rooms[2]!.version, during: { from: date(0), to: date(2) }, type: 'MAINTENANCE', reason: '合成检修',
   });
-  return { building, floor, active, other, expiresOn, departureOn: date(3), task };
+  return { building, floor, roomId, otherBuilding, active, other, expiresOn, departureOn: date(1), task };
 }
 
-testWithShots('INV-05 LED-03 LED-04 HK-03 电脑平面图、按批次收卡、清扫负责人和改派', async ({ page }) => {
+testWithShots('INV-05 LED-03 LED-04 HK-03 电脑平面图、跨栋同号按批收卡后单房离店、清扫负责人和改派', async ({ page }) => {
   test.setTimeout(60000);
   await page.setViewportSize({ width: 1366, height: 768 });
   await reportLogin(page);
-  const { building, floor, active, other, expiresOn, departureOn, task } = await floorScenario(page);
+  const { building, floor, roomId, otherBuilding, active, other, expiresOn, departureOn, task } = await floorScenario(page);
   await page.goto('/rooms');
   await page.getByLabel('楼栋', { exact: true }).selectOption(building.id);
   await page.getByLabel('楼层', { exact: true }).selectOption(floor.id);
@@ -546,8 +549,8 @@ testWithShots('INV-05 LED-03 LED-04 HK-03 电脑平面图、按批次收卡、�
   await occupied.click();
   const drawer = page.getByRole('dialog', { name: building.name + ' 321' });
   await expect(drawer).toContainText('床位编号');
-  await shot(page, 'inventory-detail.png');
   await expect(drawer).toContainText('合成领卡人甲');
+  await shot(page, 'inventory-detail.png');
   await expect(drawer).toContainText('合成研习组');
   await expect(drawer).toContainText(`住到 ${expiresOn.slice(5)} 晚（${departureOn.slice(5)} 离店）`);
   await expect(drawer).not.toContainText(/预计离店|房卡到期/);
@@ -575,13 +578,19 @@ testWithShots('INV-05 LED-03 LED-04 HK-03 电脑平面图、按批次收卡、�
   await expect(balance).toHaveAttribute('aria-expanded', 'false');
   await page.setViewportSize({ width: 1024, height: 768 });
   await drawer.getByRole('link', { name: '去收卡' }).click();
-  await expect(page).toHaveURL(new RegExp('/\\?batch=' + active.id + '$'));
+  const batchUrl = '/?batch=' + active.id + '&room=' + roomId;
+  await expect(page).toHaveURL(batchUrl);
   const ledger = page.getByTestId('card-ledger');
   const batch = ledger.getByTestId('ledger-batch-' + active.id);
   await expect(ledger.getByTestId(/^ledger-batch-/)).toHaveCount(1);
   await expect(batch).toBeVisible();
   const collect = page.getByRole('dialog', { name: '收回房卡' });
   await expect(collect).toContainText('合成领卡人甲 · 未收 2 张');
+  const source = building.name + '/321';
+  const sibling = otherBuilding.building.name + '/321';
+  await expect(collect.getByRole('checkbox', { name: source, exact: true })).toBeChecked();
+  await expect(collect.getByRole('checkbox', { name: sibling, exact: true })).not.toBeChecked();
+  await shot(page, 'inventory-collect.png');
   await expect.poll(() => ledger.evaluate(element => {
     const headers = [...element.querySelectorAll('.el-table__header thead th:not(.gutter)')];
     const cells = [...element.querySelectorAll('.el-table__row > td')];
@@ -592,7 +601,7 @@ testWithShots('INV-05 LED-03 LED-04 HK-03 电脑平面图、按批次收卡、�
   })).toBe(true);
   await collect.locator('.el-drawer__close-btn').click();
   await expect(collect).toBeHidden();
-  await expect(page).not.toHaveURL(/batch=/);
+  await expect(page).toHaveURL('/');
   await expect(ledger.locator('#ledger-status-filter select')).toHaveValue('in_use');
   await expect(ledger.getByTestId('ledger-batch-' + other.id)).toBeVisible();
   await page.setViewportSize({ width: 1366, height: 768 });
@@ -621,4 +630,31 @@ testWithShots('INV-05 LED-03 LED-04 HK-03 电脑平面图、按批次收卡、�
   await assignee.selectOption({ label: '合成前台' });
   await page.getByRole('button', { name: '确认分派' }).click();
   await expect(page.getByTestId('task-detail')).toContainText('负责员工：合成前台');
+
+  await test.step('先收齐整批房卡，再从房态只办来源房离店', async () => {
+    await page.goto(batchUrl);
+    await collect.getByRole('checkbox', { name: '同时办理离店' }).uncheck();
+    await collect.getByRole('button', { name: '确认收回', exact: true }).click();
+    await expect(page).toHaveURL('/');
+    await page.goto(url!);
+    await expect(drawer).toContainText('整批已收齐');
+    await shot(page, 'inventory-depart-entry.png');
+    await drawer.getByRole('link', { name: '办理离店' }).click();
+    const depart = page.getByRole('dialog', { name: '离店与注销' });
+    await expect(depart.getByRole('checkbox', { name: source, exact: true })).toBeChecked();
+    await expect(depart.getByRole('checkbox', { name: sibling, exact: true })).not.toBeChecked();
+    await shot(page, 'inventory-depart.png');
+    await depart.getByRole('button', { name: '确认离店', exact: true }).click();
+    await expect(page).toHaveURL('/');
+    await expect(ledger).toContainText('已退房 1 间，已生成清扫任务。');
+    await page.goto('/rooms?building=' + building.id + '&floor=' + floor.id + '&room=' + roomId);
+    await expect(drawer.getByRole('link', { name: '清扫待处理 · 尚未领取' })).toBeVisible();
+    await shot(page, 'inventory-cleaning-handoff.png');
+    const tasks = await page.request.get('/api/tasks', { params: { floorId: otherBuilding.floor.id, type: 'CLEANING' } });
+    expect(TaskPageSchema.parse(await tasks.json()).tasks).toEqual([]);
+    await page.goto(batchUrl);
+    await expect(batch).toContainText(sibling + '（在住）');
+    await expect(depart).toContainText('来源房间已离店');
+    await expect(depart.getByRole('button', { name: '确认离店' })).toHaveCount(0);
+  });
 });

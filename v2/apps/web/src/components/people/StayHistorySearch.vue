@@ -10,7 +10,7 @@ import OutcomeNotice from '../OutcomeNotice.vue';
 import EmptyState from '../ui/EmptyState.vue';
 import StayHistoryResults from './StayHistoryResults.vue';
 
-const props = defineProps<{ target?: HistoryTarget }>();
+const props = defineProps<{ target?: HistoryTarget; refreshRevision?: number }>();
 const session = useSession();
 const reader = useStayHistoryReader();
 const canRead = () => canReadStayHistory(session.has);
@@ -27,6 +27,8 @@ const query = computed(() => historyQuery(q.value, kind.value, personId.value ? 
 const inputId = useId(), heading = useId();
 const { failure, loading, restricted } = reader;
 const ready = ref(false), pending = ref(false);
+let applied: StayHistorySearch | undefined;
+let searchVersion = 0;
 const filters = computed(() => [
   { kind: 'all', label: '全部', count: (summary.value?.counts.stay ?? 0) + (summary.value?.counts.card_only ?? 0) + (summary.value?.counts.other ?? 0) },
   ...(['stay', 'card_only', 'other'] as const).filter(key => key !== 'other' || summary.value?.counts.other).map(key => ({
@@ -52,30 +54,40 @@ function edit(event: Event) {
   kind.value = 'all';
 }
 
+async function loadFirstPage(input: StayHistorySearch) {
+  applied = input;
+  const current = ++searchVersion;
+  ready.value = false;
+  pending.value = true;
+  const accepted = await search(input);
+  if (current !== searchVersion || query.value !== input) return;
+  pending.value = false;
+  if (!accepted || !reader.value.value) return;
+  const { people, rooms, counts, recognized } = reader.value.value;
+  summary.value = { people, rooms, counts, recognized };
+  ready.value = true;
+}
+
 watch(query, (input, previous, cleanup) => {
   const sameSearch = previous && input.q === previous.q && input.personId === previous.personId && input.roomId === previous.roomId;
   if (!sameSearch) summary.value = null;
   ready.value = false;
   reader.reset();
   if (!canRead() || !hasHistoryQuery(input)) {
+    applied = undefined;
     pending.value = false;
     void search(input);
     return;
   }
   pending.value = true;
-  let active = true;
-  const timer = setTimeout(async () => {
-    const accepted = await search(input);
-    if (!active) return;
-    pending.value = false;
-    if (accepted && reader.value.value) {
-      const { people, rooms, counts, recognized } = reader.value.value;
-      summary.value = { people, rooms, counts, recognized };
-      ready.value = true;
-    }
-  }, sameSearch || target.value ? 0 : 180);
-  cleanup(() => { active = false; clearTimeout(timer); });
+  const timer = setTimeout(() => void loadFirstPage(input), sameSearch || target.value ? 0 : 180);
+  cleanup(() => clearTimeout(timer));
 }, { immediate: true });
+
+watch(() => props.refreshRevision, () => {
+  // 新输入等原定的防抖查询，回执只重查已发出的查询。
+  if (applied && applied === query.value && canRead()) void loadFirstPage(applied);
+});
 </script>
 
 <template>

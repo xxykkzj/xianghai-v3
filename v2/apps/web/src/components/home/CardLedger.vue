@@ -7,8 +7,8 @@ import {
 } from '@hms/contracts';
 import { useLatestRead } from '../../integrations/read';
 import { cardBatchListUrl, writeCardBatch, type LedgerWrite } from '../../ledger/api';
-import { departureRooms, purposeLabels, roomIssueText, roomLabel, roomOccupancyLabel } from '../../ledger/form';
-import { batchBadges, headcountLabel, remainingCards } from '../../ledger/status';
+import { purposeLabels, roomIssueText, roomLabel, roomOccupancyLabel } from '../../ledger/form';
+import { batchBadges, headcountLabel, remainingCards, returnAction } from '../../ledger/status';
 import { useProtectedOperation } from '../../reservations/operation';
 import { useCardRiskConfirmation } from '../../stays/card-risk';
 import { useSession } from '../../stores/session';
@@ -25,6 +25,7 @@ import CardBatchDetail from './CardBatchDetail.vue';
 import { CardLedgerRow } from './CardLedgerRow';
 import CardRiskConfirmationPanel from '../stays/CardRiskConfirmationPanel.vue';
 
+const emit = defineEmits<{ 'history-changed': [] }>();
 const route = useRoute(), router = useRouter();
 const intake = useLatestRead(ApprovalResponseSchema);
 const intakeError = ref('');
@@ -76,8 +77,7 @@ const formRevision = ref(0);
 let occupationAttempt = false;
 const drawerTitle = computed(() => mode.value === 'team' ? '登记团队房卡'
   : mode.value === 'create' ? '登记房卡'
-  : mode.value === 'return' ? (selected.value && remainingCards(selected.value) === 0
-    ? (departureRooms(selected.value).length ? '离店与注销' : '补记必达注销') : '收回房卡')
+  : mode.value === 'return' ? (selected.value && returnAction(selected.value)?.title) ?? '收回房卡'
   : mode.value === 'detail' ? '批次详情' : '房卡风险核对');
 const closing = ref(false);
 const drawerOpen = computed({
@@ -87,6 +87,7 @@ const drawerOpen = computed({
 const checkoutNotice = ref('');
 const operation = useProtectedOperation('card-ledger', async body => {
   const { batch, departedRooms, checkoutWarning } = CardBatchResponseSchema.parse(body);
+  emit('history-changed');
   if (checkoutWarning) {
     const affected = batch.rooms.filter(room => checkoutWarning.roomIds.includes(room.roomId)).map(roomLabel);
     checkoutNotice.value = affected.join('、') + ' · ' + checkoutWarning.message;
@@ -131,6 +132,7 @@ function resetDrawer() {
 function exitBatchLink() {
   const query = { ...route.query };
   delete query['batch'];
+  delete query['room'];
   void router.replace({ query, hash: route.hash });
 }
 
@@ -169,10 +171,10 @@ async function refresh() {
   return page;
 }
 
-function applyFilters() {
+function applyFilters(status = query.value.status) {
   const result = CardBatchQuerySchema.safeParse({
     q: filters.q, purpose: filters.purpose || undefined, expiresFrom: filters.expiresFrom || undefined,
-    expiresTo: filters.expiresTo || undefined, status: query.value.status, page: 1, pageSize,
+    expiresTo: filters.expiresTo || undefined, status, page: 1, pageSize,
   });
   filterError.value = result.success ? '' : '请核对到期日期范围。';
   if (!result.success) return;
@@ -186,9 +188,9 @@ function setPage(page: number) {
 }
 
 function changeStatus(event: Event) {
-  const status = (event.target as HTMLSelectElement).value as CardBatchQuery['status'];
-  query.value = { ...query.value, status };
-  setPage(1);
+  const select = event.target as HTMLSelectElement;
+  applyFilters(select.value as CardBatchQuery['status']);
+  select.value = query.value.status;
 }
 
 async function save(write: LedgerWrite) {
@@ -232,7 +234,7 @@ watch(operation.failure, failure => {
 async function reload() {
   if (await refresh()) denied.value = false;
 }
-watch(() => route.query['batch'], () => {
+watch([() => route.query['batch'], () => route.query['room']], () => {
   if (route.path !== '/') return;
   if (openedBatch && mode.value === 'return') resetDrawer();
   openedBatch = null;
@@ -242,7 +244,7 @@ watch([ready, batchId, rows, writeBlocked, mode, intake.loading], () => {
   const id = batchId.value;
   if (!ready.value || !id || openedBatch === id || writeBlocked.value || mode.value || intake.loading.value) return;
   const batch = rows.value.find(row => row.id === id);
-  if (!batch || (remainingCards(batch) === 0 && !departureRooms(batch).length && batch.markedDisabledInLock)) return;
+  if (!batch || !returnAction(batch)) return;
   openDrawer('return', batch);
   if (mode.value === 'return') openedBatch = id;
 });
@@ -289,7 +291,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
       <el-button @click="exitBatchLink">退出批次查看</el-button>
       <el-button :loading="reader.loading.value" @click="reload">刷新台账</el-button>
     </div>
-    <form v-show="!hasBatchLink" class="ledger-filters" @submit.prevent="applyFilters">
+    <form v-show="!hasBatchLink" class="ledger-filters" @submit.prevent="applyFilters()">
       <label class="ledger-search">
         <span v-if="!mobile">领卡人、团队或楼栋房号</span>
         <input v-model="filters.q" maxlength="200" :aria-label="mobile ? '领卡人、团队或楼栋房号' : undefined"
@@ -350,9 +352,8 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
       <template #actions="{ row: batch }">
         <div class="ledger-actions">
           <el-button @click="openDrawer('detail', batch)">详情</el-button>
-          <el-button v-if="canManage && remainingCards(batch) > 0" type="primary" :disabled="writeBlocked" @click="openDrawer('return', batch)">收回</el-button>
-          <el-button v-else-if="canManage && departureRooms(batch).length" :disabled="writeBlocked" @click="openDrawer('return', batch)">离店与注销</el-button>
-          <el-button v-else-if="canManage && !batch.markedDisabledInLock" :disabled="writeBlocked" @click="openDrawer('return', batch)">补记注销</el-button>
+          <el-button v-if="canManage && returnAction(batch)" :type="remainingCards(batch) ? 'primary' : ''"
+            :disabled="writeBlocked" @click="openDrawer('return', batch)">{{ returnAction(batch)?.label }}</el-button>
         </div>
       </template>
     </DataTable>
@@ -374,6 +375,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
           :disabled="writeBlocked" :can-register-only="canRegisterOnly" :allow-manual-fallback="allowManualFallback" @edited="resetRoomOptions"
           @save="input => save({ kind: 'create', input })" />
         <CardReturnForm v-else-if="mode === 'return' && selected" :key="formRevision" :batch="selected"
+          :source-room="hasBatchLink ? route.query['room'] : undefined"
           :disabled="writeBlocked" @save="input => selected && save({ kind: 'return', batch: selected, input })" />
         <CardBatchDetail v-else-if="mode === 'detail' && selected" :key="formRevision" :batch="selected"
           :disabled="writeBlocked" :can-manage="canManage" :can-register-only="canRegisterOnly"
