@@ -390,8 +390,16 @@ testWithShots('LED-08：审批带入登记，前台修改后首页显示关联�
     await page.getByRole('listitem').filter({ hasText: name }).getByRole('button', { name: '查看批次', exact: true }).click();
     expect((await batchRead).ok()).toBe(true);
     const preview = page.getByRole('dialog', { name: '批次详情（只读）', exact: true });
-    await expect(preview.getByTestId('card-batch-preview')).toContainText(name);
+    const previewBody = preview.getByTestId('card-batch-preview');
+    await expect(previewBody).toContainText(name);
     await expect(preview.getByRole('button', { name: /收回|移除|添加房间/ })).toHaveCount(0);
+    await expect(preview).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => preview.evaluate(drawer => {
+        const overlay = drawer.closest('.el-overlay') ?? drawer;
+        return overlay.getAnimations({ subtree: true })
+            .every(animation => !animation.pending && (animation.playState === 'idle' || animation.playState === 'finished'));
+    })).toBe(true);
+    await expect(previewBody).toBeInViewport();
     await shot(page, 'approval-batch-preview.png');
     await page.keyboard.press('Escape');
     await expect(preview).toBeHidden();
