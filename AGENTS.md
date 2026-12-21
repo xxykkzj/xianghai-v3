@@ -20,7 +20,7 @@
 
 钉钉官方 CLI [dws](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli) 只用来核对钉钉真实返回什么：审批模板的控件编号和类型、一条审批实例的原始字段，以及在测试模板上发合成审批。它不是项目依赖：不进 `package.json`、CI 和服务器，产品代码只走 `v2/packages/providers` 里的钉钉接入。
 
-- 安装和登录归主人：主人在自己电脑上 `dws auth login`，以本人身份访问企业数据；企业管理员要先在开发者后台的"CLI 访问管理"里开通。Codex、agy 不安装、不登录，不读 `~/.dws`。
+- 安装和登录归主人：主人在自己电脑上 `dws auth login`，以本人身份访问企业数据；企业管理员要先在开发者后台的"CLI 访问管理"里开通。Codex、agy 不安装、不登录，不读 `~/.dws`。只装 `dws.exe` 本体，不装它附带的 Agent Skills：触发描述太宽，还带批量同意审批的脚本。
 - 需要真实结构时，在回复里写明要查什么（模板编号或实例号），由主管执行。主管只用查询命令，加 `--format json` 并用 `--jq` 只取需要的字段：
   - `dws oa approval form-schema --process-code <模板编号>`：控件编号、类型、标题
   - `dws oa approval detail --instance-id <实例号>`：一条审批提交的原始字段
