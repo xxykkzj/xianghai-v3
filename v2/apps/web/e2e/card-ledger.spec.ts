@@ -139,6 +139,7 @@ testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋�
   await save.click();
   await expect(form).toBeHidden();
   await expect(historyRow.getByText('在住', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(historyRow).toContainText(`领卡人 ${name}，住客未登记`);
   await expect(searchHistory).toHaveValue(roomLabel);
   await expect(stays).toHaveAttribute('aria-pressed', 'true');
   await expect(ledger(page).getByTestId('card-ledger-receipt')).toHaveCount(0);
@@ -153,6 +154,23 @@ testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋�
   const cell = row.locator('td').filter({ hasText: east.label }).locator('.data-table-value');
   await expect.poll(() => cell.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
   await shot(page, 'card-ledger-desktop.png');
+  await test.step('用台账房间 ID 只查东楼同号房', async () => {
+    await row.getByRole('button', { name: '详情', exact: true }).click();
+    const detail = page.getByRole('dialog', { name: '批次详情', exact: true });
+    const read = page.waitForResponse(response => new URL(response.url()).pathname === '/api/people/stay-history/search'
+      && response.request().method() === 'POST' && response.request().postDataJSON().roomId === east.roomId);
+    await detail.getByRole('button', { name: '查本房历史 ' + east.label, exact: true }).click();
+    expect((await read).ok()).toBe(true);
+    await expect(detail).toBeHidden();
+    await expect(historyRow).toBeVisible();
+    await expect(historyResults).not.toContainText(west.buildingName);
+    await expect(historyPanel.getByText(east.label, { exact: true })).toBeVisible();
+    await expect(searchHistory).toHaveValue('');
+    await shot(page, 'card-ledger-history-room-id.png');
+    await searchHistory.fill(east.label);
+    await stays.click();
+    await expect(historyRow).toContainText(`领卡人 ${name}，住客未登记`);
+  });
   await row.getByRole('button', { name: '收回', exact: true }).click();
   const collect = page.getByRole('dialog', { name: '收回房卡' });
   const depart = collect.getByRole('checkbox', { name: '同时办理离店' });
@@ -170,8 +188,41 @@ testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋�
   await expect(page.locator('body')).not.toHaveAttribute('data-risk-flash', 'true');
   expect((await batches(page, name, 'returned'))[0]?.rooms[0]?.departed).toBe(true);
   await expect(historyRow.getByText('已离店', { exact: true }).filter({ visible: true })).toBeVisible();
-  await expect(searchHistory).toHaveValue(roomLabel);
+  await expect(searchHistory).toHaveValue(east.label);
   await expect(stays).toHaveAttribute('aria-pressed', 'true');
+  await test.step('台账无匹配时复用首页历史，按原批次只读查看', async () => {
+    await search.fill(name);
+    await search.press('Enter');
+    const fallback = ledger(page).getByRole('button', { name: '到入住历史搜索', exact: true });
+    await expect(fallback).toBeVisible();
+    const read = page.waitForResponse(response => new URL(response.url()).pathname === '/api/people/stay-history/search'
+      && response.request().method() === 'POST' && response.request().postDataJSON().q === name);
+    await fallback.click();
+    expect((await read).ok()).toBe(true);
+    await expect(searchHistory).toHaveValue(name);
+    await expect(historyRow).toContainText(`领卡人 ${name}，住客未登记`);
+    await expect(page).toHaveURL(/\/$/u);
+    expect(await page.evaluate(() => JSON.stringify([history.state, { ...localStorage }, { ...sessionStorage }]))).not.toContain(name);
+    await historyRow.getByRole('button', { name: '查看详情', exact: true }).click();
+    const originalDetail = page.getByRole('dialog', { name: '入住历史详情', exact: true });
+    const readBatch = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return response.request().method() === 'GET' && url.pathname === '/api/card-batches'
+        && url.searchParams.get('batchId') === batch!.id && url.searchParams.get('status') === 'all';
+    });
+    await originalDetail.getByRole('button', { name: '查看批次', exact: true }).click();
+    expect((await readBatch).ok()).toBe(true);
+    const preview = page.getByRole('dialog', { name: '批次详情（只读）', exact: true });
+    await expect(preview.getByTestId('card-batch-preview')).toContainText(name);
+    await expect(preview.getByRole('button', { name: /收回|移除|添加房间|补记/ })).toHaveCount(0);
+    await shot(page, 'card-ledger-history-batch-preview.png');
+    await preview.getByRole('button', { name: '返回入住历史详情', exact: true }).click();
+    await expect(originalDetail).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(originalDetail).toBeHidden();
+    await searchHistory.fill('');
+    await expect(historyResults).toHaveCount(0);
+  });
 
   const nav = page.getByRole('navigation', { name: '工作导航', exact: true });
   await test.step('从离店回执打开原房间的清扫任务', async () => {
@@ -317,6 +368,16 @@ testWithShots('LED-01 LED-04 360px 登记无房混合用途团队 37 张，部�
   await expect(record).toBeHidden();
   expect((await batches(page, name))[0]).toMatchObject({ returnedCount: 37, markedDisabledInLock: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await ledger(page).getByRole('combobox', { name: '状态', exact: true }).selectOption('in_use');
+  await ledger(page).getByRole('button', { name: '到入住历史搜索', exact: true }).click();
+  const history = page.getByTestId('stay-history-search');
+  const historyInput = history.getByLabel('搜索姓名或楼栋房号');
+  const historyRow = history.locator('[data-history-id]').filter({ hasText: name });
+  await expect(historyInput).toHaveValue(name);
+  await expect(historyRow.getByText('仅领卡', { exact: true })).toBeVisible();
+  await expect(historyRow).toContainText(`领卡人 ${name}`);
+  await page.reload();
+  await expect(historyInput).toHaveValue('');
 });
 
 testWithShots('LED-03 360px 首屏完整显示至少六批，整行开详情且筛选默认收起', async ({ page }) => {
@@ -874,5 +935,6 @@ test('IAM-04 写请求被拒后重新核验岗位并隐藏台账', async ({ page
   await page.getByRole('button', { name: '确认收回' }).click();
   await expect(page.getByRole('heading', { name: '岗位待确认' })).toBeVisible();
   await expect(ledger(page)).toHaveCount(0);
+  await expect(page.getByTestId('stay-history-search')).toHaveCount(0);
   expect((await batches(page, batch.recipientName))[0]?.returnedCount).toBe(0);
 });

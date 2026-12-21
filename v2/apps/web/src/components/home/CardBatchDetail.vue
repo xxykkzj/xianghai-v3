@@ -5,14 +5,16 @@ import { purposeLabels, roomLabel, roomOccupancyLabel, type RoomSelection } from
 import LedgerFieldHint from './LedgerFieldHint.vue';
 import { batchBadges, headcountLabel, remainingCards } from '../../ledger/status';
 import { displayInstant } from '../../stays/time';
+import { useSession } from '../../stores/session';
 import CardBatchRooms from './CardBatchRooms.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
 
 const props = defineProps<{
   batch: CardBatch; disabled: boolean; canManage: boolean; canRegisterOnly: boolean;
-  allowManualFallback: boolean; roomClearanceRequired: boolean;
+  allowManualFallback: boolean; roomClearanceRequired: boolean; canSearchHistory?: boolean;
 }>();
-const emit = defineEmits<{ save: [input: EditCardBatchRooms]; edited: [] }>();
+const emit = defineEmits<{ save: [input: EditCardBatchRooms]; edited: []; 'search-history': [room: { roomId: string; label: string }] }>();
+const session = useSession();
 const edit = ref<'add' | 'remove' | null>(null);
 const removal = ref<CardBatch['rooms'][number] | null>(null);
 const reason = ref('');
@@ -62,7 +64,9 @@ function save(registerOnly = false) {
     </div>
     <dl class="ledger-details">
       <template v-if="batch.approvalInboxId">
-        <dt>来源审批</dt><dd><RouterLink :to="'/approvals/' + batch.approvalInboxId">查看审批和登记进度</RouterLink></dd>
+        <template v-if="session.has('approvals.read')">
+          <dt>来源审批</dt><dd><RouterLink :to="'/approvals/' + batch.approvalInboxId">查看审批和登记进度</RouterLink></dd>
+        </template>
         <dt>计划到离</dt><dd>{{ batch.arrivalOn || '未登记' }} 至 {{ batch.departureOn || '未登记' }}</dd>
       </template>
       <dt>领卡人</dt><dd>{{ batch.recipientName }}</dd>
@@ -90,6 +94,8 @@ function save(registerOnly = false) {
           <RouterLink :to="{ path: '/key-cards', query: { stay: room.stayId, ledger: '1' } }">查已有单卡</RouterLink>
         </template>
         <span v-else class="muted">只登记</span>
+        <el-button v-if="canSearchHistory" link type="primary" :aria-label="'查本房历史 ' + roomLabel(room)"
+          @click="emit('search-history', { roomId: room.roomId, label: roomLabel(room) })">查本房历史</el-button>
         <el-button v-if="canEditRooms" size="small" :disabled="disabled" @click="start('remove', room)">移除</el-button>
       </li>
     </ul>

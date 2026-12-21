@@ -65,11 +65,21 @@ async function prepareLists(page: Page) {
       description: `合成第${index + 1}条巡房`, closure: null,
     }));
   }
-  const reservation = reservations[0]!;
-  const current = RoomResponseSchema.parse(await (await page.request.get(`/api/rooms/${room.id}`)).json()).room;
+  const personId = people[0]!;
+  for (let index = 0; index < 16; index++) expect((await page.request.get(`/api/people/${personId}`)).ok()).toBe(true);
+  expect(auditPageSchema.parse(await (await page.request.get(`/api/audit/person/${personId}`)).json()).events.length).toBeGreaterThanOrEqual(15);
+  expect(TaskPageSchema.parse(await (await page.request.get('/api/tasks')).json()).tasks.length).toBeGreaterThanOrEqual(15);
+  expect(ApprovalsResponseSchema.parse(await (await page.request.get('/api/approvals?limit=100')).json()).approvals.length).toBeGreaterThanOrEqual(15);
+  expect(NotificationsResponseSchema.parse(await (await page.request.get('/api/notifications?limit=100')).json()).notifications.length).toBeGreaterThanOrEqual(15);
+  return { personId, roomId: room.id, reservation: reservations[0]!, ordinaryIds: reservations.slice(0, 13).map(row => row.id) };
+}
+
+async function prepareScopedCards(page: Page, { roomId, reservation }: Awaited<ReturnType<typeof prepareLists>>) {
+  const { from, to } = reservation.during;
+  const current = RoomResponseSchema.parse(await (await page.request.get(`/api/rooms/${roomId}`)).json()).room;
   const allocated = ReservationResponseSchema.parse(await reportWrite(page, `/reservations/${reservation.id}/allocation/commit`, {
     expectedVersion: reservation.version,
-    placements: [{ clientId: crypto.randomUUID(), roomId: room.id, roomVersion: current.version,
+    placements: [{ clientId: crypto.randomUUID(), roomId, roomVersion: current.version,
       during: reservation.during, allocationMode: 'SHARED', mode: 'PERSON', memberIds: [reservation.members[0]!.id] }],
   })).reservation;
   const stay = allocated.stays[0]!;
@@ -83,14 +93,10 @@ async function prepareLists(page: Page) {
   }));
   const savedCards = KeyCardsResponseSchema.parse(await (await page.request.get(`/api/key-cards?stayId=${stay.id}`)).json());
   expect(savedCards.cards.map(card => card.printedCardNumber).sort()).toEqual(cards.map(card => PrintedCardNumberSchema.parse(card.printedCardNumber)).sort());
-  const personId = people[0]!;
-  for (let index = 0; index < 16; index++) expect((await page.request.get(`/api/people/${personId}`)).ok()).toBe(true);
-  expect(auditPageSchema.parse(await (await page.request.get(`/api/audit/person/${personId}`)).json()).events.length).toBeGreaterThanOrEqual(15);
-  expect(TaskPageSchema.parse(await (await page.request.get('/api/tasks')).json()).tasks.length).toBeGreaterThanOrEqual(15);
-  expect(ApprovalsResponseSchema.parse(await (await page.request.get('/api/approvals?limit=100')).json()).approvals.length).toBeGreaterThanOrEqual(15);
-  expect(NotificationsResponseSchema.parse(await (await page.request.get('/api/notifications?limit=100')).json()).notifications.length).toBeGreaterThanOrEqual(15);
-  return { personId, stayId: stay.id, ordinaryIds: reservations.slice(0, 13).map(row => row.id) };
+  return stay.id;
 }
+
+const approvalMobileColumns = ['审批单', '处理状态', '登记进度', '人工处理'];
 
 async function checkTable(page: Page, path: string, mobile: boolean, minimum: number) {
   const scopedStay = new URL(path, 'http://127.0.0.1').searchParams.get('stay');
@@ -117,11 +123,16 @@ async function checkTable(page: Page, path: string, mobile: boolean, minimum: nu
     const fifteenth = await rows.nth(14).boundingBox();
     expect(fifteenth, `${path}: fifteenth actual row`).not.toBeNull();
     expect.soft(fifteenth!.y + fifteenth!.height, `${path}: 15 rows in 900px desktop viewport`).toBeLessThanOrEqual(900);
+    if (path === '/approvals') {
+      await expect(table.locator('.el-table__header-wrapper th:not(.data-table-native-expand) .cell'))
+        .toHaveText([...approvalMobileColumns, '问题', '操作', '详情']);
+    }
     await expectTableHeaderContrast(table);
   } else {
     const first = rows.first();
     const primary = first.locator(':scope > td.data-table-primary');
-    await expect(primary).toHaveCount(3);
+    await expect(primary).toHaveCount(path === '/approvals' ? approvalMobileColumns.length : 3);
+    if (path === '/approvals') await expect(primary.locator('.data-table-mobile-label')).toHaveText(approvalMobileColumns);
     for (const cell of await primary.all()) {
       await expect(cell).toBeVisible();
       await expect(cell.locator('.data-table-mobile-label')).toBeVisible();
@@ -161,6 +172,7 @@ test('IAM-02 PPL-01 三岗位九列表首屏、手机展开与脱敏搜索', asy
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await reportLogin(page);
+  const stayId = await prepareScopedCards(page, fixture);
   const liveStaff = StaffListResponseSchema.parse(await (await page.request.get('/api/staff')).json());
   const layoutStaff = StaffListResponseSchema.parse({ staff: Array.from({ length: 15 }, (_, index) => ({
     id: index < liveStaff.staff.length ? liveStaff.staff[index]!.id : `synthetic-layout-staff-${index}`,
@@ -171,7 +183,7 @@ test('IAM-02 PPL-01 三岗位九列表首屏、手机展开与脱敏搜索', asy
   const staffRoute = '**/api/staff';
   for (const role of [
     { name: '合成管理员', slug: 'admin', pages: ['/blacklists', '/notifications', '/staff', `/audit/person/${fixture.personId}`] },
-    { name: '合成前台', slug: 'front', pages: ['/reservations', '/people', '/approvals', `/key-cards?stay=${fixture.stayId}`] },
+    { name: '合成前台', slug: 'front', pages: ['/reservations', '/people', '/approvals', `/key-cards?stay=${stayId}`] },
     { name: '合成保洁', slug: 'housekeeping', pages: ['/tasks'] },
   ]) {
     if (role.slug !== 'admin') { await logout(page); await reportLogin(page, role.name); }

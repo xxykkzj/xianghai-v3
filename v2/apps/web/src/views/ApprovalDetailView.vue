@@ -19,10 +19,13 @@ import { useProtectedOperation } from '../reservations/operation';
 import OutcomeNotice from '../components/OutcomeNotice.vue';
 import ProtectedOperationNotice from '../components/ProtectedOperationNotice.vue';
 import ApprovalIssues from '../components/integrations/ApprovalIssues.vue';
+import CardBatchPreview from '../components/home/CardBatchPreview.vue';
+import DetailDrawer from '../components/ui/DetailDrawer.vue';
 const id = String(useRoute().params['id']),
     session = useSession(),
     reader = useLatestRead(ApprovalResponseSchema);
 const approval = computed(() => reader.value.value?.approval ?? null);
+const previewBatchId = ref<string | null>(null);
 const correction = shallowRef<ApprovalCorrectionResponse | null>(null),
     payload = ref<ApprovalCorrectionResponse['draft']['payload'] | null>(null),
     actions = ref<Record<string, DocumentAction>>({}),
@@ -288,6 +291,7 @@ onBeforeUnmount(() => {
                 <ul v-if="approval.batches?.length">
                     <li v-for="batch in approval.batches" :key="batch.id">
                         {{ batch.recipientName }} · {{ batch.headcount ?? '未登记' }} 人 · 已收 {{ batch.returnedCount }} / {{ batch.cardCount }} 张 · {{ batch.expiresOn }} 到期
+                        <el-button v-if="session.has('reservations.read')" link type="primary" @click="previewBatchId = batch.id">查看批次</el-button>
                     </li>
                 </ul>
                 <p v-else>暂无登记</p>
@@ -461,6 +465,10 @@ onBeforeUnmount(() => {
                 </details>
             </section></template
         >
+        <DetailDrawer :model-value="Boolean(previewBatchId && session.has('reservations.read'))" title="批次详情（只读）"
+            @update:model-value="open => { if (!open) previewBatchId = null; }">
+            <CardBatchPreview v-if="previewBatchId" :batch-id="previewBatchId" />
+        </DetailDrawer>
     </section>
 </template>
 

@@ -12,6 +12,7 @@ import { batchBadges, headcountLabel, remainingCards, returnAction } from '../..
 import { useProtectedOperation } from '../../reservations/operation';
 import { useCardRiskConfirmation } from '../../stays/card-risk';
 import { useSession } from '../../stores/session';
+import { canReadStayHistory } from '../../history/query';
 import { type RequestFailure } from '../../api';
 import OutcomeNotice from '../OutcomeNotice.vue';
 import ProtectedOperationNotice from '../ProtectedOperationNotice.vue';
@@ -26,7 +27,7 @@ import CardLedgerReceipt from './CardLedgerReceipt.vue';
 import { CardLedgerRow } from './CardLedgerRow';
 import CardRiskConfirmationPanel from '../stays/CardRiskConfirmationPanel.vue';
 
-const emit = defineEmits<{ 'history-changed': [] }>();
+const emit = defineEmits<{ 'history-changed': []; 'search-history': [search: string | { roomId: string; label: string }] }>();
 const route = useRoute(), router = useRouter();
 const intake = useLatestRead(ApprovalResponseSchema);
 const intakeError = ref('');
@@ -69,6 +70,9 @@ const lastPage = computed(() => Math.max(1, Math.ceil((reader.value.value?.total
 const session = useSession();
 const denied = ref(false);
 const canManage = computed(() => !denied.value && session.has('reservations.manage'));
+const canSearchHistory = computed(() => !denied.value && canReadStayHistory(session.has));
+const historyKeyword = computed(() => canSearchHistory.value && !hasBatchLink.value && reader.value.value?.total === 0
+  ? query.value.q : undefined);
 const mode = ref<'create' | 'team' | 'return' | 'detail' | null>(null);
 const selected = shallowRef<CardBatch | null>(null);
 const canRegisterOnly = ref(false);
@@ -81,6 +85,7 @@ const drawerTitle = computed(() => mode.value === 'team' ? '登记团队房卡'
   : mode.value === 'return' ? (selected.value && returnAction(selected.value)?.title) ?? '收回房卡'
   : mode.value === 'detail' ? '批次详情' : '房卡风险核对');
 const closing = ref(false);
+let historyRoomOnClose: { roomId: string; label: string } | undefined;
 const drawerOpen = computed({
   get: () => !closing.value && (mode.value !== null || risk.pending.value !== null),
   set: (open: boolean) => { if (!open && (mode.value || risk.pending.value)) closeDrawer(); },
@@ -125,6 +130,7 @@ function resetRoomOptions() {
 
 function resetDrawer() {
   closing.value = false;
+  historyRoomOnClose = undefined;
   risk.cancel();
   intake.value.value = null;
   mode.value = null;
@@ -144,6 +150,24 @@ function closeDrawer() {
   if (hasBatchLink.value && mode.value === 'return') exitBatchLink();
   else if (route.query['approval']) void router.replace('/');
   resetDrawer();
+}
+
+function searchRoomHistory(room: { roomId: string; label: string }) {
+  if (!canSearchHistory.value || closing.value) return;
+  historyRoomOnClose = room;
+  closing.value = true;
+}
+
+function finishDrawerClose() {
+  if (!closing.value) return;
+  const room = historyRoomOnClose;
+  closeDrawer();
+  if (room && canSearchHistory.value) emit('search-history', room);
+}
+
+function searchHistoryByKeyword() {
+  const keyword = historyKeyword.value;
+  if (keyword) emit('search-history', keyword);
 }
 
 function openDrawer(action: NonNullable<typeof mode.value>, batch?: CardBatch) {
@@ -327,6 +351,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
       </details>
     </form>
     <p v-if="!hasBatchLink && filterError" class="verification-note" role="alert">{{ filterError }}</p>
+    <el-button v-if="historyKeyword" link type="primary" @click="searchHistoryByKeyword">到入住历史搜索</el-button>
     <section v-if="mobile" aria-label="房卡批次" :aria-busy="reader.loading.value">
       <p v-if="reader.loading.value" role="status">正在读取…</p>
       <ul v-else-if="rows.length" class="ledger-rows" role="list">
@@ -369,7 +394,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
       <span role="status">第 {{ query.page }} / {{ lastPage }} 页 · 共 {{ reader.value.value.total }} 批</span>
       <el-button :disabled="query.page >= lastPage" @click="setPage(query.page + 1)">下一页</el-button>
     </div>
-    <DetailDrawer v-model="drawerOpen" :title="drawerTitle" @closed="closing && closeDrawer()">
+    <DetailDrawer v-model="drawerOpen" :title="drawerTitle" @closed="finishDrawerClose">
       <div class="ledger-fields">
         <p v-if="drawerOpen && checkoutNotice" class="verification-note" role="alert"><strong>{{ checkoutNotice }}</strong></p>
         <ProtectedOperationNotice v-if="drawerOpen" :operation="risk.noticeOperation" />
@@ -388,6 +413,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
         <CardBatchDetail v-else-if="mode === 'detail' && selected" :key="formRevision" :batch="selected"
           :disabled="writeBlocked" :can-manage="canManage" :can-register-only="canRegisterOnly"
           :allow-manual-fallback="allowManualFallback" :room-clearance-required="roomClearanceRequired"
+          :can-search-history="canSearchHistory" @search-history="searchRoomHistory"
           @edited="resetRoomOptions" @save="input => selected && save({ kind: 'rooms', id: selected.id, input })" />
         <p v-else-if="mode && !reader.loading.value">当前列表没有这批房卡，请返回台账刷新或切换筛选条件。</p>
       </div>
