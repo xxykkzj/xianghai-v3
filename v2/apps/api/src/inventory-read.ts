@@ -27,17 +27,50 @@ export async function activeRoom(db: InventoryDatabase, id: string, lock = false
   if (lock) query = query.forUpdate();
   const room = await query.executeTakeFirst(); if (!room) throw new ApiFailure(404, 'NOT_FOUND'); return room;
 }
-export async function roomClosures(db: InventoryDatabase, ids: readonly string[]) {
+export async function roomClosures(db: InventoryDatabase, ids: readonly string[], date?: string) {
   if (!ids.length) return [];
-  return db.selectFrom('room_closure').select(['id', 'room_id', 'version', 'type', 'reason', 'active', 'cancel_reason',
-    sql<string>`lower(during)::text`.as('start_date'), sql<string>`upper(during)::text`.as('end_date')]).where('room_id', 'in', [...ids]).orderBy('created_at').orderBy('id').execute();
+  let query = db.selectFrom('room_closure').select(['id', 'room_id', 'version', 'type', 'reason', 'active', 'cancel_reason',
+    sql<string>`lower(during)::text`.as('start_date'), sql<string>`upper(during)::text`.as('end_date')]).where('room_id', 'in', [...ids]);
+  if (date) query = query.where('active', '=', true).where(sql<boolean>`during @> ${date}::date`);
+  return query.orderBy('created_at').orderBy('id').execute();
 }
-function mapState(row: Selectable<RoomTable>, beds: number, closures: Awaited<ReturnType<typeof roomClosures>>, activity: InventoryActivity, date: string, asOf: Date) {
+function mapState(row: Pick<Selectable<RoomTable>, 'kind'>, beds: number, closures: Awaited<ReturnType<typeof roomClosures>>, activity: InventoryActivity, date: string, asOf: Date) {
   return deriveRoomState({ kind: row.kind, bedCount: beds,
     closures: closures.map((c) => ({ from: c.start_date, to: c.end_date, active: c.active })),
     occupancies: date <= businessDateAt(asOf) && activity.actualOccupancies ? activity.actualOccupancies : activity.uses.filter((u) => u.status === 'IN_HOUSE').map((u) => ({ from: date <= businessDateAt(asOf) ? u.actualStartDate ?? u.startDate : u.startDate, to: date <= businessDateAt(asOf) && u.actualStartDate ? u.actualEndDate ?? null : u.endDate, people: u.people, occupiedBeds: u.occupiedBeds, heldBeds: u.heldBeds, unknownReason: u.unknownReason })),
     reservations: activity.uses.filter((u) => u.status === 'RESERVED' && u.endDate !== null).map((u) => ({ from: u.startDate, to: u.endDate!, active: true, heldBeds: u.heldBeds })),
     cleaning: activity.cleaning, verificationReasons: activity.verificationReasons, maintenance: activity.maintenance ?? [] }, date, { asOf: asOf.toISOString() });
+}
+export async function roomOptions(db: InventoryDatabase, facts: InventoryFactsSource, date: string) {
+  // 房态还要看次日预留，按两天取事实，避免加载全楼历次住宿。
+  const end = new Date(date + 'T00:00:00Z');
+  end.setUTCDate(end.getUTCDate() + 2);
+  if (end.getUTCFullYear() > 9999) throw new ApiFailure(400, 'VALIDATION_ERROR');
+  const asOf = (await sql<{ at: Date }>`select clock_timestamp() as at`.execute(db)).rows[0]!.at;
+  const rows = await db.selectFrom('room as r')
+    .innerJoin('building as b', 'b.id', 'r.building_id').innerJoin('floor as f', 'f.id', 'r.floor_id')
+    .leftJoin('room_type as t', 't.id', 'r.room_type_id')
+    .leftJoin('bed', join => join.onRef('bed.room_id', '=', 'r.id').on('bed.active', '=', true))
+    .select(['r.id', 'r.kind', 'r.number', 'r.gender_policy', 'b.name as buildingName', 't.gender_policy as typeGender',
+      sql<number>`count(bed.id)::int`.as('beds')])
+    .where('r.kind', '=', 'GUEST').where('r.archived_at', 'is', null)
+    .where('b.archived_at', 'is', null).where('f.archived_at', 'is', null)
+    .groupBy(['r.id', 'b.name', 't.gender_policy']).execute();
+  const ids = rows.map(row => row.id);
+  const [closures, activities] = await Promise.all([
+    roomClosures(db, ids, date), facts(db, ids, { from: date, to: end.toISOString().slice(0, 10), maxRows: 20000 }),
+  ]);
+  const byRoom = new Map<string, Array<(typeof closures)[number]>>();
+  for (const closure of closures) {
+    const group = byRoom.get(closure.room_id);
+    if (group) group.push(closure);
+    else byRoom.set(closure.room_id, [closure]);
+  }
+  return { rooms: rows.map(row => {
+    const { baseState, needsVerification } = mapState(row, row.beds, byRoom.get(row.id) ?? [], activities.get(row.id) ?? emptyActivity(), date, asOf);
+    return { roomId: row.id, roomNumber: row.number, buildingName: row.buildingName,
+      genderPolicy: row.gender_policy ?? row.typeGender ?? 'ANY', state: { baseState, needsVerification } };
+  }) };
 }
 function summary(row: Selectable<RoomTable>, bedCount: number, state: ReturnType<typeof deriveRoomState>) {
   return { id: row.id, version: row.version, archived: row.archived_at !== null, buildingId: row.building_id, floorId: row.floor_id, roomTypeId: row.room_type_id, number: row.number, kind: row.kind, tags: row.tags,

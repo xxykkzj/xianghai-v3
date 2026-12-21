@@ -35,6 +35,7 @@ testWithShots('LED-01 LED-02 INV-04 登记时读取跨楼房源，继续输入�
     const ms = await page.evaluate(() => performance.getEntriesByName('first-room').at(-1)!.duration);
     const first = requests;
     console.log(`[LED-01] sample=${sample} requests=${first} first-room-ms=${ms.toFixed(1)}`);
+    expect(first).toBe(1);
     if (sample === 1) await shot(page, 'room-options.png');
     await room.fill('B101');
     await expect(options.getByText('合成演练B楼/B101', { exact: true })).toBeVisible();
@@ -43,4 +44,24 @@ testWithShots('LED-01 LED-02 INV-04 登记时读取跨楼房源，继续输入�
     await form.locator('.el-drawer__close-btn').click();
     await expect(form).toBeHidden();
   }
+
+  await page.route('**/api/room-options?*', route => route.abort(), { times: 1 });
+  await open.click();
+  await room.fill('A101');
+  const retry = form.getByRole('button', { name: '重读房源', exact: true });
+  await expect(retry).toBeVisible();
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/room-options?*', async route => {
+    await delayed;
+    await route.continue();
+  }, { times: 1 });
+  await retry.click();
+  await room.fill('B101');
+  await room.press('Enter');
+  await expect(form.getByRole('status').filter({ hasText: '正在读取房源' }).first()).toBeVisible();
+  release();
+  await expect(options.getByText('合成演练B楼/B101', { exact: true })).toBeVisible();
+  await expect(options.getByText('合成演练A楼/A101', { exact: true })).toHaveCount(0);
+  await expect(room).toHaveValue('B101');
 });
