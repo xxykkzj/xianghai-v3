@@ -22,10 +22,10 @@ if ($Help) {
   pwsh v2/tools/o1/deploy.ps1 -Ip <公网IPv4> -Key ~/.ssh/xianghai_hk_ed25519
   pwsh v2/tools/o1/deploy.ps1 -Ip <公网IPv4> -Domain <host>  # A 记录须指向该 IP
 默认使用上述私钥。服务器安装 Docker 并构建，低内存时临时借用 3 GiB 磁盘做交换空间。
-打开输出中的登录地址，保存首次显示的 o1-admin 密码。默认地址为 https://<公网IPv4>.sslip.io/login 。
+打开输出中的登录地址，首次 o1-admin 密码在服务器 /opt/xianghai-o1/admin-account.txt。默认地址为 https://<公网IPv4>.sslip.io/login 。
 更新代码或切换域名时重跑部署命令。用 -Ip <公网IPv4> -Status 查看状态和地址，-Down 停服保留数据。
-升级后用 -Ip <公网IPv4> -Demo 追加演示数据。初始密码只存 /opt/xianghai-o1/demo-accounts.txt。
--Ip <公网IPv4> -Providers <文件> 更新测试应用。每行 KEY=value，不加引号。MODE 用 official 或 disabled。
+升级后用 -Ip <公网IPv4> -Demo 迁移旧演示审批并追加演示数据。演示账号初始密码只存 /opt/xianghai-o1/demo-accounts.txt。
+-Ip <公网IPv4> -Providers v2/.runtime/providers.env 更新测试应用。配置文件只放 .runtime/。每行 KEY=value，不加引号。MODE 用 official 或 disabled。
 仅接受 V2_DINGTALK_ 的 MODE、CLIENT_ID、CLIENT_SECRET、CORP_ID、AGENT_ID 和 V2_WECHAT_ 的 MODE、APP_ID、APP_SECRET。
 钉钉登录走 API，Stream 审批订阅、补拉和工作通知走 worker。微信小程序登录只走 API。
 -TestTls 仅供本机 CI，使用内部证书。服务器密钥保存在 /opt/xianghai-o1/runtime.env。
@@ -104,9 +104,30 @@ foreach ($package in 'apps/api','apps/web','packages/contracts','packages/db','p
 }
 $runtime = [IO.Directory]::CreateDirectory((Join-Path $root '.runtime'))
 $archive = Join-Path $runtime.FullName "o1-$([guid]::NewGuid()).tar.gz"
+$manifest = "$archive.files"
 try {
-    & tar -czf $archive -C $root --exclude='.env*' --exclude='*.env' --exclude='*.pem' --exclude='*.key' `
-        --exclude='node_modules' --exclude='*.test.ts' --exclude='integration' @inputs
+    # 用清单避免 Windows 命令行长度限制，也避免把源码旁的私有配置打进构建上下文。
+    $files = foreach ($inputPath in $inputs) {
+        $item = Get-Item -LiteralPath (Join-Path $root $inputPath) -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '构建输入不能是链接。' }
+        if (-not $item.PSIsContainer) {
+            $inputPath
+            continue
+        }
+        $extensions = if ($inputPath -eq 'packages/db/migrations') { '.sql' }
+            elseif ($inputPath -eq 'apps/web/src') { '.ts', '.vue', '.css' }
+            else { '.ts' }
+        foreach ($file in Get-ChildItem -LiteralPath $item.FullName -File -Recurse) {
+            if ($file.Extension -cnotin $extensions -or $file.Name -like '*.test.ts' -or
+                ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            $relative = [IO.Path]::GetRelativePath($root, $file.FullName).Replace('\', '/')
+            if ($relative -notmatch '/(integration|node_modules|[.][^/]+)/' -and $relative -cmatch '\A[a-zA-Z0-9_./-]+\z') {
+                $relative
+            }
+        }
+    }
+    [IO.File]::WriteAllText($manifest, ($files -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+    & tar -czf $archive -C $root -T $manifest
     if ($LASTEXITCODE -ne 0) { throw 'O1 打包失败。' }
     $stage = Invoke-O1Remote 'mktemp -d /tmp/xianghai-o1.XXXXXXXXXX'
     if ($stage -isnot [string] -or $stage -cnotmatch '^/tmp/xianghai-o1\.[a-zA-Z0-9]{10}$') {
@@ -121,5 +142,6 @@ try {
     # Normalize SQL before hashing so Windows and Linux releases agree on migration checksums.
     Invoke-O1Remote "set -eu; trap 'rm -rf -- $stage' EXIT; cd $stage; tar -xzf source.tar.gz; rm source.tar.gz; sed -i 's/\r$//' tools/o1/server.sh packages/db/migrations/*.sql; bash tools/o1/server.sh deploy $address $issuer"
 } finally {
+    [IO.File]::Delete($manifest)
     [IO.File]::Delete($archive)
 }

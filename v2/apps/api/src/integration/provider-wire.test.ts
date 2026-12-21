@@ -72,6 +72,33 @@ it('APR-08 backfill filters current templates and failed raw list never advances
  expect(await app.runtime.db.selectFrom('approval_backfill').selectAll().where('id','=',id).executeTakeFirstOrThrow()).toMatchObject({state:'FAILED',template_index:before.template_index,cursor_encrypted:before.cursor_encrypted,scanned_count:0});calls.splice(0);await processApprovalBackfill(app.runtime,id);const after=await app.runtime.db.selectFrom('approval_backfill').selectAll().where('id','=',id).executeTakeFirstOrThrow();expect(after.state).toBe('COMPLETED');expect(calls.filter(call=>call.path.endsWith('/listids')).some(call=>call.body.process_code===disabled.templateId)).toBe(false);expect(calls.some(call=>call.path==='/v1.0/workflow/processInstances')).toBe(false);
 });
 
+it('reports only this app’s live connection, safe failure reason and most recent Stream event', async () => {
+ const status = async () => {
+  const response = await app.app.inject({ url: '/api/approval-stream-status', headers: { cookie } });
+  expect(response.statusCode).toBe(200);
+  return response.json<{ state: string; lastEventAt: string | null; reason: string | null }>();
+ };
+ const f = fixture();
+ sockets.splice(0);
+ connectEvent = f.frame;
+ const runner = startApprovalStream(app.runtime);
+ try {
+  await until(() => sockets.some(socket => socket.sent.some(ack => ack.messageId === f.frame.headers.messageId)));
+  await until(async () => (await status()).state === 'CONNECTED');
+  expect(await status()).toMatchObject({ reason: null, lastEventAt: expect.any(String) });
+ } finally { connectEvent = undefined; await runner.stop(); }
+ const lastEventAt = (await status()).lastEventAt;
+ const failed = startApprovalStream(app.runtime, {
+  provider: { async connect() { throw new Error('SYNTHETIC_PRIVATE_TICKET'); } },
+ });
+ try {
+  await until(async () => (await status()).reason === '无法连接钉钉网关');
+  expect(await status()).toEqual({ state: 'FAILED', reason: '无法连接钉钉网关', lastEventAt });
+ } finally { await failed.stop(); }
+ await app.runtime.pool.query("update approval_stream_status set connected=true, failure_reason=null, reported_at=now()-interval '1 minute' where scope_id=$1", [scopeId]);
+ expect(await status()).toEqual({ state: 'FAILED', reason: '未收到后台服务的近期状态', lastEventAt });
+});
+
 async function subjectMapping(templateId:string,selector:{key:string}|{label:string}){
  const id=randomUUID(),response=await app.app.inject({method:'PUT',url:'/api/approval-mappings/'+id,headers:{origin,cookie,'x-csrf-token':csrf,'idempotency-key':randomUUID()},payload:{expectedVersion:0,mapping:{templateId,enabled:true,fields:{dateRange:{key:'period'},table:{key:'people'}},columns:{name:{key:'name'},gender:{key:'gender'},phone:{key:'phone'},document:null},genderAliases:{male:['男'],female:['女']},dateFormat:'YYYY-MM-DD',referrerSource:'ON_BEHALF_SUBJECT',onBehalfSubjectName:selector,documentType:'CN_ID'}}});
  expect(response.statusCode).toBe(200);expect(ApprovalMappingResponseSchema.parse(response.json()).mapping.onBehalfSubjectName).toEqual(selector);

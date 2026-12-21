@@ -171,7 +171,6 @@ async function appendDemo() {
         await demoApprovals(db, runtime, seeded.entity_id, day);
         return;
       }
-      if (process.argv.includes('--approvals-only')) return;
       const { front, cleaner, admin } = await accounts(db);
       const floors = await inventory(db, admin);
       await history(db, runtime, front, cleaner, floors);

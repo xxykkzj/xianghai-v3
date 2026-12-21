@@ -24,11 +24,17 @@ it('keeps the offline approval inbox exclusive to O1 UAT and leaves external ser
     .resolves.toEqual({ instanceIds: [], nextCursor: null });
 });
 
-it('selects a separate inbox per app without supplying credentials or starting a stream in bootstrap', () => {
+it('keeps bootstrap offline and separates real app scopes from the synthetic inbox', async () => {
   const bootstrap = { ...demo, O1_DINGTALK_MODE: 'official', O1_DINGTALK_CORP_ID: key(), O1_DINGTALK_CLIENT_ID: key() };
-  const first = configuredServices(bootstrap);
-  expect(first.approvals?.scopeId).toMatch(/^dingtalk:/);
-  expect(first.approvals?.scopeId).not.toBe(configuredServices({ ...bootstrap, O1_DINGTALK_CLIENT_ID: key() }).approvals?.scopeId);
-  expect(first.approvals?.stream).toBeUndefined();
-  expect(first.dingtalk).toBeUndefined();
+  const offline = configuredServices(bootstrap);
+  expect(offline.approvals?.scopeId).toBe('o1:demo');
+  expect(offline.approvals?.stream).toBeUndefined();
+  const app = { ...demo, V2_DINGTALK_MODE: 'official', V2_DINGTALK_CLIENT_ID: key(),
+    V2_DINGTALK_CORP_ID: key(), V2_DINGTALK_AGENT_ID: '123', V2_DINGTALK_CLIENT_SECRET: key() };
+  const first = configuredServices(app).approvals!;
+  expect(first.scopeId).toMatch(/^dingtalk:/);
+  expect(first.scopeId).not.toBe(configuredServices({ ...app, V2_DINGTALK_CLIENT_ID: key() }).approvals?.scopeId);
+  expect(first.stream).toBeDefined();
+  await expect(first.provider.getInstance({ scopeId: first.scopeId, templateId: demoTemplate, instanceId: 'synthetic' }))
+    .rejects.toThrow('APPROVAL_DETAILS_UNAVAILABLE');
 });

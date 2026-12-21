@@ -1,3 +1,5 @@
+import { IdSchema } from '@hms/contracts';
+import { isDemoApproval } from './approval-common.js';
 import { randomUUID } from 'node:crypto';
 import { sql, type Transaction } from 'kysely';
 import { ProviderDeliveryObservationSchema, ProviderNotificationSendResultSchema } from '@hms/contracts/server';
@@ -51,6 +53,14 @@ async function summarize(db:Db,eventId:string){
 /** Called under a session advisory lock. No database transaction spans provider I/O. */
 export async function dispatchNotification(runtime:Runtime,eventId:string):Promise<void>{
  let event=await runtime.db.selectFrom('outbox').selectAll().where('id','=',eventId).executeTakeFirst();if(!event||['SENT','UNKNOWN','SKIPPED'].includes(event.state))return;
+ // 旧发件箱可能已冻结收件人，手动重发也必须重新核对来源。
+ if (event.topic.startsWith('approval.') && event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)) {
+  const id = IdSchema.safeParse(event.payload['approvalId'] ?? event.payload['entityId']);
+  if (id.success && await isDemoApproval(runtime.db, id.data)) {
+   await updateState(runtime.db,eventId,'SKIPPED','NOTIFICATION_TOPIC_SKIPPED');
+   return;
+  }
+ }
  if(event.state==='FAILED'){
   if(event.next_attempt_at===null||event.next_attempt_at.getTime()>Date.now())return;
   await runtime.db.transaction().execute(async db=>{

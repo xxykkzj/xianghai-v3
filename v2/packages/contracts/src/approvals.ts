@@ -86,6 +86,12 @@ export const ApprovalMappingInputSchema=z.strictObject({
 export const ApprovalMappingSchema=ApprovalMappingInputSchema.extend({id:IdSchema,version:VersionSchema});
 export const SaveApprovalMappingSchema=z.strictObject({expectedVersion:z.number().int().nonnegative(),mapping:ApprovalMappingInputSchema});
 export const ApprovalMappingResponseSchema=z.strictObject({mapping:ApprovalMappingSchema});
+export const ApprovalStreamStatusSchema = z.strictObject({
+  state: z.enum(['UNCONFIGURED', 'CONNECTED', 'FAILED']),
+  reason: z.string().min(1).max(100).nullable(),
+  lastEventAt: z.iso.datetime().nullable(),
+});
+export type ApprovalStreamStatus = z.infer<typeof ApprovalStreamStatusSchema>;
 export const ApprovalMappingsResponseSchema=z.strictObject({mappings:z.array(ApprovalMappingSchema).max(100)});
 export const CreateApprovalBackfillSchema=z.strictObject({from:z.iso.datetime({offset:true}),to:z.iso.datetime({offset:true})}).refine(value=>Date.parse(value.to)>Date.parse(value.from)&&Date.parse(value.to)-Date.parse(value.from)<=31*86400000,'补漏区间必须大于零且不超过31天。');
 export const ApprovalBackfillSchema=z.strictObject({id:IdSchema,from:z.iso.datetime({offset:true}),to:z.iso.datetime({offset:true}),state:z.enum(['PENDING','RUNNING','COMPLETED','FAILED']),scanned:z.number().int().nonnegative(),accepted:z.number().int().nonnegative(),safeCode:z.string().regex(/^[A-Z][A-Z0-9_]{1,79}$/).nullable(),createdAt:z.iso.datetime({offset:true}),completedAt:z.iso.datetime({offset:true}).nullable()});

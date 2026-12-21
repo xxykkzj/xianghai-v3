@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { validateUatPasswords, type UatPasswordConfiguration } from './uat-password-config.js';
 import { notificationServices, type NotificationConfiguration } from './notification-service.js';
 import { dingtalkServices, type DingTalkConfiguration } from './dingtalk-service.js';
@@ -26,6 +27,11 @@ export interface RuntimeOptions {
   scheduledJobs?: boolean;
   logSink?: (entry: Record<string, unknown>) => void;
 }
+export const legacyApprovalQueue = 'hms.approvals';
+export const approvalQueueOptions = { retryLimit: 5, retryDelay: 1, retryBackoff: true, expireInSeconds: 60 };
+export function scopedApprovalQueue(scopeId: string) {
+  return legacyApprovalQueue + '.' + createHash('sha256').update(scopeId).digest('hex').slice(0, 32);
+}
 export async function createRuntime(options: RuntimeOptions) {
   const notifications = notificationServices(options.notifications);
   const dingtalk = dingtalkServices(options.dingtalk, options.origin);
@@ -39,7 +45,7 @@ export async function createRuntime(options: RuntimeOptions) {
   inspectDatabaseUrl(options.connectionString, purpose);
   if (options.outboxQueue !== undefined && purpose !== 'test') throw new Error('OUTBOX_QUEUE_TEST_ONLY');
   if (options.approvalQueue !== undefined && purpose !== 'test') throw new Error('APPROVAL_QUEUE_TEST_ONLY');
-  const approvalQueue = options.approvalQueue ?? 'hms.approvals';
+  const approvalQueue = options.approvalQueue ?? scopedApprovalQueue(approvals?.scopeId ?? 'disabled');
   const outboxQueue = options.outboxQueue ?? 'hms.outbox';
   const database = createDatabase(options.connectionString);
   try {
@@ -51,7 +57,7 @@ export async function createRuntime(options: RuntimeOptions) {
   boss.on('error', () => log({ level: 'error', code: 'QUEUE_ERROR' }));
   try {
     await boss.start();
-    await boss.createQueue(approvalQueue, { retryLimit: 5, retryDelay: 1, retryBackoff: true, expireInSeconds: 60 });
+    await boss.createQueue(approvalQueue, approvalQueueOptions);
     await boss.createQueue(outboxQueue, { retryLimit: 5, retryDelay: 1, retryBackoff: true, expireInSeconds: 30 });
   } catch (error) { await boss.stop(); await database.destroy(); throw error; }
   return { ...database, accountsEnabled: options.accountsEnabled === true, uatPasswords, boss, outboxQueue, notifications, dingtalk, approvals, approvalQueue, anonymousAudit: new AnonymousAuditGate(), personalData, wechat, origin: options.origin, secureCookies: options.secureCookies, log,
