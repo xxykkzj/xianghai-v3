@@ -4,12 +4,13 @@ import { crc32, deflateSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { sql, type KyselyPlugin } from 'kysely';
 import { createSyntheticInventoryWorkbook } from '../../../../packages/domain/test/helpers/inventory-workbook.js';
-import { FloorRoomsResponseSchema, FloorResponseSchema, FloorsResponseSchema, RoomResponseSchema } from '@hms/contracts';
+import { FloorRoomsResponseSchema, FloorResponseSchema, FloorsResponseSchema, RoomOptionsResponseSchema, RoomResponseSchema } from '@hms/contracts';
 import { syntheticPlanPng } from '../../../../test/helpers/synthetic-png.js';
 import { parseInventoryWorkbook } from '@hms/domain/server';
 import type { InventoryActivity } from '../inventory-facts.js';
 import { createDevelopmentApplication } from '../dev-application.js';
 import { InventoryController } from '../inventory-controller.js';
+import { reservationInventoryFacts } from '../reservation-inventory-facts.js';
 const origin = 'http://127.0.0.1:5173';
 const ids = { admin: '00000000-0000-4000-8000-000000000001', front: '00000000-0000-4000-8000-000000000002', cleaner: '00000000-0000-4000-8000-000000000003', pending: '00000000-0000-4000-8000-000000000004' };
 let app: Awaited<ReturnType<typeof createDevelopmentApplication>>;
@@ -54,7 +55,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await app?.close(); });
 describe('inventory through real PostgreSQL and authenticated HTTP', () => {
-  it('INV-01 INV-05 N4: floor listing preserves asset metadata, null plans and order with one query as floors grow', async () => {
+  it('INV-01 INV-05 LED-01：增加楼层后楼层列表保留图纸和顺序，登记选房查询次数不增加', async () => {
     const buildingResponse = await write('/buildings', { name: `合成批量楼层${syntheticLabel()}`, keyMode: 'MANUAL' });
     expect(buildingResponse.statusCode).toBe(201);
     const building = buildingResponse.json<{ building: Entity }>().building;
@@ -80,13 +81,19 @@ describe('inventory through real PostgreSQL and authenticated HTTP', () => {
       transformQuery({ node }) { queryCount++; return node; },
       async transformResult({ result }) { return result; },
     };
-    const controller = new InventoryController({ ...app.runtime, db: app.runtime.db.withPlugin(observer) }, async () => activityFacts);
+    const controller = new InventoryController({ ...app.runtime, db: app.runtime.db.withPlugin(observer) }, reservationInventoryFacts);
     const first = FloorsResponseSchema.parse(await controller.floors(building.id));
     expect(queryCount).toBe(1);
     expect(first.floors).toEqual(expected);
     expect(first.floors[1]?.planAsset).toBeNull();
     const asset = expected[0]?.planAsset;
     if (!asset) throw new Error('Synthetic floor plan missing');
+    const guest = await fixture();
+    queryCount = 0;
+    const before = RoomOptionsResponseSchema.parse(await controller.options('2099-10-02'));
+    const optionQueries = queryCount;
+    expect(optionQueries).toBeLessThanOrEqual(8);
+    expect(before.rooms.find(r => r.roomId === guest.room.id)).toMatchObject({ roomNumber: '101', genderPolicy: 'ANY' });
     const addedIds = Array.from({ length: 25 }, () => randomUUID());
     await app.runtime.db.insertInto('floor').values(addedIds.map((id, index) => ({ id, building_id: building.id, name: `合成扩展层${index}`, sort_order: index + 3, plan_asset_id: asset.id }))).execute();
     queryCount = 0;
@@ -95,6 +102,13 @@ describe('inventory through real PostgreSQL and authenticated HTTP', () => {
     expect(second.floors).toHaveLength(first.floors.length + addedIds.length);
     expect(second.floors.slice(0, 3)).toEqual(expected);
     for (const floor of second.floors.slice(3)) expect(floor.planAsset).toEqual(asset);
+    const added = await write('/rooms', { ...guest.roomInput, buildingId: building.id, floorId: addedIds[0], genderPolicyOverride: 'MALE' });
+    const other = RoomResponseSchema.parse(added.json()).room;
+    queryCount = 0;
+    const after = RoomOptionsResponseSchema.parse(await controller.options('2099-10-02'));
+    expect(queryCount).toBe(optionQueries);
+    expect(after.rooms).toHaveLength(before.rooms.length + 1);
+    expect(after.rooms.find(r => r.roomId === other.id)).toMatchObject({ roomNumber: '101', genderPolicy: 'MALE' });
     const cleaner = await login(ids.cleaner);
     const response = await read(`/buildings/${building.id}/floors`, cleaner);
     expect(response.statusCode).toBe(200);
@@ -110,6 +124,10 @@ describe('inventory through real PostgreSQL and authenticated HTTP', () => {
     expect((await read(`/floors/${f.floor.id}/rooms?date=2026-10-02`, cleaner)).statusCode).toBe(200);
     const summary = await read(`/floors/${f.floor.id}/rooms?date=2026-10-02`, cleaner);
     expect(summary.body).not.toMatch(/lockCode|reservationId|personId|identityNumber/);
+    const options = '/room-options?date=2026-10-02';
+    expect((await read(options, pending)).statusCode).toBe(403);
+    const safe = RoomOptionsResponseSchema.parse((await read(options, cleaner)).json());
+    expect(safe.rooms.some(r => r.roomId === f.room.id)).toBe(true);
     expect((await read(`/rooms/${f.room.id}`, cleaner)).statusCode).toBe(403);
     expect((await read(`/rooms/${f.room.id}`, front)).statusCode).toBe(200);
   });
@@ -182,6 +200,8 @@ describe('inventory through real PostgreSQL and authenticated HTTP', () => {
     const rooms = (await read(`/floors/${f.floor.id}/rooms?date=2026-10-02`)).json<{ totals: { rooms: number; beds: number; utilityRooms: number }; rooms: { id: string; state: { baseState: string } }[] }>();
     expect(rooms.totals).toMatchObject({ rooms: 1, beds: 2, utilityRooms: 1 });
     expect(rooms.rooms.find((r) => r.id === utility.id)?.state.baseState).toBe('NON_GUEST');
+    const options = RoomOptionsResponseSchema.parse((await read('/room-options?date=2026-10-02')).json());
+    expect(options.rooms.some(r => r.roomId === utility.id)).toBe(false);
     expect((await write(`/buildings/${f.building.id}/archive`, { expectedVersion: f.building.version })).statusCode).toBe(409);
     expect((await write(`/rooms/${utility.id}/archive`, { expectedVersion: utility.version })).statusCode).toBe(200);
     expect((await app.runtime.db.selectFrom('room').select('archived_at').where('id', '=', utility.id).executeTakeFirstOrThrow()).archived_at).not.toBeNull();
@@ -300,6 +320,9 @@ describe('inventory through real PostgreSQL and authenticated HTTP', () => {
     const floor = FloorRoomsResponseSchema.parse((await read(`/floors/${f.floor.id}/rooms?date=2099-10-02`)).json());
     const detail = RoomResponseSchema.parse((await read(`/rooms/${f.room.id}?date=2099-10-02`)).json());
     expect(detail.room.state).toEqual(floor.rooms.find((r) => r.id === f.room.id)?.state); expect(detail.room.state.baseState).toBe('CLOSED');
+    const options = RoomOptionsResponseSchema.parse((await read('/room-options?date=2099-10-02')).json());
+    expect(options.rooms.find(r => r.roomId === f.room.id)?.state).toEqual({ baseState: 'CLOSED', needsVerification: detail.room.state.needsVerification });
+    expect((await read('/room-options?date=0000-01-01')).statusCode).toBe(400);
     expect((await read(`/floors/${f.floor.id}/rooms?date=0000-01-01`)).statusCode).toBe(400);
   });
 

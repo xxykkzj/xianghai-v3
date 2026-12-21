@@ -50,10 +50,12 @@ export function replaceRoom(text: string, cursor: number, room: LedgerRoom) {
   return { text: prefix + trailing, cursor: prefix.length };
 }
 
-export function suggestRooms(query: string, catalog: readonly LedgerRoom[], excluded?: ReadonlySet<string>) {
+type RoomSuggestions = { rooms: LedgerRoom[]; duplicate?: LedgerRoom };
+
+function matchingRooms(query: string, catalog: readonly LedgerRoom[], excluded?: ReadonlySet<string>): RoomSuggestions {
   const normalized = normalizeRoomQuery(query).toLowerCase();
   const match = normalized.replaceAll('/', '');
-  if (!match) return [];
+  if (!match) return { rooms: [] };
   const matches = catalog.flatMap(room => {
     const { qualified, number, joined } = normalizedRoomLabels(room);
     const label = qualified.toLowerCase();
@@ -63,14 +65,22 @@ export function suggestRooms(query: string, catalog: readonly LedgerRoom[], excl
   });
   const selectable = matches.filter(({ room }) => !excluded?.has(room.roomId));
   // 精确房间已选过时，回车不能改选房号相近的另一间。
-  if (matches.some(({ exact }) => exact > 0) && !selectable.some(({ exact }) => exact > 0)) return [];
-  return selectable
+  const bestExact = matches.find(({ exact }) => exact === 2) ?? matches.find(({ exact }) => exact === 1);
+  if (bestExact && !selectable.some(({ exact }) => exact === bestExact.exact)) {
+    return { rooms: [], duplicate: bestExact.room };
+  }
+  const rooms = selectable
     .sort((a, b) => b.exact - a.exact
       || Number(b.room.state.baseState === 'AVAILABLE') - Number(a.room.state.baseState === 'AVAILABLE'))
     .map(({ room }) => room);
+  return { rooms };
 }
 
-export function parseRooms(text: string, catalog: readonly LedgerRoom[]) {
+export function suggestRooms(query: string, catalog: readonly LedgerRoom[], excluded?: ReadonlySet<string>) {
+  return matchingRooms(query, catalog, excluded).rooms;
+}
+
+export function parseRooms(text: string, catalog: readonly LedgerRoom[], excluded?: ReadonlySet<string>) {
   const rooms = new Map<string, LedgerRoom>();
   const errors: { message: string; unmatched?: true }[] = [];
   const matches = catalog.map(room => ({ room, labels: normalizedRoomLabels(room) }));
@@ -79,10 +89,12 @@ export function parseRooms(text: string, catalog: readonly LedgerRoom[]) {
     const normalized = normalizeRoomQuery(raw);
     if (!normalized) continue;
     const qualified = matches.filter(({ labels }) => labels.qualified === normalized);
-    const found = (qualified.length ? qualified : matches.filter(({ labels }) => labels.number === normalized || labels.joined === normalized))
+    const exact = qualified.length ? qualified : matches.filter(({ labels }) => labels.number === normalized || labels.joined === normalized);
+    const found = exact.filter(({ room }) => !excluded?.has(room.roomId))
       .map(({ room }) => room);
     const room = found[0];
     if (found.length > 1) errors.push({ message: '房号「' + value + '」有重号，请指定楼栋：' + found.map(roomLabel).join('、') + '。' });
+    else if (!room && exact.length) errors.push({ message: '本批已有房间「' + value + '」。' });
     else if (!room) errors.push({ message: '未找到房间「' + value + '」。', unmatched: true });
     else rooms.set(room.roomId, room);
   }
@@ -91,15 +103,18 @@ export function parseRooms(text: string, catalog: readonly LedgerRoom[]) {
 }
 
 export function roomSuggestions(
-  text: string, cursor: number, catalog: readonly LedgerRoom[], parsed = parseRooms(text, catalog),
-) {
+  text: string, cursor: number, catalog: readonly LedgerRoom[], excluded?: ReadonlySet<string>,
+  parsed = parseRooms(text, catalog, excluded),
+): RoomSuggestions {
   const { start, end, query } = roomToken(text, cursor);
   const normalized = normalizeRoomQuery(query);
-  if (!normalized) return [];
-  if (parsed.rooms.some(room => normalizeRoomQuery(roomLabel(room)) === normalized)) return [];
+  if (!normalized) return { rooms: [] };
   const otherText = text.slice(0, start) + ',' + text.slice(end);
-  const selected = new Set(parseRooms(otherText, catalog).rooms.map(room => room.roomId));
-  return suggestRooms(query, catalog, selected);
+  const selected = new Set(excluded);
+  for (const room of parseRooms(otherText, catalog, excluded).rooms) selected.add(room.roomId);
+  const suggestions = matchingRooms(query, catalog, selected);
+  if (!suggestions.duplicate && parsed.rooms.some(room => normalizeRoomQuery(roomLabel(room)) === normalized)) return { rooms: [] };
+  return suggestions;
 }
 
 export function roomSelection(

@@ -11,7 +11,7 @@ import { ApiFailure } from './errors.js';
 import { inventoryWrite, asJson } from './inventory-common.js';
 import { INVENTORY_FACTS, type InventoryFactsSource } from './inventory-facts.js';
 import { archiveCatalog, saveBeds, saveBuilding, saveFloor, saveRoom, saveRoomType } from './inventory-catalog.js';
-import { buildingDto, buildingFloors, floorRooms, roomDetail, typeDto } from './inventory-read.js';
+import { buildingDto, buildingFloors, floorRooms, roomDetail, roomOptions, typeDto } from './inventory-read.js';
 import { roomCurrent } from './room-current.js';
 import { cancelClosure, closurePreview, createClosure } from './inventory-closures.js';
 import { saveFloorPlan } from './inventory-assets.js';
@@ -38,6 +38,11 @@ export class InventoryController {
   async types() { return { roomTypes: (await this.runtime.db.selectFrom('room_type').selectAll().where('archived_at', 'is', null).orderBy('name').execute()).map(typeDto) }; }
   @Get('floors/:id/rooms') @Access('rooms.summary.read')
   async rooms(@Param('id') id: string, @Query('date') date?: string) { return this.runtime.db.transaction().setIsolationLevel('repeatable read').execute((db) => floorRooms(db, this.facts, uuid(id), parseInput(BusinessDateSchema, date ?? businessDateAt(new Date())))); }
+  @Get('room-options') @Access('rooms.summary.read')
+  async options(@Query('date') date: string) {
+    const day = parseInput(BusinessDateSchema, date);
+    return this.runtime.db.transaction().setIsolationLevel('repeatable read').execute(db => roomOptions(db, this.facts, day));
+  }
   @Get('rooms/:id') @Access('rooms.detail.read')
   async room(@Param('id') id: string, @Query('date') date?: string) {
     const today = businessDateAt(new Date());
