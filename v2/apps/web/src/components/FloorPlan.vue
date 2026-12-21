@@ -16,10 +16,20 @@ function position(room: Room) {
   const p = room.position;
   if (!p) return {};
   const token = room.state.needsVerification ? 'verify' : roomStatusTokens[room.state.baseState];
+  // 数字房号和中文房名占用的字宽不同，窄房间也要留出完整房号。
+  const em = Array.from(room.number).reduce((width, char) => width + (/\d/.test(char) ? 0.65 : 1), 0);
   return {
+    '--number-width': em,
     left: `${p.x * 100}%`, top: `${p.y * 100}%`, width: `${p.width * 100}%`,
     height: `${p.height * 100}%`, ...statusTokens[token],
   };
+}
+function occupancy(room: Room) {
+  return `${room.state.people === null ? '人数未登记' : `${room.state.people} 人`} · ${room.state.occupiedBeds === null ? '床位未登记' : `${room.state.occupiedBeds} 床`}`;
+}
+function roomLabel(room: Room) {
+  return [room.number, stateLabels[room.state.baseState], room.state.needsVerification && '待核对',
+    room.state.baseState === 'IN_HOUSE' && occupancy(room)].filter(Boolean).join(' ');
 }
 </script>
 <template>
@@ -33,7 +43,12 @@ function position(room: Room) {
   <div v-if="floor.planAsset && viewMode === 'plan'" class="plan-scroll" aria-label="楼层平面图">
     <div class="floor-plan" :style="{ '--ratio': floor.planAsset.width / floor.planAsset.height, aspectRatio: `${floor.planAsset.width} / ${floor.planAsset.height}` }">
       <img :key="floor.planAsset.id" :src="`/api/plan-assets/${floor.planAsset.id}`" :alt="`${floor.name}平面图`" />
-      <button v-for="room in positioned" :key="room.id" class="plan-room" :class="{ compact: (room.position?.height ?? 0) < 0.15 }" :style="position(room)" @click="$emit('select', room)"><strong>{{ room.number }}</strong><RoomState :state="room.state" /><small v-if="room.state.baseState === 'IN_HOUSE'" class="room-count">{{ room.state.people === null ? '人数未登记' : `${room.state.people} 人` }} · {{ room.state.occupiedBeds === null ? '床位未登记' : `${room.state.occupiedBeds} 床` }}</small></button>
+      <button v-for="room in positioned" :key="room.id" class="plan-room" :style="position(room)"
+        :aria-label="roomLabel(room)" :title="roomLabel(room)" @click="$emit('select', room)">
+        <strong>{{ room.number }}</strong>
+        <RoomState class="plan-status" :state="room.state" />
+        <small v-if="room.state.baseState === 'IN_HOUSE'" class="room-count">{{ occupancy(room) }}</small>
+      </button>
     </div>
   </div>
   <p v-else-if="!floor.planAsset" class="muted plan-hint">此楼层尚未上传平面图，以下按房号查看。</p>
@@ -53,16 +68,27 @@ function position(room: Room) {
 .floor-view-switch { margin-bottom: 0; }
 .plan-legend span { font-size: 13px; padding: 3px 9px; border-radius: 4px; border: 1px solid currentColor; }
 .floor-plan { margin-inline: auto; }
-.plan-room { border-color: currentColor; border-radius: 6px; gap: 3px; }
+.plan-room { container-type: size; border-color: currentColor; border-radius: 6px; gap: 3px; padding: 0; }
 .plan-room:hover, .plan-room:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.plan-room strong { font: 600 20px/1.2 var(--font-num); }
-.plan-room.compact { flex-direction: row; padding: 0; }
-.plan-room.compact strong { font-size: 13px; }
+.plan-room strong {
+  font: 600 20px/1.2 var(--font-num);
+  font-size: min(20px, 75cqh, calc(96cqw / var(--number-width)));
+  white-space: nowrap;
+}
 .plan-room .room-count { color: inherit; }
+@container (width < 170px) or (height < 86px) {
+  .plan-room .room-count { display: none; }
+}
+@container (width < 136px) {
+  .plan-room .room-state-needs-verification { display: none; }
+}
+@container (width < 80px) or (height < 60px) {
+  .plan-room .plan-status { display: none; }
+  .plan-room strong { font-size: min(16px, 75cqh, calc(96cqw / var(--number-width))); }
+}
 @media (min-width: 768px) {
   .floor-plan {
     width: min(100%, calc(max(340px, 100dvh - 384px) * var(--ratio)));
-    min-width: min(100%, calc(340px * var(--ratio)));
   }
 }
 </style>
