@@ -14,6 +14,7 @@ import { integrationPersonalDataConfig } from './personal-data-test-config.js';
 
 const origin = 'http://127.0.0.1:5173';
 const url = '/api/card-batches';
+const logs: Record<string, unknown>[] = [];
 let app: Awaited<ReturnType<typeof createDevelopmentApplication>>;
 type Session = { cookie: string; 'x-csrf-token': string };
 let front: Session, admin: Session;
@@ -26,7 +27,8 @@ async function login(n: number) {
 }
 beforeAll(async () => {
   app = await createDevelopmentApplication({ connectionString: inject('databaseUrl'), origin, secureCookies: false,
-    developmentKey: 'synthetic-ledger-session-key-32-bytes', personalData: integrationPersonalDataConfig() });
+    developmentKey: 'synthetic-ledger-session-key-32-bytes', personalData: integrationPersonalDataConfig(),
+    logSink: entry => logs.push(entry) });
   front = await login(2);
   admin = await login(1);
 });
@@ -37,7 +39,8 @@ function write(payload: object, path = '', key: string = randomUUID(), session =
     headers: { origin, ...session, 'idempotency-key': key } });
 }
 async function list(query: Record<string, string>) {
-  const result = await app.app.inject({ url: url + '?' + new URLSearchParams(query).toString(), headers: front });
+  const result = query.q ? await write(query, '/search')
+    : await app.app.inject({ url: url + '?' + new URLSearchParams(query).toString(), headers: front });
   expect(result.statusCode, result.body).toBe(200);
   return CardBatchListSchema.parse(result.json());
 }
@@ -93,7 +96,10 @@ it('LED-01 LED-02 LED-03 一批多间，空名单整房占床，支持按楼栋�
     expect(found).toContainEqual(eastBatch);
     expect(found).not.toContainEqual(westBatch);
   }
-  expect((await list({ q: '102' })).items).toEqual(expect.arrayContaining([eastBatch, westBatch]));
+  const byNumber = await list({ q: '102' });
+  expect(byNumber.items).toEqual(expect.arrayContaining([eastBatch, westBatch]));
+  const legacy = await app.app.inject({ url: url + '?q=102', headers: front });
+  expect(legacy.json()).toEqual(byNumber);
   expect((await list({ q: '/' })).items).not.toContainEqual(eastBatch);
 });
 
@@ -200,6 +206,16 @@ it('INV-G OPS-01 并发重放只有一笔台账和审计，回执稳定，保洁
   const cleaner = await login(3);
   expect((await app.app.inject({ url, headers: cleaner })).statusCode).toBe(403);
   expect((await write(data,'',randomUUID(),cleaner)).statusCode).toBe(403);
+  const payload = { q: data.recipientName };
+  expect((await write(payload, '/search', randomUUID(), cleaner)).statusCode).toBe(403);
+  const noCsrf = await app.app.inject({ method: 'POST', url: url + '/search', payload,
+    headers: { origin, cookie: front.cookie, 'idempotency-key': randomUUID() } });
+  expect(noCsrf.json()).toMatchObject({ code: 'CSRF_INVALID' });
+  const noKey = await app.app.inject({ method: 'POST', url: url + '/search', payload, headers: { origin, ...front } });
+  expect(noKey.json()).toMatchObject({ code: 'IDEMPOTENCY_REQUIRED' });
+  const denied = await app.runtime.db.selectFrom('audit_event').select('before_after').where('entity_id', '=', url + '/search').execute();
+  expect(denied.length).toBeGreaterThan(0);
+  expect(JSON.stringify([denied, logs])).not.toContain(data.recipientName);
 });
 
 function versions(...rooms: Awaited<ReturnType<typeof create>>['rooms']) {
@@ -405,6 +421,19 @@ it('LED-03 无房团队按到期日、用途、逾期和团队分页，可按批
   await create({ ...data, recipientName: syntheticLabel(randomUUID()) });
   expect(first).toMatchObject({ rooms: [], needsReview: false, status: 'overdue' });
   const query = { q: teamName, status: 'overdue', purpose: 'GUEST', expiresFrom: data.expiresOn, expiresTo: data.expiresOn, pageSize: '1' };
+  for (const invalid of [{ extra: true }, { q: '名'.repeat(201) }, { pageSize: 101 }, { expiresTo: '2020-02-28' }]) {
+    expect((await write({ ...query, ...invalid }, '/search')).statusCode).toBe(400);
+  }
+  const key = randomUUID();
+  const result = await write({ ...query, q: first.recipientName }, '/search', key);
+  expect(result.statusCode).toBe(200);
+  expect(result.headers['cache-control']).toBe('no-store');
+  expect(CardBatchListSchema.parse(result.json())).toMatchObject({ total: 1, items: [first] });
+  expect(logs).toContainEqual(expect.objectContaining({
+    requestId: result.headers['x-request-id'], method: 'POST', route: url + '/search', status: 200,
+  }));
+  expect(JSON.stringify(logs)).not.toContain(first.recipientName);
+  expect(await app.runtime.db.selectFrom('idempotency').select('key').where('key', '=', key).execute()).toEqual([]);
   expect(await list({ ...query, page: '2' })).toMatchObject({ total: 2, items: [first] });
   expect((await list({ ...query, purpose: 'VISITOR' })).total).toBe(0);
   expect((await list({ q: teamName })).total).toBe(2);

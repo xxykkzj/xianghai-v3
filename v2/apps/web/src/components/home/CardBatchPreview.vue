@@ -2,7 +2,7 @@
 import { computed, watch } from 'vue';
 import { CardBatchListSchema, IdSchema } from '@hms/contracts';
 import { useLatestRead } from '../../integrations/read';
-import { cardBatchListUrl } from '../../ledger/api';
+import { cardBatchListRequest } from '../../ledger/api';
 import { useSession } from '../../stores/session';
 import OutcomeNotice from '../OutcomeNotice.vue';
 import CardBatchDetail from './CardBatchDetail.vue';
@@ -20,7 +20,7 @@ const batch = computed(() => reader.value.value?.items.find(item => item.id === 
 watch([id, canRead], ([batchId, allowed]) => {
   reader.invalidate();
   reader.value.value = null;
-  if (allowed && batchId) void reader.load(cardBatchListUrl({ batchId, status: 'all', page: 1, pageSize: 1 }));
+  if (allowed && batchId) void reader.load(cardBatchListRequest({ batchId, status: 'all', page: 1, pageSize: 1 }));
 }, { immediate: true });
 </script>
 

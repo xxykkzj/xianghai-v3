@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { CardBatchQuerySchema, CreateCardBatchSchema, EditCardBatchRoomsSchema, IdSchema, ReturnCardsSchema } from '@hms/contracts';
 import { RUNTIME, type Runtime } from './runtime.js';
@@ -16,6 +16,11 @@ export class LedgerController {
   list(@Query() query: unknown) {
     const input = parseInput(CardBatchQuerySchema, query);
     return this.runtime.db.transaction().setIsolationLevel('repeatable read').execute(db => listBatches(db, input));
+  }
+
+  @Post('search') @HttpCode(200) @Access('reservations.read', true)
+  search(@Body() body: unknown) {
+    return this.list(body);
   }
 
   @Post() @Access('reservations.manage', true)

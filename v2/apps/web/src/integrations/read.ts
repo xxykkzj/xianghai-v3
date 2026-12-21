@@ -12,14 +12,19 @@ export function useLatestRead<T>(schema: Schema<T>) {
         alive = true,
         controller: AbortController | null = null;
     const active = (current: number) => alive && current === sequence && epoch === session.epoch;
-    async function load(url: string): Promise<T | null> {
+    async function load(target: string | { url: string; body: object }): Promise<T | null> {
         const current = ++sequence;
         controller?.abort();
         controller = new AbortController();
         loading.value = true;
         failure.value = null;
         try {
-            const result = await request(url, schema, { signal: controller.signal });
+            const { signal } = controller;
+            const result = typeof target === 'string' ? await request(target, schema, { signal })
+                : await request(target.url, schema, {
+                    method: 'POST', body: target.body, signal,
+                    csrfToken: session.session?.csrfToken ?? '', idempotencyKey: crypto.randomUUID(),
+                });
             if (!active(current)) return null;
             value.value = result;
             return result;

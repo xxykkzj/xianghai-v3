@@ -11,7 +11,7 @@ function jsonSchema(schema: z.ZodType) {
 describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
   it('IAM-05 documents exactly the implemented production routes and omits development login', () => {
     expect(Object.keys(openApiDocument.paths).sort()).toEqual([
-      '/api/card-batches', '/api/card-batches/{id}/returns', '/api/card-batches/{id}/rooms',
+      '/api/card-batches', '/api/card-batches/search', '/api/card-batches/{id}/returns', '/api/card-batches/{id}/rooms',
       '/api/card-batches/imports/preview', '/api/card-batches/imports/{id}/commit',
       '/api/auth/password/config', '/api/auth/password/login', '/api/account', '/api/account/name', '/api/account/password', '/api/account/sessions', '/api/account/logout-all', '/api/accounts', '/api/accounts/{id}/name', '/api/accounts/{id}/password',
       '/api/auth/uat-password/config', '/api/auth/uat-password/login',
@@ -78,6 +78,13 @@ describe('IAM-02 IAM-04 IAM-05 production OpenAPI contracts', () => {
     expect(operation.parameters).toContainEqual({ $ref: '#/components/parameters/IdempotencyKey' });
     expect(operation.parameters).toContainEqual({ $ref: '#/components/parameters/CsrfToken' });
     expect(operation.parameters).toContainEqual({ $ref: '#/components/parameters/Origin' });
+    const search = openApiDocument.paths['/api/card-batches/search'].post;
+    expect(search['x-capability']).toBe('reservations.read');
+    expect(search.parameters).toEqual(openApiDocument.paths['/api/card-batches'].post.parameters);
+    expect(search.requestBody.content['application/json'].schema.$ref).toBe('#/components/schemas/CardBatchQuery');
+    expect(openApiDocument.components.schemas.CardBatchQuery.additionalProperties).toBe(false);
+    expect(search.responses['200'].content['application/json'].schema.$ref).toBe('#/components/schemas/CardBatchList');
+    expect(openApiDocument.paths['/api/card-batches'].get.parameters).toContainEqual(expect.objectContaining({ name: 'q', deprecated: true }));
     expect(openApiDocument.paths['/api/health/live'].get.security).toEqual([]);
     expect(openApiDocument.components.securitySchemes.SessionCookie.name).toBe('hms_session');
   });
