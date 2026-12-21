@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { StayHistoryRecord } from '@hms/contracts';
 import { historyCardState, historyName, historyPhone, historyRoom, historyStart, historyStatus, historyTime, stayHistoryKindLabel } from '../../history/results';
+import { useSession } from '../../stores/session';
+import CardBatchPreview from '../home/CardBatchPreview.vue';
 import DataTable from '../ui/DataTable.vue';
 import DetailDrawer from '../ui/DetailDrawer.vue';
 import StatusBadge from '../ui/StatusBadge.vue';
@@ -9,9 +11,15 @@ import type { DataTableColumn } from '../ui/data-table';
 
 const props = defineProps<{ rows: StayHistoryRecord[]; more: boolean; loading: boolean; compact?: boolean }>();
 const emit = defineEmits<{ 'load-more': [] }>();
+const session = useSession();
 const selected = ref<string | null>(null);
+const previewBatchId = ref<string | null>(null);
 const detail = computed(() => props.rows.find(row => row.id === selected.value));
-watch(detail, row => { if (!row) selected.value = null; });
+function closeDetail() {
+  selected.value = null;
+  previewBatchId.value = null;
+}
+watch(detail, row => { if (!row) closeDetail(); });
 const mobile = ref(false);
 let mobileViewport: MediaQueryList | undefined;
 function updateMobile(event: MediaQueryListEvent) {
@@ -67,8 +75,13 @@ const compactColumns = columns.filter(column => ['kind', 'name', 'in'].includes(
     </template>
     <template #actions="{ row }"><el-button @click="selected = row.id">查看详情</el-button></template>
   </DataTable>
-  <DetailDrawer :model-value="Boolean(detail)" title="入住历史详情" @update:model-value="open => { if (!open) selected = null; }">
-    <template v-if="detail">
+  <DetailDrawer :model-value="Boolean(detail)" :title="previewBatchId ? '批次详情（只读）' : '入住历史详情'"
+    @update:model-value="open => { if (!open) closeDetail(); }">
+    <template v-if="previewBatchId">
+      <el-button link type="primary" @click="previewBatchId = null">返回入住历史详情</el-button>
+      <CardBatchPreview :batch-id="previewBatchId" />
+    </template>
+    <template v-else-if="detail">
       <p v-if="detail.kind === 'card_only'">仅领卡，实际住客未登记</p>
       <dl class="history-detail">
         <dt>房间</dt><dd>{{ historyRoom(detail.room) }}</dd>
@@ -105,6 +118,7 @@ const compactColumns = columns.filter(column => ['kind', 'name', 'in'].includes(
             · {{ detail.batch.expiresOn }} 到期
             <span v-if="detail.batch.needsReview"> · 待核对</span>
             <span v-if="detail.batch.markedDisabledInLock"> · 已登记注销</span>
+            <el-button v-if="session.has('reservations.read')" link type="primary" @click="previewBatchId = detail?.batch?.id ?? null">查看批次</el-button>
           </dd>
           <dt v-if="detail.batch.cardNumbers.length">批次卡号</dt><dd v-if="detail.batch.cardNumbers.length">{{ detail.batch.cardNumbers.join('、') }}</dd>
         </template>

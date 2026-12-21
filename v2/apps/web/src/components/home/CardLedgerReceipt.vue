@@ -18,6 +18,7 @@ const departed = computed(() => {
   return batch.rooms.filter(room => ids.has(room.linkId));
 });
 const unoccupied = computed(() => props.receipt.batch.rooms.filter(room => room.stayId === null));
+const approvalId = computed(() => session.has('approvals.read') ? props.receipt.batch.approvalInboxId : null);
 
 async function viewCleaning(roomId: string) {
   if (!canViewCleaning.value || location.loading.value) return;
@@ -30,7 +31,7 @@ async function viewCleaning(roomId: string) {
 </script>
 
 <template>
-  <div v-if="departed.length || unoccupied.length" data-testid="card-ledger-receipt">
+  <div v-if="departed.length || unoccupied.length || approvalId" data-testid="card-ledger-receipt">
     <template v-if="departed.length">
       <ul aria-label="本次离店房间">
         <li v-for="room in departed" :key="room.linkId">
@@ -42,11 +43,12 @@ async function viewCleaning(roomId: string) {
       <p>本批已收 {{ receipt.batch.returnedCount }} / {{ receipt.batch.cardCount }} 张 · {{ receipt.batch.markedDisabledInLock ? '已登记必达注销' : '未登记必达注销' }}</p>
       <OutcomeNotice v-if="canViewCleaning && location.failure.value" :failure="location.failure.value" />
     </template>
-    <template v-else>
+    <template v-else-if="unoccupied.length">
       <p>以下房间只登记领卡，未占房。</p>
       <ul aria-label="仅登记未占房的房间">
         <li v-for="room in unoccupied" :key="room.linkId">{{ roomLabel(room) }}</li>
       </ul>
     </template>
+    <RouterLink v-if="approvalId" :to="'/approvals/' + approvalId">返回原审批</RouterLink>
   </div>
 </template>

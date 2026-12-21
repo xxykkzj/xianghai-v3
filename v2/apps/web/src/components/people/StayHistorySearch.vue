@@ -36,6 +36,7 @@ const filters = computed(() => [
   })),
 ] satisfies { kind: StayHistorySearch['kind']; label: string; count: number }[]);
 const selectedLabel = ref('');
+const historyHeading = ref<HTMLElement | null>(null);
 function personLabel(person: StayHistoryResponse['people'][number]) {
   const identify = (value: typeof person) => [historyPhone(value.maskedPhone), value.maskedDocument].filter(Boolean).join(' · ');
   const identity = identify(person);
@@ -46,6 +47,22 @@ function choose(value: HistoryTarget, label: string) {
   selectedLabel.value = label;
   candidate.value = value;
 }
+
+function openFromLedger(search: string | { roomId: string; label: string }) {
+  if (!canRead() || props.target) return;
+  kind.value = 'all';
+  if (typeof search === 'string') {
+    q.value = search;
+    candidate.value = undefined;
+    selectedLabel.value = '';
+  } else {
+    q.value = '';
+    choose({ roomId: search.roomId }, search.label);
+  }
+  historyHeading.value?.focus();
+}
+
+defineExpose({ openFromLedger });
 
 function edit(event: Event) {
   q.value = (event.target as HTMLInputElement).value;
@@ -92,7 +109,7 @@ watch(() => props.refreshRevision, () => {
 
 <template>
   <section v-if="canRead()" class="history-search inventory-panel" :aria-labelledby="heading" data-testid="stay-history-search">
-    <h2 :id="heading">入住历史</h2>
+    <h2 :id="heading" ref="historyHeading" tabindex="-1">入住历史</h2>
     <div v-if="!props.target" class="history-input">
       <label :for="inputId">搜索姓名或楼栋房号</label>
       <input :id="inputId" :value="q" autocomplete="off" maxlength="200" placeholder="如 东楼0201" type="search" @input="edit">

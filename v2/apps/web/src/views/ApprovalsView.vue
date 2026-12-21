@@ -15,6 +15,7 @@ const session = useSession(), pages = useApprovalPages(), attention = ref(false)
 const columns: DataTableColumn[] = [
   { key: 'reference', label: '审批单', minWidth: 180, mobile: true },
   { key: 'state', label: '处理状态', width: 160, mobile: true },
+  { key: 'progress', label: '登记进度', minWidth: 160, mobile: true },
   { key: 'attention', label: '人工处理', width: 130, mobile: true },
   { key: 'issues', label: '问题', minWidth: 230 },
 ];
@@ -23,6 +24,9 @@ function token(row: ApprovalSummary): StatusToken {
   if (row.processingState === 'CREATED') return 'available';
   if (row.processingState === 'IGNORED') return 'closed';
   return 'held';
+}
+function progressCount(count: number | null | undefined) {
+  return count === null || count === undefined ? '待核对' : `${count} 人`;
 }
 async function search() { await pages.search({ state: state.value, attention: attention.value }); }
 onMounted(search);
@@ -43,6 +47,9 @@ onMounted(search);
       <template #cell="{ row, column }">
         <RouterLink v-if="column.key === 'reference'" :to="`/approvals/${row.id}`" class="cell-text" :title="row.instanceReference">{{ row.instanceReference }}</RouterLink>
         <template v-else-if="column.key === 'state'"><StatusBadge :state="token(row)" :label="inboxStates[row.processingState]" /><span v-if="row.source.state === 'REVOKED'" class="source-warning">来源审批已撤销</span></template>
+        <span v-else-if="column.key === 'progress'" class="approval-progress">
+          已办 {{ progressCount(row.progress?.registered) }} · 剩余 {{ progressCount(row.progress?.remaining) }}
+        </span>
         <template v-else-if="column.key === 'attention'">
           <StatusBadge v-if="row.needsAttention" state="verify" :label="row.progress?.registered === null ? '人数待核对' : '待处理提醒'" />
           <StatusBadge v-else-if="row.closedAt" state="closed" label="登记完毕" />
@@ -76,6 +83,7 @@ onMounted(search);
 .cell-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-warning { display: block; color: var(--state-verify-text); font-size: 12px; }
 .approval-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.approval-progress { white-space: normal; }
 .approval-row-details { overflow-wrap: anywhere; }
 .approval-row-details p { margin: var(--space-1) 0; }
 @media (min-width: 768px) {

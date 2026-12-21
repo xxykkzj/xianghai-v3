@@ -343,6 +343,7 @@ test('APR-04：重复证件逐行阻止，确认移除后保留其余原行号',
 });
 
 testWithShots('LED-08：审批带入登记，前台修改后首页显示关联批次', async ({ page }, info) => {
+    test.setTimeout(60_000);
     await login(page, '合成前台');
     const inbox = await fixtureApproval(page, info, 'shortage');
     await page.goto(`/approvals/${inbox.id}`);
@@ -375,10 +376,44 @@ testWithShots('LED-08：审批带入登记，前台修改后首页显示关联�
     await form.getByRole('button', { name: '保存登记' }).click();
     await expect(page.getByTestId('card-ledger').getByText(name, { exact: true })).toBeVisible();
     await shot(page, 'approval-batch.png');
-    await page.goto('/approvals');
-    await page.locator('[data-approval-id="' + inbox.id + '"]').getByRole('button', { name: '再登记一批' }).click();
+    await page.getByTestId('card-ledger').getByRole('link', { name: '返回原审批', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/approvals/${inbox.id}$`, 'u'));
+    await expect(page.getByText('已登记 6 人 / 共 6 人，剩余 0 人')).toBeVisible();
+    const approval = ApprovalResponseSchema.parse(await (await page.request.get(`/api/approvals/${inbox.id}`)).json()).approval;
+    const batchId = approval.batches?.find(batch => batch.recipientName === name)?.id;
+    expect(batchId).toBeDefined();
+    const batchRead = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.request().method() === 'GET' && url.pathname === '/api/card-batches'
+            && url.searchParams.get('batchId') === batchId;
+    });
+    await page.getByRole('listitem').filter({ hasText: name }).getByRole('button', { name: '查看批次', exact: true }).click();
+    expect((await batchRead).ok()).toBe(true);
+    const preview = page.getByRole('dialog', { name: '批次详情（只读）', exact: true });
+    await expect(preview.getByTestId('card-batch-preview')).toContainText(name);
+    await expect(preview.getByRole('button', { name: /收回|移除|添加房间/ })).toHaveCount(0);
+    await shot(page, 'approval-batch-preview.png');
+    await page.keyboard.press('Escape');
+    await expect(preview).toBeHidden();
+    await page.getByRole('link', { name: '审批列表', exact: true }).click();
+    const approvalRow = page.locator('[data-approval-id="' + inbox.id + '"]');
+    await expect(approvalRow).toContainText('已办 6 人 · 剩余 0 人');
+    await shot(page, 'approval-list-progress.png');
+    await approvalRow.getByRole('button', { name: '再登记一批' }).click();
     await expect(form.getByLabel('人数')).toHaveValue('');
     await expect(form.getByText('带入时已登记 6 人 / 共 6 人，剩余 0 人')).toBeVisible();
+    await page.route('**/api/session', async route => {
+        const response = await route.fetch();
+        const session = SessionResponseSchema.parse(await response.json());
+        const capabilities = session.capabilities.filter(capability => capability !== 'reservations.manage' && capability !== 'approvals.manage');
+        await route.fulfill({ response, json: { ...session, capabilities } });
+    });
+    await page.goto(`/approvals/${inbox.id}`);
+    await expect(page.getByText('已登记 6 人 / 共 6 人，剩余 0 人')).toBeVisible();
+    await expect(page.getByRole('button', { name: '再登记一批', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '登记完毕', exact: true })).toHaveCount(0);
+    await page.getByRole('listitem').filter({ hasText: name }).getByRole('button', { name: '查看批次', exact: true }).click();
+    await expect(preview.getByTestId('card-batch-preview')).toContainText(name);
 });
 
 test('APR-04 PPL-03：只标记第三位黑名单，不使其他访客名单失效', async ({ page }, info) => {
