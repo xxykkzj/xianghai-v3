@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { batchTimeBounds, newBatchForm, parseBatchForm, parseReturnCount, parseReturnForm, parseRooms, roomLabel, roomOccupancyLabel } from './form';
+import {
+  batchTimeBounds, defaultDeparture, newBatchForm, parseBatchForm, parseReturnCount, parseReturnForm,
+  parseRooms, replaceRoom, roomIssueText, roomLabel, roomOccupancyLabel, roomSelection, suggestRooms, type LedgerRoom,
+} from './form';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -14,7 +17,7 @@ describe('房卡登记表单', () => {
 
   it('混合用途只记总数，空人数为 null，团队名称必填', () => {
     const team = { ...newBatchForm(true), purpose: 'GUEST_AND_LEADER' as const, recipientName: '合成领卡员', cardCount: '37' };
-    expect(parseBatchForm(team, [], true)).toEqual({ error: '请填写团队或部门。' });
+    expect(parseBatchForm(team, [], true)).toEqual({ field: 'teamName', error: '请填写团队或部门。' });
     expect(parseBatchForm({ ...team, teamName: '合成团队' }, [], true)).toMatchObject({
       input: { headcount: null, cardCount: 37, cardNumbers: [], rooms: [], registerOnly: false },
     });
@@ -31,15 +34,54 @@ describe('房卡登记表单', () => {
     expect(parseBatchForm({ ...form, cardNumbers: '31，32' }, [], false)).toHaveProperty('error');
   });
 
-  it('重号必须指定楼栋，合并输入与已选房间时按房源 ID 去重', () => {
-    const east = { roomId: '1', roomNumber: '101', buildingName: '合成东楼' };
-    const west = { roomId: '2', roomNumber: '101', buildingName: '合成西楼' };
+  const east: LedgerRoom = { roomId: '1', roomNumber: '101', buildingName: '合成东楼', genderPolicy: 'ANY',
+    state: { baseState: 'AVAILABLE', needsVerification: false } };
+  const west: LedgerRoom = { ...east, roomId: '2', buildingName: '合成西楼', genderPolicy: 'FEMALE',
+    state: { baseState: 'NEEDS_CLEANING', needsVerification: false } };
+
+  it('重号必须指定楼栋，重复房间按房源 ID 去重', () => {
     expect(parseRooms('101,999', [east, west])).toMatchObject({
       rooms: [], errors: [expect.stringContaining('合成东楼/101、合成西楼/101'), expect.stringContaining('999')],
     });
-    expect(parseRooms('合成东楼 ／ 101、合成西楼/101\n合成东楼/101', [east, west], ['1'])).toEqual({
+    expect(parseRooms('合成东楼 ／ 101、合成西楼/101\n合成东楼/101', [east, west])).toEqual({
       rooms: [east, west], errors: [],
     });
+  });
+
+  it('输入 102 跨栋提示并保留房态，楼栋可输入部分名称和房号前缀', () => {
+    const rooms = [east, west].map(room => ({ ...room, roomNumber: '102' }));
+    expect(suggestRooms('102', rooms).map(room => room.state.baseState)).toEqual(['AVAILABLE', 'NEEDS_CLEANING']);
+    for (const query of ['东楼', '东楼1', '东楼 ／ 10']) expect(suggestRooms(query, rooms)).toEqual([rooms[0]]);
+    expect(suggestRooms('', rooms)).toEqual([]);
+    expect(replaceRoom('西楼，东楼1、103', 5, rooms[0]!).text).toBe('西楼，合成东楼/102、103');
+  });
+
+  it('未识别、重号和漏选性别都能定位，限定房间自动遵循规则', () => {
+    const select = (text: string) => roomSelection(parseRooms(text, [east, west]), {});
+    expect(select('合成西楼/101，999').issue).toMatchObject({ field: 'rooms', error: expect.stringContaining('999') });
+    expect(select('101').issue?.field).toBe('rooms');
+    expect(select(roomLabel(east)).issue).toEqual({ field: 'gender-1', error: '请选择 合成东楼/101 的入住性别。' });
+    expect(select(roomLabel(west))).toEqual({ rooms: [{ roomId: '2' }] });
+    expect(select('')).toEqual({ rooms: [] });
+    expect(roomSelection(parseRooms(roomLabel(east), [east]), { '1': 'MALE' })).toEqual({ rooms: [{ roomId: '1', gender: 'MALE' }] });
+    expect(parseBatchForm(newBatchForm(false), [], false)).toMatchObject({ field: 'recipientName' });
+  });
+
+  it('收回全部只在有在住房间且北京时间已到期时默认离店', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-20T16:00:00Z'));
+    expect(defaultDeparture('all', '2026-12-20', true)).toBe(true);
+    expect(defaultDeparture('all', '2026-12-21', true)).toBe(true);
+    expect(defaultDeparture('all', '2026-12-22', true)).toBe(false);
+    expect(defaultDeparture('all', '2026-12-21', false)).toBe(false);
+    expect(defaultDeparture('partial', '2026-12-21', true)).toBe(false);
+    expect(defaultDeparture('lock', '2026-12-20', true)).toBe(false);
+  });
+
+  it('冲突带楼栋和房号，旧回执仍能显示原因', () => {
+    expect(roomIssueText({ ...west, message: '待清扫' })).toEqual(['合成西楼/101 · 待清扫']);
+    expect(roomIssueText({ roomNumber: '101', message: '待清扫' })).toEqual(['101 · 待清扫']);
+    expect(roomIssueText({ message: '请核对' })).toEqual(['请核对']);
   });
 
   it('房间标签带楼栋，区分跨栋同号并兼容仅有房号的旧回执', () => {

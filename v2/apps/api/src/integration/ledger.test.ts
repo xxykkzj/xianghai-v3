@@ -411,11 +411,13 @@ it('LED-02 加房检查性别和清扫，失败整批回滚，移除保留原因
   const batch = await create(input());
   const path = '/' + batch.id + '/rooms';
   const rejected = await write({ action: 'add', rooms: [{ ...dirty, gender: 'MALE' }] }, path);
-  expect(rejected.json()).toMatchObject({ code: 'ALLOCATION_GENDER' });
+  const { building_id } = await app.runtime.db.selectFrom('room').select('building_id').where('id', '=', dirty.roomId).executeTakeFirstOrThrow();
+  const location = { roomNumber: syntheticLabel(dirty.roomId), buildingName: syntheticLabel(building_id) };
+  expect(rejected.json()).toMatchObject({ code: 'ALLOCATION_GENDER', details: { issues: expect.arrayContaining([expect.objectContaining(location)]) } });
   const db = app.runtime.db;
   await db.insertInto('task').values({ id: randomUUID(), room_id: dirty.roomId, type: 'CLEANING' }).execute();
   const blocked = await write({ action: 'add', rooms: [free,dirty] }, path);
-  expect(blocked.json()).toMatchObject({ code: 'STAY_CLEANING_REQUIRED', details: { issues: [{roomNumber: syntheticLabel(dirty.roomId)}] } });
+  expect(blocked.json()).toMatchObject({ code: 'STAY_CLEANING_REQUIRED', details: { issues: [location] } });
   const added = await write({ action: 'add', rooms: [free] }, path);
   const link = CardBatchResponseSchema.parse(added.json()).batch.rooms[0]!;
   const request = { action: 'remove', linkId: link.linkId, reason: '合成误录未使用' };
