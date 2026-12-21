@@ -59,7 +59,7 @@ async function createRoom(page: Page, prefix: string, number: string, keyMode: '
   return { roomId: room.id, floorId: floor.id, buildingName: building.name, label: building.name + '/' + number };
 }
 
-testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋搜索，到期收回全部默认离店并刷新历史', async ({ page }) => {
+testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋搜索，到期收回全部默认离店并刷新历史', async ({ page, browser }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 960 });
   await reportLogin(page);
@@ -230,6 +230,65 @@ testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋�
     await expect(originalDetail).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(originalDetail).toBeHidden();
+    await searchHistory.fill('');
+    await expect(historyResults).toHaveCount(0);
+  });
+
+  await test.step('另一桌离店后，按同一领卡人转查全部历史只重读一次', async () => {
+    const repeatName = unique('原词转查');
+    const repeatBatch = await createBatch(page, repeatName, {
+      purpose: 'GUEST', cardCount: 1, expiresOn: today, rooms: [{ roomId: west.roomId, gender: 'MALE' }],
+    });
+    const link = repeatBatch.rooms[0]!;
+    expect(link).toMatchObject({ roomId: west.roomId, canDepart: true, stayId: expect.any(String), stayVersion: expect.any(Number) });
+    const repeatRow = historyResults.locator('[data-history-id]').filter({ hasText: repeatName });
+    const allHistory = historyPanel.getByRole('button', { name: /^全部 /u });
+    const inHouse = repeatRow.getByText('在住', { exact: true });
+    await searchHistory.fill(repeatName);
+    await expect(allHistory).toHaveAttribute('aria-pressed', 'true');
+    await expect(inHouse).toBeVisible();
+
+    const other = await browser.newPage({ baseURL: new URL(page.url()).origin });
+    try {
+      await reportLogin(other);
+      const returned = CardBatchResponseSchema.parse(await reportWrite(other, `${ledgerPath}/${repeatBatch.id}/returns`, {
+        count: repeatBatch.cardCount, expectedReturnedCount: repeatBatch.returnedCount,
+        confirmDeparture: true, departureLinkIds: [link.linkId], expectedStayVersions: { [link.stayId!]: link.stayVersion },
+      }));
+      expect(returned).toMatchObject({ batch: { returnedCount: repeatBatch.cardCount }, departedRooms: [{ roomId: west.roomId }] });
+    } finally {
+      await other.close();
+    }
+    await expect(inHouse).toBeVisible();
+
+    const filtered = page.waitForResponse(response => new URL(response.url()).pathname === '/api/card-batches/search'
+      && response.request().method() === 'POST' && response.request().postDataJSON().q === repeatName);
+    await search.fill(repeatName);
+    await search.press('Enter');
+    const ledgerResult = await filtered;
+    expect(ledgerResult.ok()).toBe(true);
+    expect(ledgerResult.request().postDataJSON()).toMatchObject({ q: repeatName, status: 'in_use' });
+    expect(CardBatchListSchema.parse(await ledgerResult.json()).total).toBe(0);
+
+    const reads: Request[] = [];
+    const recordRead = (request: Request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/people/stay-history/search') reads.push(request);
+    };
+    page.on('request', recordRead);
+    try {
+      await ledger(page).getByRole('button', { name: '到入住历史搜索', exact: true }).click();
+      await expect(repeatRow.getByText('已离店', { exact: true })).toBeVisible();
+      await expect(searchHistory).toHaveValue(repeatName);
+      await expect(allHistory).toHaveAttribute('aria-pressed', 'true');
+      await repeatRow.scrollIntoViewIfNeeded();
+      await shot(page, 'card-history-repeat-search.png');
+      expect(reads).toHaveLength(1);
+      const historyQuery = reads[0]!.postDataJSON();
+      expect(historyQuery).toMatchObject({ q: repeatName, kind: 'all' });
+      expect(historyQuery).not.toHaveProperty('after');
+    } finally {
+      page.off('request', recordRead);
+    }
     await searchHistory.fill('');
     await expect(historyResults).toHaveCount(0);
   });
