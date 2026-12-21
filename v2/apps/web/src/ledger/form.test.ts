@@ -42,16 +42,22 @@ describe('房卡登记表单', () => {
 
   it('重号必须指定楼栋，重复房间按房源 ID 去重', () => {
     expect(parseRooms('101,999', [east, west])).toMatchObject({
-      rooms: [], errors: [expect.stringContaining('合成东楼/101、合成西楼/101'), expect.stringContaining('999')],
+      rooms: [], errors: [{ message: expect.stringContaining('合成东楼/101、合成西楼/101') },
+        { message: expect.stringContaining('999'), unmatched: true }],
     });
     expect(parseRooms('合成东楼 ／ 101、合成西楼/101\n合成东楼/101', [east, west])).toEqual({
       rooms: [east, west], errors: [],
     });
   });
 
-  it('输入 102 跨栋提示并保留房态，选房补逗号、排除已选并按规范化收起下拉', () => {
+  it('LED-02 房号提示优先完全匹配，同等匹配默认选可入住，排除已选房间', () => {
     const rooms = [east, west].map(room => ({ ...room, roomNumber: '102' }));
     expect(suggestRooms('102', rooms).map(room => room.state.baseState)).toEqual(['AVAILABLE', 'NEEDS_CLEANING']);
+    const occupied: LedgerRoom = { ...rooms[1]!, state: { baseState: 'IN_HOUSE', needsVerification: false } };
+    const partial: LedgerRoom = { ...rooms[0]!, roomId: '3', roomNumber: '1020' };
+    expect(roomSuggestions('102', 3, [occupied, partial, rooms[0]!])).toEqual([rooms[0], occupied, partial]);
+    expect(roomSuggestions('10', 2, [occupied, partial])).toEqual([partial, occupied]);
+    expect(roomSuggestions('102', 3, [occupied])).toEqual([occupied]);
     for (const query of ['东楼', '东楼1', '东楼 ／ 10']) expect(suggestRooms(query, rooms)).toEqual([rooms[0]]);
     expect(suggestRooms('', rooms)).toEqual([]);
     expect(normalizeRoomQuery(' 合成 东楼 ／ 102， ')).toBe('合成东楼/102,');
@@ -66,9 +72,13 @@ describe('房卡登记表单', () => {
     expect(parseRooms(' 合成 东楼 ／ 102 ', rooms)).toEqual({ rooms: [rooms[0]], errors: [] });
   });
 
-  it('未识别、重号和漏选性别都能定位，限定房间自动遵循规则', () => {
+  it('LED-02 输入中暂缓未找到房间的提示，重号和漏选性别仍能定位', () => {
     const select = (text: string) => roomSelection(parseRooms(text, [east, west]), {});
     expect(select('合成西楼/101，999').issue).toMatchObject({ field: 'rooms', error: expect.stringContaining('999') });
+    expect(roomSelection(parseRooms('合成西楼/101，999', [east, west]), {}, true)).toEqual({
+      rooms: [{ roomId: '2' }], issue: { field: 'rooms', error: '未找到房间「999」。' }, deferIssue: true,
+    });
+    expect(roomSelection(parseRooms('101', [east, west]), {}, true)).not.toHaveProperty('deferIssue');
     expect(select('101').issue?.field).toBe('rooms');
     expect(select(roomLabel(east)).issue).toEqual({ field: 'gender-1', error: '请选择 合成东楼/101 的入住性别。' });
     expect(select(roomLabel(west))).toEqual({ rooms: [{ roomId: '2' }] });

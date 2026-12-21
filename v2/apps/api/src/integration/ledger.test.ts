@@ -398,7 +398,7 @@ it('LED-02 台账包房在住时拒绝同房另一段在住，即使计划日期
     .toEqual([{ id: stayId, status: 'IN_HOUSE' }]);
 });
 
-it('LED-03 无房团队按到期日、用途、逾期和团队分页，注销与数量独立', async () => {
+it('LED-03 无房团队按到期日、用途、逾期和团队分页，可按批次 ID 精确查看', async () => {
   const teamName = syntheticLabel(randomUUID());
   const data = { ...input(), teamName, expiresOn: '2020-02-29' };
   const first = await create(data);
@@ -408,8 +408,15 @@ it('LED-03 无房团队按到期日、用途、逾期和团队分页，注销与
   expect(await list({ ...query, page: '2' })).toMatchObject({ total: 2, items: [first] });
   expect((await list({ ...query, purpose: 'VISITOR' })).total).toBe(0);
   expect((await list({ q: teamName })).total).toBe(2);
+  expect(await list({ ...query, batchId: first.id.toUpperCase() })).toMatchObject({ total: 1, items: [first] });
+  expect(await list({ ...query, batchId: randomUUID() })).toMatchObject({ total: 0, items: [] });
   const response = await write({ count: 1, expectedReturnedCount: 0, markedDisabledInLock: true }, '/' + first.id + '/returns');
   expect(response.json()).toMatchObject({ batch: { returnedCount: 1, markedDisabledInLock: true, status: 'overdue' } });
+  const returned = await write({ count: 2, expectedReturnedCount: 1 }, '/' + first.id + '/returns');
+  expect(returned.statusCode).toBe(200);
+  expect(await list({ batchId: first.id, status: 'all' })).toMatchObject({
+    total: 1, items: [{ id: first.id, status: 'returned' }],
+  });
 });
 
 it('LED-02 加房检查性别和清扫，失败整批回滚，移除保留原因并释放床位', async () => {

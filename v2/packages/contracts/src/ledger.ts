@@ -76,6 +76,7 @@ export const EditCardBatchRoomsSchema = z.discriminatedUnion('action', [
 ]);
 
 export const CardBatchQuerySchema = z.strictObject({
+  batchId: IdSchema.toLowerCase().optional(),
   q: z.string().trim().max(200).optional(),
   purpose: purpose.optional(),
   expiresFrom: BusinessDateSchema.optional(),

@@ -64,6 +64,7 @@ export async function loadBatch(db: ReservationTransaction, id: string, today: s
 export async function listBatches(db: ReservationTransaction, input: CardBatchQuery) {
   const today = businessDateAt(await stayClock(db));
   let query = batches(db);
+  if (input.batchId) query = query.where('b.id', '=', input.batchId);
   if (input.status === 'returned') query = query.whereRef('b.returned_count', '=', 'b.card_count');
   else if (input.status !== 'all') query = query.whereRef('b.returned_count', '<', 'b.card_count');
   if (input.status === 'overdue') query = query.where('b.expires_on', '<', today);

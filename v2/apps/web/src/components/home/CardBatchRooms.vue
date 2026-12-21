@@ -23,6 +23,7 @@ const input = ref<HTMLInputElement>();
 const listId = useId();
 const cursor = ref(0);
 const expanded = ref(false);
+const editing = ref(false);
 const active = ref(-1);
 const genders = ref<Record<string, 'MALE' | 'FEMALE' | undefined>>({});
 const parsed = computed(() => parseRooms(text.value, available.value));
@@ -45,6 +46,7 @@ function handleDocumentPointerDown(event: PointerEvent) {
   if (!root.value?.contains(event.target as Node | null)) {
     clearBlurTimer();
     expanded.value = false;
+    editing.value = false;
   }
 }
 
@@ -74,12 +76,16 @@ function handleBlur(event: FocusEvent) {
   clearBlurTimer();
   if (related) {
     expanded.value = false;
+    editing.value = false;
     return;
   }
   // 触摸场景下 relatedTarget 常为空，延后收起以免打断刚触发的列表滑动或点击。
   blurTimer = setTimeout(() => {
     blurTimer = undefined;
-    if (!listPointerActive && document.activeElement !== input.value) expanded.value = false;
+    if (!listPointerActive && document.activeElement !== input.value) {
+      expanded.value = false;
+      editing.value = false;
+    }
   }, 150);
 }
 
@@ -121,7 +127,7 @@ async function choose(room: LedgerRoom) {
   expanded.value = false;
   await nextTick();
   refocusing = true;
-  input.value?.focus();
+  input.value?.focus({ preventScroll: true });
   input.value?.setSelectionRange(replacement.cursor, replacement.cursor);
   refocusing = false;
 }
@@ -143,8 +149,7 @@ function navigate(event: KeyboardEvent) {
 }
 
 watch(suggestions, list => {
-  if (!list.length) active.value = -1;
-  else if (active.value < 0 || active.value >= list.length) active.value = 0;
+  active.value = list.length ? 0 : -1;
 }, { immediate: true });
 watch(expanded, open => {
   if (typeof document === 'undefined') return;
@@ -154,10 +159,10 @@ watch(expanded, open => {
 watch(text, () => { if (text.value.trim() && !failure.value) void load(); });
 watch(() => props.allowManualFallback, allowed => { if (!allowed) manualFallback.value = false; });
 watch([text, genders], () => emit('edited'), { deep: true });
-watch([parsed, genders, failure], () => {
+watch([parsed, genders, failure, editing], () => {
   model.value = text.value.trim() && !catalog.value
     ? { rooms: [], issue: { field: 'rooms', error: failure.value ? '房源读取失败，请重读房源或清空房号。' : '正在读取房源…' } }
-    : roomSelection(parsed.value, genders.value);
+    : roomSelection(parsed.value, genders.value, editing.value);
 }, { immediate: true, deep: true });
 onScopeDispose(() => {
   controller?.abort();
@@ -177,7 +182,7 @@ onScopeDispose(() => {
         <input ref="input" name="rooms" v-model="text" placeholder="输入楼栋或房号，多间用逗号分隔，可留空"
           role="combobox" aria-autocomplete="list" :aria-expanded="!!suggestions.length" :aria-controls="listId"
           :aria-activedescendant="suggestions[active] ? listId + '-' + active : undefined"
-          autocomplete="off" :disabled="disabled" @focus="handleFocus" @input="showOptions" @click="showOptions"
+          autocomplete="off" :disabled="disabled" @focus="handleFocus" @input="editing = true; showOptions()" @click="showOptions"
           @keydown="navigate" @blur="handleBlur" />
       </label>
       <ul v-show="suggestions.length" :id="listId" role="listbox" aria-label="匹配的房间"

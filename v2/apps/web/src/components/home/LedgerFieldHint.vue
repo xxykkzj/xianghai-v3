@@ -7,7 +7,7 @@ function locate(event: MouseEvent) {
   const target = form?.elements.namedItem(props.issue.field);
   if (target instanceof HTMLElement) {
     target.scrollIntoView({ block: 'center' });
-    target.focus();
+    target.focus({ preventScroll: true });
   }
 }
 </script>

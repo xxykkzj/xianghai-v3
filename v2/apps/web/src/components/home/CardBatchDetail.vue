@@ -21,9 +21,12 @@ const roomCardsCleared = ref(false);
 const requireClearance = computed(() => remainingCards(props.batch) > 0 || props.roomClearanceRequired);
 const canEditRooms = computed(() => props.canManage && props.batch.source !== 'IMPORT');
 const selection = ref<RoomSelection>({ rooms: [] });
+const revealRoomIssue = ref(false);
 const excluded = computed(() => props.batch.rooms.map(room => room.roomId));
-const roomIssue = computed(() => selection.value.issue ?? (!selection.value.rooms.length
-  ? { field: 'rooms', error: '请填写要添加的房号。' } : undefined));
+const roomIssue = computed(() => {
+  if (selection.value.deferIssue && !revealRoomIssue.value) return undefined;
+  return selection.value.issue ?? (!selection.value.rooms.length ? { field: 'rooms', error: '请填写要添加的房号。' } : undefined);
+});
 const error = ref('');
 
 function start(mode: 'add' | 'remove' | null, room: CardBatch['rooms'][number] | null = null) {
@@ -31,6 +34,7 @@ function start(mode: 'add' | 'remove' | null, room: CardBatch['rooms'][number] |
   reason.value = '';
   manualFallback.value = false;
   roomCardsCleared.value = false;
+  revealRoomIssue.value = false;
   edit.value = mode;
   removal.value = room;
   emit('edited');
@@ -38,6 +42,7 @@ function start(mode: 'add' | 'remove' | null, room: CardBatch['rooms'][number] |
 
 function save(registerOnly = false) {
   if (props.disabled || !canEditRooms.value) return;
+  revealRoomIssue.value = true;
   if (edit.value === 'add' && (roomIssue.value || (!registerOnly && props.allowManualFallback && !manualFallback.value))) return;
   if (edit.value === 'remove' && requireClearance.value && !roomCardsCleared.value) return;
   const result = EditCardBatchRoomsSchema.safeParse(edit.value === 'add'
@@ -93,7 +98,7 @@ function save(registerOnly = false) {
     </div>
     <form v-if="canEditRooms && edit === 'add'" class="ledger-fields" @submit.prevent="save()">
       <CardBatchRooms v-model="selection" v-model:manual-fallback="manualFallback" :allow-manual-fallback="allowManualFallback"
-        :disabled="disabled" :excluded="excluded" @edited="emit('edited')" />
+        :disabled="disabled" :excluded="excluded" @edited="revealRoomIssue = false; emit('edited')" />
       <LedgerFieldHint v-if="roomIssue" :issue="roomIssue" />
       <LedgerFieldHint v-else-if="allowManualFallback && !manualFallback"
         :issue="{ field: 'manualFallback', error: '设备离线且已人工制卡时，请勾选人工补登。' }" />

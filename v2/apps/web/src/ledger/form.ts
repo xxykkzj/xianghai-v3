@@ -11,7 +11,7 @@ export type LedgerRoom = Pick<CardBatch['rooms'][number], 'roomId' | 'roomNumber
   state: Pick<RoomState, 'baseState' | 'needsVerification'>;
 };
 export type FieldIssue = { field: string; error: string };
-export type RoomSelection = { rooms: CreateCardBatch['rooms']; issue?: FieldIssue };
+export type RoomSelection = { rooms: CreateCardBatch['rooms']; issue?: FieldIssue; deferIssue?: true };
 
 export function roomLabel(room: { roomNumber: string; buildingName?: string | undefined }): string {
   return room.buildingName ? room.buildingName + '/' + room.roomNumber : room.roomNumber;
@@ -46,15 +46,19 @@ export function suggestRooms(query: string, catalog: readonly LedgerRoom[], excl
   const compact = (value: string) => value.replace(/[\s／/]/gu, '').toLowerCase();
   const match = compact(query);
   if (!match) return [];
-  const normalized = normalizeRoomQuery(query);
+  const normalized = normalizeRoomQuery(query).toLowerCase();
+  const priority = (room: LedgerRoom) => {
+    const exact = [room.roomNumber, roomLabel(room)].some(value => normalizeRoomQuery(value).toLowerCase() === normalized);
+    return Number(exact) * 2 + Number(room.state.baseState === 'AVAILABLE');
+  };
   return catalog
     .filter(room => !excluded?.has(room.roomId) && compact(roomLabel(room)).includes(match))
-    .sort((a, b) => Number(b.roomNumber === normalized) - Number(a.roomNumber === normalized));
+    .sort((a, b) => priority(b) - priority(a));
 }
 
 export function parseRooms(text: string, catalog: readonly LedgerRoom[]) {
   const rooms = new Map<string, LedgerRoom>();
-  const errors: string[] = [];
+  const errors: { message: string; unmatched?: true }[] = [];
   for (const raw of text.split(separator)) {
     const value = raw.trim().replace(/\s*[／/]\s*/gu, '/');
     const normalized = normalizeRoomQuery(raw);
@@ -62,11 +66,11 @@ export function parseRooms(text: string, catalog: readonly LedgerRoom[]) {
     const qualified = catalog.filter(room => normalizeRoomQuery(roomLabel(room)) === normalized);
     const found = qualified.length ? qualified : catalog.filter(room => normalizeRoomQuery(room.roomNumber) === normalized);
     const room = found[0];
-    if (found.length > 1) errors.push('房号「' + value + '」有重号，请指定楼栋：' + found.map(roomLabel).join('、') + '。');
-    else if (!room) errors.push('未找到房间「' + value + '」。');
+    if (found.length > 1) errors.push({ message: '房号「' + value + '」有重号，请指定楼栋：' + found.map(roomLabel).join('、') + '。' });
+    else if (!room) errors.push({ message: '未找到房间「' + value + '」。', unmatched: true });
     else rooms.set(room.roomId, room);
   }
-  if (rooms.size > 500) errors.push('每批最多登记 500 间房。');
+  if (rooms.size > 500) errors.push({ message: '每批最多登记 500 间房。' });
   return { rooms: [...rooms.values()], errors };
 }
 
@@ -82,12 +86,15 @@ export function roomSuggestions(
   return suggestRooms(query, catalog, selected);
 }
 
-export function roomSelection(parsed: ReturnType<typeof parseRooms>, genders: Record<string, 'MALE' | 'FEMALE' | undefined>): RoomSelection {
+export function roomSelection(
+  parsed: ReturnType<typeof parseRooms>, genders: Record<string, 'MALE' | 'FEMALE' | undefined>, editing = false,
+): RoomSelection {
   const rooms = parsed.rooms.map(({ roomId, genderPolicy }) => {
     const gender = genderPolicy === 'ANY' ? genders[roomId] : undefined;
     return gender ? { roomId, gender } : { roomId };
   });
-  if (parsed.errors[0]) return { rooms, issue: { field: 'rooms', error: parsed.errors[0] } };
+  const error = parsed.errors[0];
+  if (error) return { rooms, issue: { field: 'rooms', error: error.message }, ...(editing && error.unmatched ? { deferIssue: true } : {}) };
   const missing = parsed.rooms.find(room => room.genderPolicy === 'ANY' && !genders[room.roomId]);
   if (missing) return { rooms, issue: { field: 'gender-' + missing.roomId, error: '请选择 ' + roomLabel(missing) + ' 的入住性别。' } };
   return { rooms };
