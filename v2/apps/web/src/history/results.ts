@@ -24,6 +24,12 @@ export function historyTime(value: string | null) {
   return value ? beijing.format(new Date(value)) : '—';
 }
 
+export function historyStart(row: StayHistoryRecord) {
+  if (row.kind !== 'card_only' && row.actualCheckInAt) return { label: '入住', at: row.actualCheckInAt };
+  if (row.batch || row.kind === 'card_only') return { label: '领卡', at: row.batch?.issuedAt ?? null };
+  return { label: '入住', at: null };
+}
+
 const statuses: Partial<Record<NonNullable<StayHistoryRecord['status']>, [StatusToken, string]>> = {
   IN_HOUSE: ['in-house', '在住'],
   CHECKED_OUT: ['available', '已离店'],

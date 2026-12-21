@@ -4,7 +4,7 @@ import {
   DraftResponseSchema, ReservationResponseSchema, StayHistoryResponseSchema, StayOperationResponseSchema,
 } from '@hms/contracts';
 import { reportLogin, reportWrite } from './helpers/reports';
-import { shot } from './helpers/shots';
+import { shot, testWithShots } from './helpers/shots';
 
 async function historyRoom(page: Page, buildingName: string, roomTypeId: string, number: string) {
   const { building } = BuildingResponseSchema.parse(await reportWrite(page, '/buildings', { name: buildingName, keyMode: 'NONE' }));
@@ -148,7 +148,7 @@ const repeatHistory = StayHistoryResponseSchema.parse({
   ],
 });
 
-async function openRepeatHistory(page: Page) {
+testWithShots('LED-05 360px 历史截图与回访日期状态', async ({ page }) => {
   await reportLogin(page);
   await page.setViewportSize({ width: 360, height: 900 });
   await page.route('**/api/people/stay-history/search', route => route.fulfill({ json: repeatHistory }));
@@ -156,10 +156,34 @@ async function openRepeatHistory(page: Page) {
   await page.getByLabel('搜索姓名或楼栋房号').fill(repeatGuest.name);
   const results = page.getByTestId('stay-history-results');
   await expect(results.locator('[data-history-id]')).toHaveCount(3);
-  return results;
-}
-
-test('LED-05 360px 历史截图', { tag: '@shots' }, async ({ page }) => {
-  await openRepeatHistory(page);
   await shot(page, 'stay-history-360.png', true);
+
+  const inHouse = results.locator('[data-history-id="stay:in-house"]');
+  const checkedOut = results.locator('[data-history-id="stay:checked-out"]');
+  const cardOnly = results.locator('[data-history-id="card:only"]');
+
+  await expect(inHouse.getByText('在住', { exact: true })).toBeVisible();
+  await expect(inHouse.getByText(/入住\s+2026.01.08.*00:05/u)).toBeVisible();
+  await expect(inHouse.getByText(/住客 合成回访住客.*138\*{4}0001/u)).toBeVisible();
+  await expect(inHouse.getByText('领卡人 合成代领人', { exact: true })).toBeVisible();
+  await expect(checkedOut.getByText('已离店', { exact: true })).toBeVisible();
+  await expect(checkedOut.getByText(/入住\s+2026.01.03.*00:20/u)).toBeVisible();
+  await expect(checkedOut.getByText(/离店\s+2026.01.06.*00:45/u)).toBeVisible();
+  await expect(cardOnly.getByText('仅领卡', { exact: true })).toBeVisible();
+  await expect(cardOnly.getByText('已收齐', { exact: true })).toBeVisible();
+  await expect(cardOnly.getByText(/领卡\s+2026.01.01.*00:10/u)).toBeVisible();
+  await expect(cardOnly.getByText(/(?:入住|离店)\s+2026/u)).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await expect.poll(() => results.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(inHouse.getByText('在住', { exact: true })).toBeVisible();
+  const roomNumber = inHouse.getByText(repeatRoom.number, { exact: true });
+  await expect(roomNumber).toBeVisible();
+  await expect.poll(() => roomNumber.evaluate(number => {
+    const cell = number.closest('td');
+    if (!cell) return false;
+    const bounds = number.getBoundingClientRect(), roomCell = cell.getBoundingClientRect();
+    return bounds.left >= roomCell.left && bounds.right <= roomCell.right;
+  })).toBe(true);
 });
