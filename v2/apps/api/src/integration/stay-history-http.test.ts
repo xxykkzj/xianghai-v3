@@ -119,10 +119,21 @@ it('LED-05 保留无卡无登记住宿和团队房间，排除更正未使用及
   expect((await search({ roomId: reserved.room })).items).toEqual([]);
 });
 
-it('LED-02 LED-05 同名同房的仅领卡批次和实际入住按明确关联区分', async () => {
+it('LED-02 LED-05 同号房间可按楼栋缩小范围，领卡批次和实际入住按关联区分', async () => {
   const f = await fixture(false, 'ROOM_BLOCK', 'MANUAL');
-  const roomId = await makeRoom(f, '0009');
-  const recipientName = '合成领卡' + randomUUID().slice(0, 8);
+  const suffix = randomUUID().slice(0, 8);
+  const building = '合成东楼' + suffix;
+  const buildingWithSlash = '合成东/楼' + suffix;
+  const sameNumber = await fixture(false, 'ROOM_BLOCK');
+  await handle.db.transaction().execute(async db => {
+    await db.updateTable('building').set({ name: building }).where('id', '=', f.building).execute();
+    await db.updateTable('building').set({ name: buildingWithSlash }).where('id', '=', sameNumber.building).execute();
+    await db.updateTable('room').set({ number: '0102' }).where('id', '=', sameNumber.room).execute();
+  });
+  const roomId = await makeRoom(f, '0102');
+  const prefixRoomId = await makeRoom(f, '01020');
+  const roomIdWithSlash = await makeRoom(f, '01/02');
+  const recipientName = '合成领卡/' + suffix;
   const payload = { recipientName, cardCount: 2, expiresOn: businessDateAt(new Date(Date.now() + 86_400_000)),
     purpose: 'GUEST', rooms: [{ roomId, gender: 'MALE' }], cardNumbers: ['31'] };
   const actualReply = await api.write('/card-batches', payload);
@@ -140,7 +151,24 @@ it('LED-02 LED-05 同名同房的仅领卡批次和实际入住按明确关联�
     expect.objectContaining({ kind: 'card_only', person: null, batch: expect.objectContaining({ id: only.id, needsReview: true }),
       stay: null, reservation: null, actualCheckInAt: null, actualCheckOutAt: null }),
   ]));
+  for (const separator of [' ', '/', '／']) {
+    expect(await search({ q: building + separator + '0102' })).toEqual(result);
+  }
+  const bare = (await search({ q: '0102', mode: 'room' })).rooms.map(room => room.id);
+  expect(bare).toEqual(expect.arrayContaining([roomId, sameNumber.room]));
+  expect(bare).not.toContain(prefixRoomId);
+  expect((await search({ q: building + '/010' })).rooms.map(room => room.id).sort())
+    .toEqual([roomId, prefixRoomId].sort());
+  expect((await search({ q: buildingWithSlash + '/0102' })).rooms).toMatchObject([{ id: sameNumber.room }]);
+  expect((await search({ q: building + '/01/02' })).rooms).toMatchObject([{ id: roomIdWithSlash }]);
+  for (const q of ['/', ' ／ ']) {
+    expect(await search({ q, mode: 'room' })).toMatchObject({ recognized: 'none', rooms: [], items: [] });
+  }
+  expect(await search({ q: '/' })).toMatchObject({ recognized: 'person', rooms: [] });
+  expect(await search({ q: '/', roomId })).toEqual(result);
+
   const filtered = await search({ q: recipientName, kind: 'card_only' });
   expect(filtered.items.map(row => row.batch?.id)).toEqual([only.id]);
   expect(filtered.counts).toEqual(result.counts);
+  expect((await search({ q: recipientName.replace('/', ''), mode: 'person' })).items).toEqual([]);
 });
