@@ -60,14 +60,16 @@
 | T54 | 整批注销绑定已核实房间，补房不能继承旧确认（A5） | M | Astra | 已合并 | [#139](https://github.com/xxykkzj/xianghai-v3/issues/139) → [PR #150](https://github.com/xxykkzj/xianghai-v3/pull/150) |
 | T55 | 审批带入核对并发进度，默认宾客卡（A6、F8） | M | Astra | 已合并 | [#140](https://github.com/xxykkzj/xianghai-v3/issues/140) → [PR #152](https://github.com/xxykkzj/xianghai-v3/pull/152) |
 | T56 | 回执分清未占房、已离店、交清扫（A7、F11） | M | Sol | 已合并 | [#141](https://github.com/xxykkzj/xianghai-v3/issues/141) → [PR #153](https://github.com/xxykkzj/xianghai-v3/pull/153) |
-| T57 | 审批、历史、台账按批次直达查看（A8、F9、F12） | M | Sol | 审查中 | [#142](https://github.com/xxykkzj/xianghai-v3/issues/142) → [PR #157](https://github.com/xxykkzj/xianghai-v3/pull/157) |
+| T57 | 审批、历史、台账按批次直达查看（A8、F9、F12） | M | Sol | 已合并 | [#142](https://github.com/xxykkzj/xianghai-v3/issues/142) → [PR #157](https://github.com/xxykkzj/xianghai-v3/pull/157) |
 | T58 | 量登记时房源加载，减少逐层请求（A9） | M | Astra | 已合并 | [#143](https://github.com/xxykkzj/xianghai-v3/issues/143) → [PR #151](https://github.com/xxykkzj/xianghai-v3/pull/151) |
 | T59 | 手机历史显示日期状态，长楼名也能看清房号（F10） | S | Sol | 已合并 | [#144](https://github.com/xxykkzj/xianghai-v3/issues/144) → [PR #147](https://github.com/xxykkzj/xianghai-v3/pull/147) |
 | T60 | 加房保留精确房号校验，重复输入回车不提交（R09-1、2） | S | Sol | 已合并 | [#154](https://github.com/xxykkzj/xianghai-v3/issues/154) → [PR #158](https://github.com/xxykkzj/xianghai-v3/pull/158) |
 | T61 | 360px 末笔领卡时间与底栏位置检查（R09-4） | S | Sol | 已合并 | [#155](https://github.com/xxykkzj/xianghai-v3/issues/155) → [PR #156](https://github.com/xxykkzj/xianghai-v3/pull/156) |
-| T62 | 房间变化后重选收卡范围，未交卡可单办离店（R10） | M | Astra | 审查中 | [#160](https://github.com/xxykkzj/xianghai-v3/issues/160) → [PR #161](https://github.com/xxykkzj/xianghai-v3/pull/161) |
-| T63 | 另一桌先收卡后重选范围，不误退房（R11-1） | S | Sol | 审查中 | [#163](https://github.com/xxykkzj/xianghai-v3/issues/163) → [PR #165](https://github.com/xxykkzj/xianghai-v3/pull/165) |
-| T64 | 台账带词搜索不把姓名放进请求网址（R11-2） | M | Astra | 审查中 | [#164](https://github.com/xxykkzj/xianghai-v3/issues/164) → [PR #166](https://github.com/xxykkzj/xianghai-v3/pull/166) |
+| T62 | 房间变化后重选收卡范围，未交卡可单办离店（R10） | M | Astra | 已合并 | [#160](https://github.com/xxykkzj/xianghai-v3/issues/160) → [PR #161](https://github.com/xxykkzj/xianghai-v3/pull/161) |
+| T63 | 另一桌先收卡后重选范围，不误退房（R11-1） | S | Sol | 已合并 | [#163](https://github.com/xxykkzj/xianghai-v3/issues/163) → [PR #165](https://github.com/xxykkzj/xianghai-v3/pull/165) |
+| T64 | 台账带词搜索不把姓名放进请求网址（R11-2） | M | Astra | 已合并 | [#164](https://github.com/xxykkzj/xianghai-v3/issues/164) → [PR #166](https://github.com/xxykkzj/xianghai-v3/pull/166) |
+| T65 | 台账再次转查同名住客时刷新首页历史（R12-1） | S | Sol | 已合并 | [#168](https://github.com/xxykkzj/xianghai-v3/issues/168) → [PR #171](https://github.com/xxykkzj/xianghai-v3/pull/171) |
+| T66 | 修正零张离店的接口说明（R12-2） | S | Sol | 已合并 | [#169](https://github.com/xxykkzj/xianghai-v3/issues/169) → [PR #170](https://github.com/xxykkzj/xianghai-v3/pull/170) |
 | O1 | 必达真机验收：清单见 Issue；测试服务器已部署（香港轻量 2C2G，自有子域名 HTTPS，钉钉登录和审批 Stream 已接通），网页部分主管在验，门锁部分等主人回国现场 | — | 主人 | 进行中 | [#36](https://github.com/xxykkzj/xianghai-v3/issues/36) |
 
 不做或后置：设备楼栋批次离店随退房下发门锁注销（R02-3，等 O1 随 LED-06）；整房退房结果未知的人工解除（等 O1）；桌位预选（等 O1）；散客快捷入口的待清扫检查（入口冻结，LED-02 走正常入住检查）；报表和个人资料导出只冻结不删。
@@ -76,6 +78,7 @@
 
 新的在上，最多 15 行，旧的删掉（git 历史可查）。格式：`日期 · 谁 → 谁：事`。
 
+- 2026-12-22 · Codex → 全体：R12 复审 #162、#167、#157、#161、#165、#166，确认前两轮四项均已落地。T65 同词转查重读一次，T66 修正接口说明。T49–T66 已合并。对照合成截图见 #171。必达真机和现场两桌联验仍见 #36，未发布。
 - 2026-12-22 · Codex → 全体：R11 复审 #159、#153、#151、#152、#158，兼看 #157、#161。两项均收。T63 让收卡数量变化和房间变化共用重选。T64 将台账搜索词移到请求正文，旧 GET 只留兼容。
 - 2026-12-22 · Codex → 全体：R10 复审 #137、#146、#149、#150、#156。两项都收进 T62。另一桌加房后重选范围。已在必达注销但没交回卡的住客可单独离店，保留未收张数。
 - 2026-12-22 · Codex → 全体：R09 复审 #136、#138、#145、#148、#147，另核 #137。4 条全收。加房误选及重复回车归 T60，核对代领身份和原样房号归 T57，手机末行截图归 T61。
@@ -90,4 +93,3 @@
 - 2026-12-21 · 主管 → 全体：R04 阶段审查（Astra，#51 #57 #55 #58 #62 #61）9 条全部接受：T28–T31 和 #65，原文见 #66。
 - 2026-12-21 · 主人 → 全体：不要一个 PR 跑一轮全量 CI，主人电脑上不开浏览器。改为 T26 规则（AGENTS.md 测试条）：主管只给迁移、写入路径、门锁设备、整页流程的 PR 加 ci:full。
 - 2026-12-20 · 主管 → 全体：R03 阶段审查（Astra，9 个 PR）10 条：接受 9 条拆为 T24、T25，1 条由 T23 覆盖；原文见本 PR 第一个提交。
-- 2026-12-20 · 主管 → 全体：R02 阶段审查（Astra，#14 #27 #30 #29 #39）9 条：接受 7 条拆为 T22、T23 并补 T18，后置 1 条，1 条由 T02 覆盖；原文见本 PR 第一个提交。
