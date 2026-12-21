@@ -56,30 +56,39 @@ describe('房卡登记表单', () => {
     expect(suggestRooms('102', rooms).map(room => room.state.baseState)).toEqual(['AVAILABLE', 'NEEDS_CLEANING']);
     const occupied: LedgerRoom = { ...rooms[1]!, state: { baseState: 'IN_HOUSE', needsVerification: false } };
     const partial: LedgerRoom = { ...rooms[0]!, roomId: '3', roomNumber: '1020' };
-    expect(roomSuggestions('102', 3, [occupied, partial, rooms[0]!])).toEqual([rooms[0], occupied, partial]);
-    expect(roomSuggestions('10', 2, [occupied, partial])).toEqual([partial, occupied]);
-    expect(roomSuggestions('102', 3, [occupied])).toEqual([occupied]);
+    expect(roomSuggestions('102', 3, [occupied, partial, rooms[0]!]).rooms).toEqual([rooms[0], occupied, partial]);
+    expect(roomSuggestions('10', 2, [occupied, partial]).rooms).toEqual([partial, occupied]);
+    expect(roomSuggestions('102', 3, [occupied]).rooms).toEqual([occupied]);
     const occupiedEast: LedgerRoom = { ...rooms[0]!, state: occupied.state };
     const catalog = [partial, occupiedEast, rooms[1]!];
     for (const query of ['合成东楼102', ' 合成 东楼　102 ', '合成东楼 / 102', '合成东楼 ／ 102']) {
       expect(suggestRooms(query, catalog)[0]).toBe(occupiedEast);
       expect(parseRooms(query, catalog)).toEqual({ rooms: [occupiedEast], errors: [] });
     }
-    expect(roomSuggestions('合成东楼102', 7, catalog)[0]).toBe(occupiedEast);
+    expect(roomSuggestions('合成东楼102', 7, catalog).rooms[0]).toBe(occupiedEast);
     const alreadySelected = '合成东楼/102，合成东楼102';
-    expect(roomSuggestions(alreadySelected, alreadySelected.length, catalog)).toEqual([]);
-    expect(roomSuggestions('合成东楼/102，102', 12, catalog)[0]).toBe(rooms[1]);
+    expect(roomSuggestions(alreadySelected, alreadySelected.length, catalog)).toEqual({ rooms: [], duplicate: occupiedEast });
+    const repeatedLabel = '合成东楼/102，合成东楼/102';
+    expect(roomSuggestions(repeatedLabel, repeatedLabel.length, catalog)).toEqual({ rooms: [], duplicate: occupiedEast });
+    expect(roomSuggestions('合成东楼/102，102', 12, catalog).rooms[0]).toBe(rooms[1]);
+    const excluded = new Set([occupiedEast.roomId]);
+    expect(roomSuggestions('合成东楼102', 7, catalog, excluded)).toEqual({ rooms: [], duplicate: occupiedEast });
+    expect(roomSuggestions('102', 3, catalog, excluded).rooms[0]).toBe(rooms[1]);
+    expect(roomSuggestions('合成东楼1020', 8, catalog, excluded).rooms[0]).toBe(partial);
+    expect(parseRooms('合成东楼102，102', catalog, excluded)).toEqual({
+      rooms: [rooms[1]], errors: [{ message: '本批已有房间「合成东楼102」。' }],
+    });
     for (const query of ['东楼', '东楼1', '东楼 ／ 10']) expect(suggestRooms(query, rooms)).toEqual([rooms[0]]);
     expect(suggestRooms('', rooms)).toEqual([]);
     expect(normalizeRoomQuery(' 合成 东楼 ／ 102， ')).toBe('合成东楼/102,');
     expect(replaceRoom('102', 3, rooms[0]!)).toEqual({ text: '合成东楼/102，', cursor: 9 });
     expect(replaceRoom('合成东楼/102，102', 12, rooms[1]!)).toEqual({ text: '合成东楼/102，合成西楼/102，', cursor: 18 });
     expect(replaceRoom('西楼，东楼1、103', 5, rooms[0]!)).toEqual({ text: '西楼，合成东楼/102、103', cursor: 11 });
-    expect(roomSuggestions('102', 3, rooms)).toEqual(rooms);
-    expect(roomSuggestions('合成东楼/102，102', 12, rooms)).toEqual([rooms[1]]);
-    expect(roomSuggestions('合成东楼/102，', 9, rooms)).toEqual([]);
-    expect(roomSuggestions(' 合成东楼 ／ 102 ', 12, rooms)).toEqual([]);
-    expect(roomSuggestions('合成东楼/102', 8, rooms)).toEqual([]);
+    expect(roomSuggestions('102', 3, rooms).rooms).toEqual(rooms);
+    expect(roomSuggestions('合成东楼/102，102', 12, rooms).rooms).toEqual([rooms[1]]);
+    expect(roomSuggestions('合成东楼/102，', 9, rooms)).toEqual({ rooms: [] });
+    expect(roomSuggestions(' 合成东楼 ／ 102 ', 12, rooms)).toEqual({ rooms: [] });
+    expect(roomSuggestions('合成东楼/102', 8, rooms)).toEqual({ rooms: [] });
     expect(parseRooms(' 合成 东楼 ／ 102 ', rooms)).toEqual({ rooms: [rooms[0]], errors: [] });
   });
 
