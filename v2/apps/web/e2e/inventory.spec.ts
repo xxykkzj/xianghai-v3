@@ -593,7 +593,7 @@ testWithShots('INV-05 LED-03 LED-04 HK-03 电脑平面图、按批次收卡、�
   await collect.locator('.el-drawer__close-btn').click();
   await expect(collect).toBeHidden();
   await expect(page).not.toHaveURL(/batch=/);
-  await expect(ledger.getByLabel('状态', { exact: true })).toHaveValue('in_use');
+  await expect(ledger.locator('#ledger-status-filter select')).toHaveValue('in_use');
   await expect(ledger.getByTestId('ledger-batch-' + other.id)).toBeVisible();
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/tasks');
