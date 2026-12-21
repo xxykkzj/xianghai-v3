@@ -247,7 +247,9 @@ onBeforeUnmount(() => {
             ><section class="inventory-panel">
                 <h2 class="approval-reference">{{ approval.instanceReference }}</h2>
                 <p>
-                    {{ approvalStates[approval.processingState] }}<span v-if="approval.needsAttention"> · 待处理</span> · 来源
+                    {{ approvalStates[approval.processingState] }}<span v-if="approval.needsAttention">
+                        · {{ approval.progress?.registered === null ? '人数待核对' : '待处理' }}</span
+                    > · 来源
                     {{
                         approval.source.state === 'REVOKED'
                             ? '已撤销'
