@@ -14,7 +14,7 @@ const manualFallback = defineModel<boolean>('manualFallback', { required: true }
 const emit = defineEmits<{ edited: [] }>();
 const session = useSession();
 const catalog = shallowRef<LedgerRoom[] | null>(null);
-const available = computed(() => (catalog.value ?? []).filter(room => !props.excluded?.includes(room.roomId)));
+const excluded = computed(() => new Set(props.excluded));
 const failure = shallowRef<RequestFailure | null>(null);
 const loading = ref(false);
 const loadingMessage = '正在读取房源，请等加载完成后再选房。';
@@ -27,10 +27,14 @@ const expanded = ref(false);
 const editing = ref(false);
 const active = ref(-1);
 const genders = ref<Record<string, 'MALE' | 'FEMALE' | undefined>>({});
-const parsed = computed(() => parseRooms(text.value, available.value));
-const suggestions = computed(() => {
-  if (!expanded.value || props.disabled) return [];
-  return roomSuggestions(text.value, cursor.value, available.value, parsed.value);
+const parsed = computed(() => parseRooms(text.value, catalog.value ?? [], excluded.value));
+const choices = computed(() => roomSuggestions(text.value, cursor.value, catalog.value ?? [], excluded.value, parsed.value));
+const suggestions = computed(() => expanded.value && !props.disabled ? choices.value.rooms : []);
+const duplicateNotice = computed(() => {
+  const room = expanded.value ? choices.value.duplicate : undefined;
+  if (!room) return '';
+  return excluded.value.has(room.roomId) ? '本批已登记 ' + roomLabel(room) + '。'
+    : '已选 ' + roomLabel(room) + '，可继续输入其他房间。';
 });
 let controller: AbortController | undefined;
 let blurTimer: ReturnType<typeof setTimeout> | undefined;
@@ -135,10 +139,18 @@ async function choose(room: LedgerRoom) {
 
 function navigate(event: KeyboardEvent) {
   if (event.isComposing) return;
-  if (event.key === 'Enter' && loading.value) {
-    event.preventDefault();
-    event.stopPropagation();
-    return;
+  if (event.key === 'Enter') {
+    const position = input.value?.selectionStart ?? text.value.length;
+    if (position !== cursor.value) {
+      cursor.value = position;
+      active.value = suggestions.value.length ? 0 : -1;
+    }
+    if (loading.value || choices.value.duplicate) {
+      expanded.value = true;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
   }
   if (!suggestions.value.length) return;
   const room = suggestions.value[active.value];
@@ -204,6 +216,7 @@ onScopeDispose(() => {
     <OutcomeNotice v-if="failure" :failure="failure" />
     <div v-if="failure"><el-button :disabled="disabled" @click="load">重读房源</el-button></div>
     <p v-if="loading" role="status">{{ loadingMessage }}</p>
+    <p v-else-if="duplicateNotice" role="status">{{ duplicateNotice }}</p>
     <template v-if="allowManualFallback">
       <p class="verification-note">设备模式楼栋请走设备制卡。设备离线且已在必达人工制卡时，可在此补登。</p>
       <label class="checkbox-label">
