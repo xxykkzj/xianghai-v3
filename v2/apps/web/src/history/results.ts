@@ -7,8 +7,9 @@ export function historyRoom(room: StayHistoryRecord['room']) {
 }
 
 export function historyName(row: StayHistoryRecord) {
-  if (row.kind === 'stay' && row.batch) return row.batch.recipientName;
-  return row.person?.name ?? (row.kind === 'card_only' ? row.batch?.recipientName : null) ?? '未登记';
+  if (row.kind === 'card_only') return row.batch ? `领卡人 ${row.batch.recipientName}` : '领卡人未登记';
+  if (row.person) return `住客 ${row.person.name}`;
+  return row.batch ? `领卡人 ${row.batch.recipientName}，住客未登记` : '住客未登记';
 }
 
 export function historyPhone(phone: string | null) {
