@@ -7,12 +7,16 @@ import CardBatchRooms from './CardBatchRooms.vue';
 
 const props = defineProps<{ approval: ApprovalDetail | null; team: boolean; disabled: boolean; canRegisterOnly: boolean; allowManualFallback: boolean }>();
 const emit = defineEmits<{ save: [input: CreateCardBatch]; edited: [] }>();
-const fields = reactive(newBatchForm(props.team));
+const fields = reactive(newBatchForm(props.team, !!props.approval));
+const progress = props.approval?.progress;
+const expectedApprovalProgress = props.approval?.batches && progress ? {
+  version: props.approval.version, total: progress.total, registered: progress.registered, batchCount: props.approval.batches.length,
+} : undefined;
 const initial = props.approval?.registration;
 const arrivalOn = ref(initial?.arrivalOn ?? '');
 const departureOn = ref(initial?.departureOn ?? '');
 if (props.approval) {
-  const remaining = props.approval.progress?.remaining ?? 0;
+  const remaining = progress?.remaining ?? 0;
   fields.recipientName = initial?.recipientName ?? '';
   fields.teamName = initial?.teamName ?? '';
   fields.headcount = remaining > 0 ? String(remaining) : '';
@@ -54,7 +58,7 @@ function submit(registerOnly = false) {
     return;
   }
   emit('save', {
-    ...result.input, ...(props.approval ? { approvalInboxId: props.approval.id } : {}),
+    ...result.input, ...(props.approval ? { approvalInboxId: props.approval.id, expectedApprovalProgress } : {}),
     ...(arrivalOn.value ? { arrivalOn: arrivalOn.value } : {}),
     ...(departureOn.value ? { departureOn: departureOn.value } : {}),
   });
@@ -65,6 +69,8 @@ function submit(registerOnly = false) {
   <form class="ledger-fields" novalidate @input="emit('edited')" @submit.prevent="submit()">
     <template v-if="approval">
       <p>审批编号：{{ approval.instanceReference }}</p>
+      <p v-if="progress && progress.remaining !== null">带入时已登记 {{ progress.registered }} 人 / 共 {{ progress.total }} 人，剩余 {{ progress.remaining }} 人</p>
+      <p v-else>带入时人数待核对，可留空登记。</p>
       <div class="ledger-field-pair">
         <label>到达日期<input name="arrivalOn" v-model="arrivalOn" type="date" :disabled="disabled" /></label>
         <label>离开日期<input name="departureOn" v-model="departureOn" type="date" :disabled="disabled" /></label>

@@ -4,6 +4,8 @@ import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { CardBatchListSchema, CardBatchResponseSchema, ApprovalResponseSchema, ApprovalsResponseSchema, ApprovalCorrectionResponseSchema, ApprovalOperationReceiptSchema, ApprovalBackfillResponseSchema, ReservationResponseSchema, ReservationsResponseSchema } from '@hms/contracts';
 import type { ProviderApprovalEvent, ProviderApprovalForm, ApprovalProvider } from '@hms/contracts/server';
+import { businessDateAt } from '@hms/domain';
+import { syntheticLabel } from '../../../../test/fixtures/synthetic-label.js';
 import { syntheticApprovalForm, syntheticApprovalMapping } from '../../../../packages/domain/test/helpers/approval-form.js';
 import { createDevelopmentApplication } from '../dev-application.js';
 import { acceptApprovalEvent, processApprovalInbox } from '../approval-processing.js';
@@ -32,6 +34,10 @@ function write(url:string,payload:object,who=front,method:'POST'|'PUT'='POST',ke
 async function fixture(invalid=true){const {form}=syntheticApprovalForm([{name:'合成审批甲',document:'',gender:'男',phone:''},{name:'合成审批乙',document:'',gender:invalid?'':'女',phone:''}]);form.instanceId=randomUUID();forms.set(form.instanceId,form);const event:ProviderApprovalEvent={scopeId,eventId:randomUUID(),messageId:randomUUID(),instanceId:form.instanceId,templateId:form.templateId,action:'AGREE',occurredAt:new Date().toISOString(),raw:{synthetic:true}};const accepted=await acceptApprovalEvent(app.runtime,event);await processApprovalInbox(app.runtime,accepted.inboxId);const r=await read('/approvals/'+accepted.inboxId);expect(r.statusCode,r.body).toBe(200);return{event,form,approval:ApprovalResponseSchema.parse(r.json()).approval};}
 async function draft(inbox:Awaited<ReturnType<typeof fixture>>['approval']){const r=await write(`/approvals/${inbox.id}/correction-drafts`,{draftId:randomUUID(),expectedInboxVersion:inbox.version});expect(r.statusCode,r.body).toBe(201);return ApprovalCorrectionResponseSchema.parse(r.json());}
 function fixedPayload(d:Awaited<ReturnType<typeof draft>>){return{...d.draft.payload,rows:d.draft.payload.rows.map((row,i)=>({rowId:row.rowId,name:row.name,gender:i?'FEMALE':'MALE',phone:row.phone,document:{action:'KEEP'}}))};}
+function seenProgress(approval:Awaited<ReturnType<typeof fixture>>['approval']){
+ const {total,registered}=approval.progress!;
+ return {expectedApprovalProgress:{version:approval.version,total,registered,batchCount:approval.batches!.length}};
+}
 async function attachLegacyReservation(inboxId:string){
  const id=randomUUID(),reference='SYNTH-LEGACY-'+id;
  await app.runtime.db.insertInto('reservation').values({id,reference,source:'DINGTALK',mode:'PERSON',during:'[2026-10-03,2026-10-05)',created_by:null}).execute();
@@ -112,6 +118,31 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   expect(receipt.json()).toMatchObject({body:{approval:{allowedActions:['RETRY_FETCH']}}});
   expect((await app.runtime.db.selectFrom('idempotency').select('response').where('key','=',key).executeTakeFirstOrThrow()).response).toEqual(response);
  });
+ it('LED-08 两桌从同一审批带入剩余两人，分选不同房也只有一桌能按旧进度登记',async()=>{
+  const {approval}=await fixture(false);
+  const building=randomUUID(),floor=randomUUID(),type=randomUUID(),rooms=[randomUUID(),randomUUID()];
+  await app.runtime.db.transaction().execute(async db=>{
+   await db.insertInto('building').values({id:building,name:syntheticLabel(building),key_mode:'MANUAL'}).execute();
+   await db.insertInto('floor').values({id:floor,building_id:building,name:syntheticLabel(floor)}).execute();
+   await db.insertInto('room_type').values({id:type,name:syntheticLabel(type),default_bed_count:2,gender_policy:'MALE'}).execute();
+   for(const roomId of rooms){
+    await db.insertInto('room').values({id:roomId,building_id:building,floor_id:floor,room_type_id:type,number:syntheticLabel(roomId),kind:'GUEST'}).execute();
+    await db.insertInto('bed').values(['甲','乙'].map(label=>({id:randomUUID(),room_id:roomId,label}))).execute();
+   }
+  });
+  const input={recipientName:'合成并发登记',approvalInboxId:approval.id,...seenProgress(approval),headcount:2,
+   cardCount:1,purpose:'GUEST',expiresOn:businessDateAt(new Date(Date.now()+86400000))};
+  const replies=await Promise.all(rooms.map((roomId,i)=>write('/card-batches',{...input,rooms:[{roomId,gender:'MALE'}]},i?admin:front)));
+  expect(replies.map(reply=>reply.statusCode).sort()).toEqual([201,409]);
+  expect(replies.find(reply=>reply.statusCode===409)!.json()).toMatchObject({
+   code:'APPROVAL_PROGRESS_STALE',message:expect.stringContaining('刷新'),
+   details:{fields:[{message:expect.stringContaining('已办 2 人 / 共 2 人')}]},
+  });
+  const current=ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval;
+  expect(current.progress).toEqual({registered:2,total:2,remaining:0});
+  expect(current.batches).toHaveLength(1);
+  expect(await app.runtime.db.selectFrom('room_stay').select('id').where('room_id','in',rooms).execute()).toHaveLength(1);
+ });
  it('LED-08 registers multiple batches against one approval and flags outstanding cards on revocation',async()=>{
   const {approval,event}=await fixture(false);
   const detail=async()=>ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval;
@@ -126,12 +157,14 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   const recipientName='合成带入'+randomUUID().slice(0,8);
   const input={recipientName,approvalInboxId:approval.id,headcount:1,cardCount:2,purpose:'VISITOR',
    arrivalOn:'2099-11-01',departureOn:'2099-11-03',expiresOn:'2099-11-02',teamName:'合成团队',remarks:'前台已修改'};
-  expect((await write('/card-batches',input,cleaner)).statusCode).toBe(403);
-  const key=randomUUID(),first=await write('/card-batches',input,front,'POST',key);
+  const initial={...input,...seenProgress(approval)};
+  expect((await write('/card-batches',initial,cleaner)).statusCode).toBe(403);
+  expect((await write('/card-batches',input)).json()).toMatchObject({code:'APPROVAL_PROGRESS_STALE'});
+  const key=randomUUID(),first=await write('/card-batches',initial,front,'POST',key);
   expect(first.statusCode,first.body).toBe(201);
   const batch=CardBatchResponseSchema.parse(first.json()).batch;
   expect(batch).toMatchObject({...input,approvalRevoked:false});
-  expect((await write('/card-batches',input,front,'POST',key)).json()).toEqual(first.json());
+  expect((await write('/card-batches',initial,front,'POST',key)).json()).toEqual(first.json());
   expect((await detail()).progress).toEqual({registered:1,total:2,remaining:1});
   expect((await detail()).needsAttention).toBe(true);
   expect(await counts()).toEqual({effective_total:2,registered_count:1});
@@ -145,17 +178,17 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   const audit=await app.runtime.db.selectFrom('audit_event').select('before_after').where('entity_id','=',batch.id).executeTakeFirstOrThrow();
   expect(audit.before_after).toMatchObject({after:{approvalInboxId:approval.id}});
   expect((await write('/card-batches/'+batch.id+'/returns',{count:2,expectedReturnedCount:0})).statusCode).toBe(200);
-  expect((await write('/card-batches',input)).statusCode).toBe(201);
+  expect((await write('/card-batches',{...input,...seenProgress(await detail())})).statusCode).toBe(201);
   const complete=await detail();
   expect(complete.progress).toEqual({registered:2,total:2,remaining:0});
   expect(complete.needsAttention).toBe(false);
   expect(complete.batches).toHaveLength(2);
   expect(complete.allowedActions).toContain('REGISTER');
-  expect((await write('/card-batches',input)).statusCode).toBe(201);
+  expect((await write('/card-batches',{...input,...seenProgress(complete)})).statusCode).toBe(201);
   expect((await detail()).progress).toEqual({registered:3,total:2,remaining:0});
   await acceptApprovalEvent(app.runtime,{...event,eventId:randomUUID(),action:'REVOKE'});
   expect((await detail()).allowedActions).not.toContain('REGISTER');
-  expect((await write('/card-batches',input)).statusCode).toBe(409);
+  expect((await write('/card-batches',initial)).json()).toMatchObject({code:'APPROVAL_REVOKED'});
   const ledger=CardBatchListSchema.parse((await read('/card-batches?status=all&q='+encodeURIComponent(recipientName))).json());
   expect(ledger.items).toHaveLength(3);
   for(const item of ledger.items)expect(item).toMatchObject({approvalInboxId:approval.id,approvalRevoked:item.id!==batch.id,returnedCount:item.id===batch.id?2:0});
@@ -164,7 +197,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   const {form,approval}=await fixture(false);
   const reservation=await attachLegacyReservation(approval.id);
   const recipientName='合成补拉'+randomUUID().slice(0,8);
-  const registered=await write('/card-batches',{recipientName,approvalInboxId:approval.id,headcount:1,cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'});
+  const registered=await write('/card-batches',{...seenProgress(approval),recipientName,approvalInboxId:approval.id,headcount:1,cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'});
   expect(registered.statusCode,registered.body).toBe(201);
   const batch=CardBatchResponseSchema.parse(registered.json()).batch;
   expect(batch.approvalRevoked).toBe(false);
@@ -222,7 +255,10 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
    expect(detail.progress).toEqual({total:1,registered:0,remaining:1});
    expect(page.approvals.find(row=>row.id===id)?.progress).toEqual(detail.progress);
   }
-  const registered=await write('/card-batches',{recipientName:'合成修正名单',approvalInboxId:approval.id,headcount:1,cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'});
+  const input={recipientName:'合成修正名单',approvalInboxId:approval.id,headcount:1,cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'};
+  expect((await write('/card-batches',{...input,...seenProgress(approval)})).json()).toMatchObject({code:'APPROVAL_PROGRESS_STALE'});
+  const corrected=ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval;
+  const registered=await write('/card-batches',{...input,...seenProgress(corrected)});
   expect(registered.statusCode,registered.body).toBe(201);
   expect(ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval).toMatchObject({
    progress:{total:1,registered:1,remaining:0},needsAttention:false,
@@ -253,7 +289,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   expect(pending.approvals.some(row=>row.id===approval.id)).toBe(false);
   expect((await page('needsAttention=false&limit=100')).approvals.find(row=>row.id===approval.id))
    .toMatchObject({closedAt:closed.closedAt,needsAttention:false});
-  expect((await write('/card-batches',{recipientName:'合成结单',approvalInboxId:approval.id,headcount:1,
+  expect((await write('/card-batches',{...seenProgress(approval),recipientName:'合成结单',approvalInboxId:approval.id,headcount:1,
    cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'})).statusCode).toBe(409);
   const reopened=await write(url,{closed:false,expectedVersion:closed.version});
   expect(ApprovalResponseSchema.parse(reopened.json()).approval).toMatchObject({
@@ -276,7 +312,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   const {approval}=await fixture(false);
   expect(approval.issues).toEqual([]);
   const input={recipientName:'合成分批登记',approvalInboxId:approval.id,cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'};
-  const known=await write('/card-batches',{...input,headcount:2});
+  const known=await write('/card-batches',{...input,...seenProgress(approval),headcount:2});
   expect(known.statusCode,known.body).toBe(201);
   const pendingPage=async(limit:number)=>{
    const response=await read('/approvals?needsAttention=true&limit='+limit);
@@ -293,13 +329,16 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   };
   await expectPending(false);
 
-  const unknown=await write('/card-batches',input);
+  const detail=async()=>ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval;
+  const unknown=await write('/card-batches',{...input,...seenProgress(await detail())});
   expect(unknown.statusCode,unknown.body).toBe(201);
   const {batch}=CardBatchResponseSchema.parse(unknown.json());
   expect(batch.headcount).toBeNull();
-  const detail=async()=>ApprovalResponseSchema.parse((await read('/approvals/'+approval.id)).json()).approval;
   const unclosed=await detail(),progress={total:2,registered:null,remaining:null};
   expect(unclosed).toMatchObject({closedAt:null,needsAttention:true,progress});
+  const continued={...input,...seenProgress(unclosed),headcount:1};
+  expect((await write('/card-batches',continued)).statusCode).toBe(201);
+  expect((await write('/card-batches',continued,admin)).json()).toMatchObject({code:'APPROVAL_PROGRESS_STALE'});
   await expectPending(true);
 
   const url='/approvals/'+approval.id+'/closure';
@@ -315,7 +354,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
   await expectPending(true);
 
   await app.runtime.db.updateTable('card_batch').set({headcount:1}).where('id','=',batch.id).execute();
-  expect(await detail()).toMatchObject({closedAt:null,needsAttention:false,progress:{total:2,registered:3,remaining:0}});
+  expect(await detail()).toMatchObject({closedAt:null,needsAttention:false,progress:{total:2,registered:4,remaining:0}});
   await expectPending(false);
  });
  it('LED-08 一条坏修订不阻断其他回填，列表、计数和首页提醒均不解密',async()=>{
@@ -350,7 +389,7 @@ describe('APR-03 APR-04 APR-07 approvals actual HTTP',()=>{
  it('LED-08 pending and non-pending pages agree with registration progress and parsing issues',async()=>{
   const pending=await fixture(false),complete=await fixture(false),problem=await fixture(),revoked=await fixture(false),waiting=await fixture(false);
   for(const {approval} of [complete,problem]){
-   const registered=await write('/card-batches',{recipientName:'合成筛选',approvalInboxId:approval.id,headcount:2,cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'});
+   const registered=await write('/card-batches',{...seenProgress(approval),recipientName:'合成筛选',approvalInboxId:approval.id,headcount:2,cardCount:1,purpose:'VISITOR',expiresOn:'2099-11-02'});
    expect(registered.statusCode,registered.body).toBe(201);
   }
   await acceptApprovalEvent(app.runtime,{...revoked.event,eventId:randomUUID(),action:'REVOKE'});

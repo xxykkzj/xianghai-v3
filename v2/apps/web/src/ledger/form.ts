@@ -123,10 +123,10 @@ export function roomIssueText(issue: unknown): string[] {
   return [roomLabel({ roomNumber: issue.roomNumber, buildingName }) + ' · ' + issue.message];
 }
 
-export function newBatchForm(team: boolean) {
+export function newBatchForm(team: boolean, fromApproval = false) {
   return {
     recipientName: '', headcount: '', cardCount: '1', expiresOn: nextBusinessDate(beijingToday()),
-    purpose: (team ? 'GUEST' : 'VISITOR') as CreateCardBatch['purpose'],
+    purpose: (team || fromApproval ? 'GUEST' : 'VISITOR') as CreateCardBatch['purpose'],
     teamName: '', remarks: '', cardNumbers: '',
   };
 }

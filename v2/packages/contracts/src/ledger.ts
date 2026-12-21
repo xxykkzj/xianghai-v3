@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BusinessDateSchema, IdSchema } from './inventory.js';
+import { BusinessDateSchema, IdSchema, VersionSchema } from './inventory.js';
 import { PersonGenderSchema, personalText } from './reservations.js';
 import { CardRiskConfirmationSchema, ConfirmRoomCardsClearedSchema } from './card-risk.js';
 import { PrintedCardNumberSchema } from './stay-facts.js';
@@ -36,6 +36,12 @@ export const CreateCardBatchSchema = z.strictObject({
   ...occupancy,
   ...fields,
   approvalInboxId: IdSchema.optional(),
+  expectedApprovalProgress: z.strictObject({
+    version: VersionSchema,
+    total: z.int().nonnegative().nullable(),
+    registered: z.int().nonnegative().nullable(),
+    batchCount: z.int().nonnegative(),
+  }).optional().describe('审批带入时所见版本、总人数、已登记人数和批次数。未知人数传 null。'),
   arrivalOn: BusinessDateSchema.optional(),
   departureOn: BusinessDateSchema.optional(),
   occurredAt: z.iso.datetime({ local: true, offset: true })
