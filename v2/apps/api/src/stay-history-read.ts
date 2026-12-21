@@ -33,8 +33,8 @@ type Page = {
   items: Fact[]; people: Person[]; rooms: Room[]; stay_count: number; card_count: number; recipient_match: boolean;
 };
 
-function roomKey(value: RawBuilder<unknown>) {
-  return sql`lower(regexp_replace(${value}, '[[:space:]　]', '', 'g'))`;
+function compactRoomText(value: RawBuilder<unknown>) {
+  return sql`regexp_replace(${value}, '[[:space:]　]', '', 'g')`;
 }
 const phoneMasked = ({ phone, ...person }: Person) => ({ ...person, maskedPhone: phone ? maskPhone(phone) : null });
 const iso = (value: string | null) => value === null ? null : new Date(value).toISOString();
@@ -42,8 +42,8 @@ const iso = (value: string | null) => value === null ? null : new Date(value).to
 async function readFacts(db: PeopleTransaction, input: StayHistorySearch, after: ReturnType<typeof decodeCursor> | null) {
   const term = '%' + input.q.replace(/[\\%_]/gu, '\\$&') + '%';
   const byName = Boolean(input.q) && !input.personId && !input.roomId && input.mode !== 'room';
-  const byRoom = Boolean(input.roomId || (input.q && !input.personId && input.mode !== 'person'));
   const compact = input.q.replace(/[\s　]/gu, '').toLowerCase();
+  const byRoom = Boolean(input.roomId || (/[^/／]/u.test(compact) && !input.personId && input.mode !== 'person'));
   const roomMatches = input.roomId ? sql`id = ${input.roomId}::uuid` : sql`match_rank < 2`;
   const cursorFilter = after ? sql`(event_at, id) < (${after[0]}::timestamptz, ${after[1]}::text)` : sql`true`;
   const kindFilter = input.kind === 'all' ? sql`true` : sql`kind = ${input.kind}`;
@@ -54,13 +54,19 @@ async function readFacts(db: PeopleTransaction, input: StayHistorySearch, after:
   const { rows: [page] } = await sql<Page>`
     with rooms as (
       select r.id, b.name as building, r.number,
-        ${roomKey(sql.ref('r.number'))} as short_key,
-        ${roomKey(sql`b.name || r.number`)} as full_key
+        ${compactRoomText(sql.ref('b.name'))} as building_text,
+        ${compactRoomText(sql.ref('r.number'))} as number_text
       from room r join building b on b.id = r.building_id
-    ), ranked_rooms as (
-      select *, case when ${compact} in (short_key, full_key) then 0
-        when position(${compact} in short_key) > 0 or position(${compact} in full_key) > 0 then 1 else 2 end as match_rank
+    ), room_keys as (
+      select *, lower(number_text) as short_key, lower(building_text || number_text) as full_key,
+        lower(building_text || '/' || number_text) as slash_key,
+        lower(building_text || '／' || number_text) as wide_slash_key
       from rooms
+    ), ranked_rooms as (
+      select *, case when ${compact} in (short_key, full_key, slash_key, wide_slash_key) then 0
+        when position(${compact} in short_key) > 0 or position(${compact} in full_key) > 0
+          or position(${compact} in slash_key) > 0 or position(${compact} in wide_slash_key) > 0 then 1 else 2 end as match_rank
+      from room_keys
     ), matching_rooms as (
       select * from ranked_rooms where ${byRoom} and ${roomMatches}
         and match_rank = (select min(match_rank) from ranked_rooms where ${roomMatches})
