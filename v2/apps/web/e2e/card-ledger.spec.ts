@@ -1,4 +1,4 @@
-import { shot, testWithShots } from './helpers/shots.js';
+import { shot, takingShots, testWithShots } from './helpers/shots.js';
 import { createRequire } from 'node:module';
 import { expect, test, type Page } from '@playwright/test';
 import {
@@ -70,7 +70,7 @@ testWithShots('LED-02 LED-03 LED-04 跨栋提示回车选房与按楼栋搜索�
   const west = await createRoom(page, '西楼', '102');
   await logout(page);
   await reportLogin(page, '合成前台');
-  const name = unique('当日到期');
+  const name = unique(takingShots() ? '代领' : '当日到期');
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
   await page.evaluate(() => {
     const observer = new MutationObserver(() => {
@@ -156,6 +156,44 @@ testWithShots('LED-02 LED-03 LED-04 跨栋提示回车选房与按楼栋搜索�
   await expect(collect).toBeHidden();
   await expect(page.locator('body')).not.toHaveAttribute('data-risk-flash', 'true');
   expect((await batches(page, name, 'returned'))[0]?.rooms[0]?.departed).toBe(true);
+
+  if (!takingShots()) return;
+
+  const nav = page.getByRole('navigation', { name: '工作导航', exact: true });
+  const roomLabel = east.buildingName + ' 102';
+  await test.step('在房态中打开本次离店生成的清扫任务', async () => {
+    await nav.getByRole('link', { name: '房态与清扫', exact: true }).click();
+    await page.getByLabel('楼栋', { exact: true }).selectOption({ label: east.buildingName });
+    await page.getByLabel('楼层', { exact: true }).selectOption(east.floorId);
+    await expect(page.getByTestId('current-floor')).toContainText(east.buildingName);
+    await page.getByRole('button', { name: /^102 .*待清扫/ }).click();
+    const detail = page.getByRole('dialog', { name: roomLabel, exact: true });
+    const cleaning = detail.getByRole('link', { name: '清扫待处理 · 尚未领取', exact: true });
+    await expect(cleaning).toBeVisible();
+    await shot(page, 'card-ledger-cleaning-handoff.png');
+    await cleaning.click();
+    const task = page.getByTestId('task-detail');
+    await expect(task.getByRole('heading', { name: '102 · 清扫', exact: true })).toBeVisible();
+    await expect(task).toContainText(east.buildingName);
+    await expect(page.getByTestId('task-room-state')).toContainText('当前房态：待清扫');
+  });
+
+  await nav.getByRole('link', { name: '入住历史', exact: true }).click();
+  const searchHistory = page.getByLabel('搜索姓名或楼栋房号');
+  const history = page.getByTestId('stay-history-results');
+  for (const { step, query, filename } of [
+    { step: '按领卡人查询同一笔登记', query: name, filename: 'stay-history-by-name.png' },
+    { step: '按楼栋房号查询同一笔登记', query: roomLabel, filename: 'stay-history-by-room.png' },
+  ]) {
+    await test.step(step, async () => {
+      const searched = page.waitForResponse(response => new URL(response.url()).pathname === '/api/people/stay-history/search'
+        && response.request().method() === 'POST' && response.request().postDataJSON().q === query);
+      await searchHistory.fill(query);
+      expect((await searched).ok()).toBe(true);
+      await expect(history.locator('[data-history-id]').filter({ hasText: roomLabel })).toContainText(name);
+      await shot(page, filename);
+    });
+  }
 });
 
 testWithShots('LED-01 LED-02 前台直接登记跨栋同号两间房，整房入住并追溯关联住宿段已有单卡', async ({ page }) => {
