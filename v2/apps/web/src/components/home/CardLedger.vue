@@ -247,9 +247,9 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
     <p v-if="intakeError" role="alert">{{ intakeError }}</p>
     <form class="ledger-filters" @submit.prevent="applyFilters">
       <label class="ledger-search">
-        <span v-if="!mobile">领卡人、团队或房号</span>
-        <input v-model="filters.q" maxlength="200" :aria-label="mobile ? '领卡人、团队或房号' : undefined"
-          :placeholder="mobile ? '领卡人、团队或房号' : undefined" :enterkeyhint="mobile ? 'search' : undefined" />
+        <span v-if="!mobile">领卡人、团队或楼栋房号</span>
+        <input v-model="filters.q" maxlength="200" :aria-label="mobile ? '领卡人、团队或楼栋房号' : undefined"
+          :placeholder="mobile ? '领卡人、团队或楼栋房号' : '如 东楼、东楼/102'" :enterkeyhint="mobile ? 'search' : undefined" />
       </label>
       <el-button v-if="mobile" class="ledger-filter-toggle" native-type="button" :aria-expanded="filtersOpen"
         aria-controls="ledger-status-filter ledger-filter-actions ledger-advanced-filter"

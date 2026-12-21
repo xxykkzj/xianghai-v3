@@ -72,11 +72,22 @@ export async function listBatches(db: ReservationTransaction, input: CardBatchQu
   if (input.expiresTo) query = query.where('b.expires_on', '<=', input.expiresTo);
   if (input.q) {
     const term = '%' + input.q.replace(/[\\%_]/gu, '\\$&') + '%';
+    const compact = input.q.replace(/[\s/／]+/gu, '');
+    const compactTerm = compact ? '%' + compact.replace(/[\\%_]/gu, '\\$&') + '%' : null;
     query = query.where(eb => eb.or([
       eb('b.recipient_name', 'ilike', term), eb('b.team_name', 'ilike', term),
-      eb.exists(eb.selectFrom('card_batch_room as l').innerJoin('room as r', 'r.id', 'l.room_id')
+      eb.exists(eb.selectFrom('card_batch_room as l')
+        .innerJoin('room as r', 'r.id', 'l.room_id')
+        .innerJoin('building as bld', 'bld.id', 'r.building_id')
         .select('l.id').whereRef('l.batch_id', '=', 'b.id').where('l.removed_at', 'is', null)
-        .where('r.number', 'ilike', term)),
+        .where(roomEb => roomEb.or([
+          roomEb('r.number', 'ilike', term),
+          roomEb('bld.name', 'ilike', term),
+          // 忽略空格和斜杠后匹配“楼栋+房号”，兼容“东楼/102”“东楼102”等输入。
+          ...(compactTerm
+            ? [sql<boolean>`regexp_replace(${sql.ref('bld.name')} || ${sql.ref('r.number')}, '[[:space:]　/／]+', '', 'g') ilike ${compactTerm}`]
+            : []),
+        ]))),
     ]));
   }
   const { total } = await query.select(sql<number>`count(*)::int`.as('total')).executeTakeFirstOrThrow();

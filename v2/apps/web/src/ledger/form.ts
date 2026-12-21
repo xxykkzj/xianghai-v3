@@ -30,18 +30,26 @@ export function roomToken(text: string, cursor: number) {
   return { start, end, query: text.slice(start, end).trim() };
 }
 
-export function replaceRoom(text: string, cursor: number, room: LedgerRoom) {
-  const { start, end } = roomToken(text, cursor);
-  const prefix = text.slice(0, start) + roomLabel(room);
-  return { text: prefix + text.slice(end), cursor: prefix.length };
+export function normalizeRoomQuery(value: string): string {
+  return value.replace(/\s+/gu, '').replace(/／/gu, '/').replace(/，/gu, ',');
 }
 
-export function suggestRooms(query: string, catalog: readonly LedgerRoom[]) {
+export function replaceRoom(text: string, cursor: number, room: LedgerRoom) {
+  const { start, end } = roomToken(text, cursor);
+  const trailing = text.slice(end);
+  // 末尾选房后自动补逗号，方便连续输入下一间；中间改写已有分隔符时不重复补。
+  const prefix = text.slice(0, start) + roomLabel(room) + (trailing ? '' : '，');
+  return { text: prefix + trailing, cursor: prefix.length };
+}
+
+export function suggestRooms(query: string, catalog: readonly LedgerRoom[], excluded?: ReadonlySet<string>) {
   const compact = (value: string) => value.replace(/[\s／/]/gu, '').toLowerCase();
   const match = compact(query);
   if (!match) return [];
-  return catalog.filter(room => compact(roomLabel(room)).includes(match))
-    .sort((a, b) => Number(b.roomNumber === query) - Number(a.roomNumber === query));
+  const normalized = normalizeRoomQuery(query);
+  return catalog
+    .filter(room => !excluded?.has(room.roomId) && compact(roomLabel(room)).includes(match))
+    .sort((a, b) => Number(b.roomNumber === normalized) - Number(a.roomNumber === normalized));
 }
 
 export function parseRooms(text: string, catalog: readonly LedgerRoom[]) {
@@ -49,9 +57,10 @@ export function parseRooms(text: string, catalog: readonly LedgerRoom[]) {
   const errors: string[] = [];
   for (const raw of text.split(separator)) {
     const value = raw.trim().replace(/\s*[／/]\s*/gu, '/');
-    if (!value) continue;
-    const qualified = catalog.filter(room => roomLabel(room) === value);
-    const found = qualified.length ? qualified : catalog.filter(room => room.roomNumber === value);
+    const normalized = normalizeRoomQuery(raw);
+    if (!normalized) continue;
+    const qualified = catalog.filter(room => normalizeRoomQuery(roomLabel(room)) === normalized);
+    const found = qualified.length ? qualified : catalog.filter(room => normalizeRoomQuery(room.roomNumber) === normalized);
     const room = found[0];
     if (found.length > 1) errors.push('房号「' + value + '」有重号，请指定楼栋：' + found.map(roomLabel).join('、') + '。');
     else if (!room) errors.push('未找到房间「' + value + '」。');
@@ -59,6 +68,18 @@ export function parseRooms(text: string, catalog: readonly LedgerRoom[]) {
   }
   if (rooms.size > 500) errors.push('每批最多登记 500 间房。');
   return { rooms: [...rooms.values()], errors };
+}
+
+export function roomSuggestions(
+  text: string, cursor: number, catalog: readonly LedgerRoom[], parsed = parseRooms(text, catalog),
+) {
+  const { start, end, query } = roomToken(text, cursor);
+  const normalized = normalizeRoomQuery(query);
+  if (!normalized) return [];
+  if (parsed.rooms.some(room => normalizeRoomQuery(roomLabel(room)) === normalized)) return [];
+  const otherText = text.slice(0, start) + ',' + text.slice(end);
+  const selected = new Set(parseRooms(otherText, catalog).rooms.map(room => room.roomId));
+  return suggestRooms(query, catalog, selected);
 }
 
 export function roomSelection(parsed: ReturnType<typeof parseRooms>, genders: Record<string, 'MALE' | 'FEMALE' | undefined>): RoomSelection {
@@ -130,8 +151,39 @@ export function parseBatchForm(
   return { field, error: messages[field] ?? issue?.message ?? '请核对登记资料。' };
 }
 
-export function defaultDeparture(mode: 'all' | 'partial' | 'lock', expiresOn: string, hasRooms: boolean) {
-  return hasRooms && mode === 'all' && expiresOn <= beijingToday();
+export function defaultDeparture(mode: 'all' | 'partial' | 'lock', expiresOn: string, hasRooms: boolean, remaining = 1) {
+  if (!hasRooms) return false;
+  // 卡已收齐从“离店与注销”进入时，默认勾上办理离店。
+  if (remaining === 0) return true;
+  return mode === 'all' && expiresOn <= beijingToday();
+}
+
+export function returnFormIssue(
+  mode: 'all' | 'partial' | 'lock', amount: string,
+  batch: Pick<CardBatch, 'cardCount' | 'returnedCount' | 'markedDisabledInLock'>,
+  disabledInLock: boolean, depart: boolean,
+  rooms: readonly Pick<CardBatch['rooms'][number], 'linkId'>[], selectedLinks: readonly string[],
+): FieldIssue | undefined {
+  const remaining = batch.cardCount - batch.returnedCount;
+  if (mode === 'partial') {
+    if (!amount.trim()) return { field: 'amount', error: '请填写本次收回张数。' };
+    if (parseReturnCount(amount, remaining) === null) return { field: 'amount', error: '请输入 1 至 ' + remaining + ' 的整数。' };
+  }
+  if (depart && !rooms.some(room => selectedLinks.includes(room.linkId))) {
+    return { field: rooms[0] ? 'departure-' + rooms[0].linkId : 'depart', error: '请至少选择一间离店房间。' };
+  }
+  if (mode === 'lock' && !disabledInLock && !depart) {
+    if (!batch.markedDisabledInLock && !rooms.length) {
+      return { field: 'disabledInLock', error: '请勾选已在必达确认本批全部注销。' };
+    }
+    if (batch.markedDisabledInLock && rooms.length) {
+      return { field: 'depart', error: '请勾选办理离店。' };
+    }
+    return remaining === 0
+      ? { field: 'depart', error: '请勾选办理离店或已在必达确认注销。' }
+      : { field: 'disabledInLock', error: '请勾选已在必达确认注销或同时办理离店。' };
+  }
+  return undefined;
 }
 
 export function parseReturnCount(text: string, remaining: number): number | null {

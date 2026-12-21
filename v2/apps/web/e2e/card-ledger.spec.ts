@@ -1,4 +1,4 @@
-import { shot, takingShots, testWithShots } from './helpers/shots.js';
+import { shot, testWithShots } from './helpers/shots.js';
 import { createRequire } from 'node:module';
 import { expect, test, type Page } from '@playwright/test';
 import {
@@ -33,7 +33,7 @@ async function createBatch(page: Page, name: string, data: object = {}) {
 }
 
 async function findBatch(page: Page, name: string) {
-  const search = ledger(page).getByLabel('领卡人、团队或房号');
+  const search = ledger(page).getByLabel('领卡人、团队或楼栋房号');
   await search.fill(name);
   await search.press('Enter');
   await expect(ledger(page).getByText(name, { exact: true })).toBeVisible();
@@ -59,10 +59,10 @@ async function createRoom(page: Page, prefix: string, number: string, keyMode: '
       name: building.name, keyMode, expectedVersion: building.version,
     }, 'PUT');
   }
-  return { roomId: room.id, floorId: floor.id, label: building.name + '/' + number };
+  return { roomId: room.id, floorId: floor.id, buildingName: building.name, label: building.name + '/' + number };
 }
 
-testWithShots('LED-02 LED-04 跨栋提示选择 102 后保存，到期收回全部默认离店', async ({ page }) => {
+testWithShots('LED-02 LED-03 LED-04 跨栋提示回车选房与按楼栋搜索，到期收回全部默认离店', async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 960 });
   await reportLogin(page);
@@ -72,8 +72,7 @@ testWithShots('LED-02 LED-04 跨栋提示选择 102 后保存，到期收回全�
   await reportLogin(page, '合成前台');
   const name = unique('当日到期');
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
-  const baseline = takingShots() && process.env['T42_BASELINE'] === '1';
-  if (!baseline) await page.evaluate(() => {
+  await page.evaluate(() => {
     const observer = new MutationObserver(() => {
       for (const drawer of document.querySelectorAll('.detail-drawer')) {
         if (drawer.getClientRects().length && drawer.textContent?.includes('房卡风险核对')) {
@@ -83,69 +82,69 @@ testWithShots('LED-02 LED-04 跨栋提示选择 102 后保存，到期收回全�
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true });
   });
-  const capture = (scene: string) => shot(page, 't42-' + scene + (baseline ? '-before.png' : '-after.png'));
   await ledger(page).getByRole('button', { name: '登记房卡', exact: true }).click();
   const form = page.getByRole('dialog', { name: '登记房卡', exact: true });
   await form.getByLabel('领卡人').fill(name);
   await form.getByLabel('到期日', { exact: true }).fill(today);
   const room = form.getByLabel('房号', { exact: true });
   const save = form.getByRole('button', { name: '保存登记' });
-  if (!baseline) {
-    await room.fill('合成不存在的房间');
-    await form.getByRole('button', { name: /未找到房间/ }).click();
-    await expect(room).toBeFocused();
-  }
+  await room.fill('合成不存在的房间');
+  await form.getByRole('button', { name: /未找到房间/ }).click();
+  await expect(room).toBeFocused();
   await room.fill('102');
-  if (baseline) {
-    await expect(form.getByLabel('从房源选房')).toBeVisible();
-    await capture('rooms');
-    await room.fill(east.label);
-  } else {
-    const list = form.getByRole('listbox', { name: '匹配的房间' });
-    const option = list.getByRole('option').filter({ hasText: east.label });
-    await expect(option).toContainText('可入住');
-    await expect(list.getByRole('option').filter({ hasText: west.label })).toContainText('可入住');
-    await expect(save).toBeDisabled();
-    await capture('rooms');
-    await option.click();
-    await expect(room).toHaveValue(east.label);
-    await expect(list).toBeHidden();
-    await expect(save).toBeDisabled();
-    await form.getByRole('button', { name: /请选择.*入住性别/ }).click();
-    await expect(form.getByLabel(/入住性别/)).toBeFocused();
-    await expect(form.getByLabel(/入住性别/)).toHaveValue('');
-    await expect(form.locator('select[name^="gender-"] option:checked')).toHaveText('请选择');
-  }
+  const list = form.getByRole('listbox', { name: '匹配的房间' });
+  const option = list.getByRole('option').filter({ hasText: east.label });
+  await expect(list.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+  await expect(option).toContainText('可入住');
+  await expect(list.getByRole('option').filter({ hasText: west.label })).toContainText('可入住');
+  await expect(save).toBeDisabled();
+  await shot(page, 'card-ledger-rooms.png');
+  await room.fill(east.buildingName);
+  await expect(list.getByRole('option')).toHaveCount(1);
+  await expect(list.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+  await room.press('Enter');
+  await expect(room).toHaveValue(east.label + '，');
+  await expect(list).toBeHidden();
+  await expect(room).toBeFocused();
+  await room.pressSequentially('102');
+  await expect(list.getByRole('option').filter({ hasText: west.label })).toBeVisible();
+  await expect(list.getByRole('option').filter({ hasText: east.label })).toHaveCount(0);
+  await room.fill(east.label.replace('/', ' ／ '));
+  await expect(list).toBeHidden();
+  await expect(save).toBeDisabled();
+  await form.getByRole('button', { name: /请选择.*入住性别/ }).click();
+  await expect(form.getByLabel(/入住性别/)).toBeFocused();
+  await expect(form.getByLabel(/入住性别/)).toHaveValue('');
+  await expect(form.locator('select[name^="gender-"] option:checked')).toHaveText('请选择');
   await form.getByLabel(/入住性别/).selectOption('FEMALE');
   await save.click();
   await expect(form).toBeHidden();
   const [batch] = await batches(page, name, 'in_use');
   expect(batch).toMatchObject({ expiresOn: today, rooms: [{ roomId: east.roomId, gender: 'FEMALE', canDepart: true }] });
-  await findBatch(page, name);
+  const search = ledger(page).getByLabel('领卡人、团队或楼栋房号');
+  await search.fill(east.buildingName + '102');
+  await search.press('Enter');
   const row = batchRow(page, batch!.id);
   await row.scrollIntoViewIfNeeded();
   await expect(row).toContainText(east.label);
-  if (!baseline) {
-    const cell = row.locator('td').filter({ hasText: east.label }).locator('.data-table-value');
-    await expect.poll(() => cell.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
-  }
-  await capture('desktop');
+  const cell = row.locator('td').filter({ hasText: east.label }).locator('.data-table-value');
+  await expect.poll(() => cell.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  await shot(page, 'card-ledger-desktop.png');
   await row.getByRole('button', { name: '收回', exact: true }).click();
   const collect = page.getByRole('dialog', { name: '收回房卡' });
   const depart = collect.getByRole('checkbox', { name: '同时办理离店' });
   const all = collect.getByRole('radio', { name: /收回全部/ });
   await expect(all).toBeChecked();
-  await expect(depart).toBeChecked({ checked: !baseline });
-  await capture('return');
+  await expect(depart).toBeChecked();
+  await shot(page, 'card-ledger-return.png');
   await collect.getByRole('radio', { name: '部分收回' }).check();
   await expect(depart).not.toBeChecked();
   await all.check();
-  if (baseline) await depart.check();
   await expect(depart).toBeChecked();
   await expect(collect.getByRole('checkbox', { name: east.label })).toBeChecked();
   await collect.getByRole('button', { name: '确认收回并离店' }).click();
   await expect(collect).toBeHidden();
-  if (!baseline) await expect(page.locator('body')).not.toHaveAttribute('data-risk-flash', 'true');
+  await expect(page.locator('body')).not.toHaveAttribute('data-risk-flash', 'true');
   expect((await batches(page, name, 'returned'))[0]?.rooms[0]?.departed).toBe(true);
 });
 
@@ -271,7 +270,7 @@ testWithShots('LED-03 360px 首屏完整显示至少六批，整行开详情且�
   await page.reload();
 
   const panel = ledger(page);
-  const search = panel.getByLabel('领卡人、团队或房号');
+  const search = panel.getByLabel('领卡人、团队或楼栋房号');
   const filters = panel.getByRole('button', { name: '筛选', exact: true });
   const status = panel.getByRole('combobox', { name: '状态', exact: true });
   await expect(filters).toHaveAttribute('aria-expanded', 'false');
@@ -373,10 +372,33 @@ testWithShots('LED-04 HK-01 跨栋同号房分次收卡，按所选房间离店�
   const confirm = collect.getByRole('button', { name: '确认收回并离店' });
   await remaining.uncheck();
   await expect(confirm).toBeDisabled();
+  await expect(collect.getByRole('button', { name: /请至少选择一间离店房间/ })).toBeVisible();
   await remaining.check();
   await shot(page, 'card-return-last-departure-room.png');
-  await confirm.click();
+  await collect.getByRole('checkbox', { name: '同时办理离店' }).uncheck();
+  await collect.getByRole('button', { name: '确认收回', exact: true }).click();
   await expect(collect).toBeHidden();
+  await ledger(page).getByRole('combobox', { name: '状态', exact: true }).selectOption('returned');
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: '离店与注销', exact: true }).click();
+  const departDialog = page.getByRole('dialog', { name: '离店与注销' });
+  const departCheck = departDialog.getByRole('checkbox', { name: '办理离店', exact: true });
+  await expect(departCheck).toBeChecked();
+  const lastRoom = departDialog.getByRole('group', { name: '本次离店房间' }).getByRole('checkbox', { name: second.label, exact: true });
+  await expect(lastRoom).toBeChecked();
+  const confirmDepart = departDialog.getByRole('button', { name: '确认离店', exact: true });
+  await expect(confirmDepart).toBeEnabled();
+  await lastRoom.uncheck();
+  await expect(confirmDepart).toBeDisabled();
+  await departDialog.getByRole('button', { name: /请至少选择一间离店房间/ }).click();
+  await expect(lastRoom).toBeFocused();
+  await departCheck.uncheck();
+  await expect(departDialog.getByRole('button', { name: '确认补记注销', exact: true })).toBeDisabled();
+  await expect(departDialog.getByRole('button', { name: /请勾选办理离店或已在必达确认注销/ })).toBeVisible();
+  await departCheck.check();
+  await lastRoom.check();
+  await confirmDepart.click();
+  await expect(departDialog).toBeHidden();
   const [updated] = await batches(page, batch.recipientName);
   expect(updated).toMatchObject({ returnedCount: batch.cardCount, rooms: expect.arrayContaining([
     expect.objectContaining({ roomId: first.roomId, departed: true }),
@@ -562,7 +584,7 @@ test('LED-03 默认在用含逾期，按用途和到期日服务端筛选', asyn
   await findBatch(page, overdue.recipientName);
   await expect(ledger(page).getByRole('combobox', { name: '状态', exact: true })).toHaveValue('in_use');
   await expect(batchRow(page, overdue.id)).toContainText('逾期未收');
-  await ledger(page).getByLabel('领卡人、团队或房号').fill(marker);
+  await ledger(page).getByLabel('领卡人、团队或楼栋房号').fill(marker);
   await ledger(page).getByText('更多筛选', { exact: true }).click();
   await ledger(page).getByRole('combobox', { name: '用途', exact: true }).selectOption('VISITOR');
   await ledger(page).getByLabel('到期日起').fill(expired);
@@ -660,7 +682,7 @@ test('LED-03 服务器分页保留筛选并可回到原页', async ({ page }) =>
     await Promise.all(names.slice(index, index + 5).map(name => createBatch(page, name, { teamName: team })));
   }
   await page.goto('/');
-  await ledger(page).getByLabel('领卡人、团队或房号').fill(team);
+  await ledger(page).getByLabel('领卡人、团队或楼栋房号').fill(team);
   await ledger(page).getByRole('button', { name: '筛选', exact: true }).click();
   const visible = ledger(page).getByTestId(/^ledger-batch-/);
   await expect(ledger(page).getByText('第 1 / 2 页 · 共 21 批')).toBeVisible();

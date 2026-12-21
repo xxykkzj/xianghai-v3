@@ -2,7 +2,7 @@
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useId, watch } from 'vue';
 import { toFailure, type RequestFailure } from '../../api';
 import { loadLedgerRooms } from '../../ledger/api';
-import { parseRooms, replaceRoom, roomLabel, roomSelection, roomToken, suggestRooms, type LedgerRoom, type RoomSelection } from '../../ledger/form';
+import { parseRooms, replaceRoom, roomLabel, roomSelection, roomSuggestions, type LedgerRoom, type RoomSelection } from '../../ledger/form';
 import { genderLabels, stateLabels } from '../../inventory/presentation';
 import { beijingToday } from '../../reports/presentation';
 import { useSession } from '../../stores/session';
@@ -18,6 +18,7 @@ const available = computed(() => (catalog.value ?? []).filter(room => !props.exc
 const failure = shallowRef<RequestFailure | null>(null);
 const loading = ref(false);
 const text = ref('');
+const root = ref<HTMLDivElement>();
 const input = ref<HTMLInputElement>();
 const listId = useId();
 const cursor = ref(0);
@@ -27,11 +28,60 @@ const genders = ref<Record<string, 'MALE' | 'FEMALE' | undefined>>({});
 const parsed = computed(() => parseRooms(text.value, available.value));
 const suggestions = computed(() => {
   if (!expanded.value || props.disabled) return [];
-  const { query } = roomToken(text.value, cursor.value);
-  if (parsed.value.rooms.some(room => roomLabel(room) === query)) return [];
-  return suggestRooms(query, available.value);
+  return roomSuggestions(text.value, cursor.value, available.value, parsed.value);
 });
 let controller: AbortController | undefined;
+let blurTimer: ReturnType<typeof setTimeout> | undefined;
+let listPointerActive = false;
+let refocusing = false;
+
+function clearBlurTimer() {
+  if (blurTimer === undefined) return;
+  clearTimeout(blurTimer);
+  blurTimer = undefined;
+}
+
+function handleDocumentPointerDown(event: PointerEvent) {
+  if (!root.value?.contains(event.target as Node | null)) {
+    clearBlurTimer();
+    expanded.value = false;
+  }
+}
+
+function releaseListPointer() {
+  listPointerActive = false;
+}
+
+function handleListPointerDown(event: PointerEvent) {
+  // 手机上滑动候选列表时输入框可能失焦，记下正在操作列表避免下拉提前收起。
+  clearBlurTimer();
+  listPointerActive = true;
+  if (event.pointerType === 'mouse') event.preventDefault();
+  window.addEventListener('pointerup', releaseListPointer, { once: true });
+  window.addEventListener('pointercancel', releaseListPointer, { once: true });
+}
+
+function handleFocus() {
+  clearBlurTimer();
+  void load();
+  if (!refocusing) showOptions();
+}
+
+function handleBlur(event: FocusEvent) {
+  if (listPointerActive) return;
+  const related = event.relatedTarget as Node | null;
+  if (related && root.value?.contains(related)) return;
+  clearBlurTimer();
+  if (related) {
+    expanded.value = false;
+    return;
+  }
+  // 触摸场景下 relatedTarget 常为空，延后收起以免打断刚触发的列表滑动或点击。
+  blurTimer = setTimeout(() => {
+    blurTimer = undefined;
+    if (!listPointerActive && document.activeElement !== input.value) expanded.value = false;
+  }, 150);
+}
 
 async function load() {
   if (catalog.value || loading.value || !session.has('rooms.summary.read')) return;
@@ -52,9 +102,10 @@ async function load() {
 }
 
 function showOptions() {
+  clearBlurTimer();
   cursor.value = input.value?.selectionStart ?? text.value.length;
-  active.value = -1;
   expanded.value = true;
+  active.value = suggestions.value.length ? 0 : -1;
 }
 
 function changeGender(roomId: string, event: Event) {
@@ -63,12 +114,16 @@ function changeGender(roomId: string, event: Event) {
 }
 
 async function choose(room: LedgerRoom) {
+  clearBlurTimer();
   const replacement = replaceRoom(text.value, cursor.value, room);
   text.value = replacement.text;
+  cursor.value = replacement.cursor;
   expanded.value = false;
   await nextTick();
+  refocusing = true;
   input.value?.focus();
   input.value?.setSelectionRange(replacement.cursor, replacement.cursor);
+  refocusing = false;
 }
 
 function navigate(event: KeyboardEvent) {
@@ -87,6 +142,15 @@ function navigate(event: KeyboardEvent) {
   event.stopPropagation();
 }
 
+watch(suggestions, list => {
+  if (!list.length) active.value = -1;
+  else if (active.value < 0 || active.value >= list.length) active.value = 0;
+}, { immediate: true });
+watch(expanded, open => {
+  if (typeof document === 'undefined') return;
+  if (open) document.addEventListener('pointerdown', handleDocumentPointerDown);
+  else document.removeEventListener('pointerdown', handleDocumentPointerDown);
+});
 watch(text, () => { if (text.value.trim() && !failure.value) void load(); });
 watch(() => props.allowManualFallback, allowed => { if (!allowed) manualFallback.value = false; });
 watch([text, genders], () => emit('edited'), { deep: true });
@@ -95,20 +159,29 @@ watch([parsed, genders, failure], () => {
     ? { rooms: [], issue: { field: 'rooms', error: failure.value ? '房源读取失败，请重读房源或清空房号。' : '正在读取房源…' } }
     : roomSelection(parsed.value, genders.value);
 }, { immediate: true, deep: true });
-onScopeDispose(() => controller?.abort());
+onScopeDispose(() => {
+  controller?.abort();
+  clearBlurTimer();
+  if (typeof document !== 'undefined') document.removeEventListener('pointerdown', handleDocumentPointerDown);
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('pointerup', releaseListPointer);
+    window.removeEventListener('pointercancel', releaseListPointer);
+  }
+});
 </script>
 
 <template>
   <div v-if="session.has('rooms.summary.read')" class="ledger-fields">
-    <div class="room-search">
+    <div ref="root" class="room-search">
       <label>房号
         <input ref="input" name="rooms" v-model="text" placeholder="输入楼栋或房号，多间用逗号分隔，可留空"
           role="combobox" aria-autocomplete="list" :aria-expanded="!!suggestions.length" :aria-controls="listId"
           :aria-activedescendant="suggestions[active] ? listId + '-' + active : undefined"
-          autocomplete="off" :disabled="disabled" @focus="load(); showOptions()" @input="showOptions" @click="showOptions"
-          @keydown="navigate" @blur="expanded = false" />
+          autocomplete="off" :disabled="disabled" @focus="handleFocus" @input="showOptions" @click="showOptions"
+          @keydown="navigate" @blur="handleBlur" />
       </label>
-      <ul v-show="suggestions.length" :id="listId" role="listbox" aria-label="匹配的房间" @mousedown.prevent>
+      <ul v-show="suggestions.length" :id="listId" role="listbox" aria-label="匹配的房间"
+        @mousedown.prevent @pointerdown="handleListPointerDown">
         <li v-for="(room, index) in suggestions" :id="listId + '-' + index" :key="room.roomId"
           role="option" :aria-selected="index === active" @click="choose(room)">
           <span>{{ roomLabel(room) }}</span>
