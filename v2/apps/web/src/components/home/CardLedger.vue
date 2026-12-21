@@ -25,6 +25,7 @@ import CardBatchDetail from './CardBatchDetail.vue';
 import { CardLedgerRow } from './CardLedgerRow';
 import CardRiskConfirmationPanel from '../stays/CardRiskConfirmationPanel.vue';
 
+const emit = defineEmits<{ 'history-changed': [] }>();
 const route = useRoute(), router = useRouter();
 const intake = useLatestRead(ApprovalResponseSchema);
 const intakeError = ref('');
@@ -86,6 +87,7 @@ const drawerOpen = computed({
 const checkoutNotice = ref('');
 const operation = useProtectedOperation('card-ledger', async body => {
   const { batch, departedRooms, checkoutWarning } = CardBatchResponseSchema.parse(body);
+  emit('history-changed');
   if (checkoutWarning) {
     const affected = batch.rooms.filter(room => checkoutWarning.roomIds.includes(room.roomId)).map(roomLabel);
     checkoutNotice.value = affected.join('、') + ' · ' + checkoutWarning.message;
@@ -169,10 +171,10 @@ async function refresh() {
   return page;
 }
 
-function applyFilters() {
+function applyFilters(status = query.value.status) {
   const result = CardBatchQuerySchema.safeParse({
     q: filters.q, purpose: filters.purpose || undefined, expiresFrom: filters.expiresFrom || undefined,
-    expiresTo: filters.expiresTo || undefined, status: query.value.status, page: 1, pageSize,
+    expiresTo: filters.expiresTo || undefined, status, page: 1, pageSize,
   });
   filterError.value = result.success ? '' : '请核对到期日期范围。';
   if (!result.success) return;
@@ -186,9 +188,9 @@ function setPage(page: number) {
 }
 
 function changeStatus(event: Event) {
-  const status = (event.target as HTMLSelectElement).value as CardBatchQuery['status'];
-  query.value = { ...query.value, status };
-  setPage(1);
+  const select = event.target as HTMLSelectElement;
+  applyFilters(select.value as CardBatchQuery['status']);
+  select.value = query.value.status;
 }
 
 async function save(write: LedgerWrite) {
@@ -289,7 +291,7 @@ onBeforeUnmount(() => mobileScreen?.removeEventListener('change', updateMobileSc
       <el-button @click="exitBatchLink">退出批次查看</el-button>
       <el-button :loading="reader.loading.value" @click="reload">刷新台账</el-button>
     </div>
-    <form v-show="!hasBatchLink" class="ledger-filters" @submit.prevent="applyFilters">
+    <form v-show="!hasBatchLink" class="ledger-filters" @submit.prevent="applyFilters()">
       <label class="ledger-search">
         <span v-if="!mobile">领卡人、团队或楼栋房号</span>
         <input v-model="filters.q" maxlength="200" :aria-label="mobile ? '领卡人、团队或楼栋房号' : undefined"

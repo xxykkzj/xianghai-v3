@@ -20,6 +20,7 @@ const pending = computed(() => store.roles.length === 0);
 const frontdesk = computed(() => store.roles.includes('ADMIN') || store.roles.includes('FRONT_DESK'));
 const roleText = computed(() => store.roles.map(role => roleLabels[role]).join('、'));
 const businessDate = ref(beijingToday());
+const historyRevision = ref(0);
 const businessDateFormatter = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', weekday: 'long',
 });
@@ -63,8 +64,9 @@ async function createUnregistered() {
         </div>
       </header>
       <template v-if="frontdesk">
-        <CardLedger v-if="store.has('reservations.read')" :key="`ledger:${store.epoch}`" />
-        <StayHistorySearch v-if="frontdesk && canReadStayHistory(store.has)" :key="`history:${store.epoch}`" />
+        <CardLedger v-if="store.has('reservations.read')" :key="`ledger:${store.epoch}`" @history-changed="historyRevision++" />
+        <StayHistorySearch v-if="frontdesk && canReadStayHistory(store.has)" :key="`history:${store.epoch}`"
+          :refresh-revision="historyRevision" />
         <section v-if="canVisit('/reports', store.has)" data-testid="home-today-statistics" aria-labelledby="home-today-heading">
           <h2 id="home-today-heading">今日统计</h2>
           <TodaySummary :key="`today:${store.epoch}`" @business-date="businessDate = $event" />

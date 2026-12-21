@@ -62,7 +62,7 @@ async function createRoom(page: Page, prefix: string, number: string, keyMode: '
   return { roomId: room.id, floorId: floor.id, buildingName: building.name, label: building.name + '/' + number };
 }
 
-testWithShots('LED-02 LED-03 LED-04 跨栋提示回车选房与按楼栋搜索，到期收回全部默认离店', async ({ page }) => {
+testWithShots('LED-02 LED-03 LED-04 LED-05 跨栋提示回车选房与按楼栋搜索，到期收回全部默认离店并刷新历史', async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 960 });
   await reportLogin(page);
@@ -72,6 +72,15 @@ testWithShots('LED-02 LED-03 LED-04 跨栋提示回车选房与按楼栋搜索�
   await reportLogin(page, '合成前台');
   const name = unique(takingShots() ? '代领' : '当日到期');
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const roomLabel = east.buildingName + ' 102';
+  const historyPanel = page.getByTestId('stay-history-search');
+  const searchHistory = historyPanel.getByLabel('搜索姓名或楼栋房号');
+  const historyResults = historyPanel.getByTestId('stay-history-results');
+  const historyRow = historyResults.locator('[data-history-id]').filter({ hasText: roomLabel }).filter({ hasText: name });
+  const stays = historyPanel.getByRole('button', { name: /^实际入住 / });
+  await searchHistory.fill(roomLabel);
+  await expect(historyPanel.getByText('没有符合条件的入住或领卡记录。')).toBeVisible();
+  await stays.click();
   await page.evaluate(() => {
     const observer = new MutationObserver(() => {
       for (const drawer of document.querySelectorAll('.detail-drawer')) {
@@ -129,6 +138,9 @@ testWithShots('LED-02 LED-03 LED-04 跨栋提示回车选房与按楼栋搜索�
   await form.getByLabel(/入住性别/).selectOption('FEMALE');
   await save.click();
   await expect(form).toBeHidden();
+  await expect(historyRow.getByText('在住', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(searchHistory).toHaveValue(roomLabel);
+  await expect(stays).toHaveAttribute('aria-pressed', 'true');
   const [batch] = await batches(page, name, 'in_use');
   expect(batch).toMatchObject({ expiresOn: today, rooms: [{ roomId: east.roomId, gender: 'FEMALE', canDepart: true }] });
   const search = ledger(page).getByLabel('领卡人、团队或楼栋房号');
@@ -156,11 +168,13 @@ testWithShots('LED-02 LED-03 LED-04 跨栋提示回车选房与按楼栋搜索�
   await expect(collect).toBeHidden();
   await expect(page.locator('body')).not.toHaveAttribute('data-risk-flash', 'true');
   expect((await batches(page, name, 'returned'))[0]?.rooms[0]?.departed).toBe(true);
+  await expect(historyRow.getByText('已离店', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(searchHistory).toHaveValue(roomLabel);
+  await expect(stays).toHaveAttribute('aria-pressed', 'true');
 
   if (!takingShots()) return;
 
   const nav = page.getByRole('navigation', { name: '工作导航', exact: true });
-  const roomLabel = east.buildingName + ' 102';
   await test.step('在房态中打开本次离店生成的清扫任务', async () => {
     await nav.getByRole('link', { name: '房态与清扫', exact: true }).click();
     await page.getByLabel('楼栋', { exact: true }).selectOption({ label: east.buildingName });
@@ -179,8 +193,6 @@ testWithShots('LED-02 LED-03 LED-04 跨栋提示回车选房与按楼栋搜索�
   });
 
   await nav.getByRole('link', { name: '入住历史', exact: true }).click();
-  const searchHistory = page.getByLabel('搜索姓名或楼栋房号');
-  const history = page.getByTestId('stay-history-results');
   for (const { step, query, filename } of [
     { step: '按领卡人查询同一笔登记', query: name, filename: 'stay-history-by-name.png' },
     { step: '按楼栋房号查询同一笔登记', query: roomLabel, filename: 'stay-history-by-room.png' },
@@ -190,7 +202,7 @@ testWithShots('LED-02 LED-03 LED-04 跨栋提示回车选房与按楼栋搜索�
         && response.request().method() === 'POST' && response.request().postDataJSON().q === query);
       await searchHistory.fill(query);
       expect((await searched).ok()).toBe(true);
-      await expect(history.locator('[data-history-id]').filter({ hasText: roomLabel })).toContainText(name);
+      await expect(historyRow).toBeVisible();
       await shot(page, filename);
     });
   }
@@ -640,8 +652,13 @@ test('LED-03 默认在用含逾期，按用途和到期日服务端筛选', asyn
   await ledger(page).getByRole('button', { name: '筛选', exact: true }).click();
   await expect(batchRow(page, overdue.id)).toBeVisible();
   await expect(ledger(page).getByText(marker + '新', { exact: true })).toHaveCount(0);
-  await ledger(page).getByRole('combobox', { name: '状态', exact: true }).selectOption('overdue');
+  const status = ledger(page).getByRole('combobox', { name: '状态', exact: true });
+  await status.selectOption('overdue');
   await expect(batchRow(page, overdue.id)).toBeVisible();
+  await ledger(page).getByLabel('到期日起').fill('2020-03-01');
+  await status.selectOption('all');
+  await expect(ledger(page).getByRole('alert')).toContainText('请核对到期日期范围。');
+  await expect(status).toHaveValue('overdue');
 });
 
 test('LED-07 隐藏行可手动导入，历史批次标明来源并锁定房间关联', async ({ page }) => {
@@ -730,20 +747,37 @@ test('LED-03 服务器分页保留筛选并可回到原页', async ({ page }) =>
     await Promise.all(names.slice(index, index + 5).map(name => createBatch(page, name, { teamName: team })));
   }
   await page.goto('/');
-  await ledger(page).getByLabel('领卡人、团队或楼栋房号').fill(team);
+  const search = ledger(page).getByLabel('领卡人、团队或楼栋房号');
+  const next = ledger(page).getByRole('button', { name: '下一页', exact: true });
+  await search.fill(team);
   await ledger(page).getByRole('button', { name: '筛选', exact: true }).click();
   const visible = ledger(page).getByTestId(/^ledger-batch-/);
   await expect(ledger(page).getByText('第 1 / 2 页 · 共 21 批')).toBeVisible();
   await expect(visible).toHaveCount(20);
   const ids = () => visible.evaluateAll(rows => rows.map(row => row.getAttribute('data-testid')));
   const first = await ids();
-  await ledger(page).getByRole('button', { name: '下一页', exact: true }).click();
+  await next.click();
   await expect(ledger(page).getByText('第 2 / 2 页 · 共 21 批')).toBeVisible();
   await expect(visible).toHaveCount(1);
   expect(first).not.toContain((await ids())[0]);
   await ledger(page).getByRole('button', { name: '上一页', exact: true }).click();
   await expect(ledger(page).getByText('第 1 / 2 页 · 共 21 批')).toBeVisible();
   await expect.poll(ids).toEqual(first);
+
+  await next.click();
+  await expect(ledger(page).getByText('第 2 / 2 页 · 共 21 批')).toBeVisible();
+  const name = names[0]!;
+  await search.fill(name);
+  const filtered = page.waitForResponse(response => {
+    const { pathname, searchParams } = new URL(response.url());
+    return pathname === '/api' + ledgerPath && searchParams.get('status') === 'all';
+  });
+  await ledger(page).getByRole('combobox', { name: '状态', exact: true }).selectOption('all');
+  const response = await filtered;
+  expect(new URL(response.url()).searchParams.get('q')).toBe(name);
+  expect(CardBatchListSchema.parse(await response.json())).toMatchObject({ page: 1, total: 1 });
+  await expect(visible).toHaveCount(1);
+  await expect(visible.first()).toContainText(name);
 });
 
 test('INV-G 收回结果未知时重开查原回执，连点只提交一次', async ({ page }) => {
