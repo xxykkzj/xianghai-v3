@@ -1,6 +1,22 @@
 import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
-import { RoomResponseSchema, type FloorRoomsResponseSchema, type RoomDetail } from '@hms/contracts';
+import { RoomResponseSchema, type FloorRoomsResponseSchema, type RoomDetail, type RoomCurrent } from '@hms/contracts';
 import { request, toFailure, type RequestFailure } from '../api';
+import { taskStatusLabels } from '../tasks';
+
+type Batch = NonNullable<RoomCurrent['stays'][number]['batch']>;
+
+export function cardBalance(batch: Pick<Batch, 'cardCount' | 'returnedCount' | 'rooms'>) {
+  const remaining = batch.cardCount - batch.returnedCount;
+  return (batch.rooms.length > 1 ? '整批' : '') + (remaining ? `未收 ${remaining} 张` : '已收齐');
+}
+
+export function batchLink(room: Pick<Summary, 'buildingId' | 'floorId' | 'id'>, batch: string) {
+  return '/rooms?' + new URLSearchParams({ building: room.buildingId, floor: room.floorId, room: room.id, batch });
+}
+
+export function cleaningLabel(task: NonNullable<RoomCurrent['cleaning']>) {
+  return `清扫${taskStatusLabels[task.status]} · ${task.assignee ? '负责人 ' + task.assignee : '尚未领取'}`;
+}
 
 type FloorRooms = ReturnType<typeof FloorRoomsResponseSchema.parse>;
 type Summary = FloorRooms['rooms'][number];

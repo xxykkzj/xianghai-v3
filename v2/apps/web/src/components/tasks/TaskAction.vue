@@ -12,7 +12,7 @@ const primary = computed(() => !props.task.assignee && props.task.allowedActions
     <el-button v-if="task.allowedActions.includes('CLAIM') && (full || primary === 'CLAIM')" :disabled="blocked" @click="controller.act('claim')">领取任务</el-button>
     <el-button v-if="task.allowedActions.includes('START') && (full || primary === 'START')" :disabled="blocked" @click="controller.act('start')">开始任务</el-button>
     <el-button v-if="task.allowedActions.includes('COMPLETE') && (full || primary === 'COMPLETE')" type="primary" :disabled="blocked" @click="controller.choose('complete')">{{ task.type === 'MAINTENANCE' ? '结束维修' : '完成任务' }}</el-button>
-    <el-button v-if="full && task.allowedActions.includes('ASSIGN')" :disabled="blocked" @click="controller.choose('assign')">分派员工</el-button>
+    <el-button v-if="full && task.allowedActions.includes('ASSIGN')" :disabled="blocked" @click="controller.choose('assign')">{{ task.assignee ? '改派' : '分派员工' }}</el-button>
     <el-button v-if="full && task.allowedActions.includes('CANCEL')" :disabled="blocked" @click="controller.choose('cancel')">取消任务</el-button>
   </div>
   <fieldset v-if="controller.action.value" class="inventory-form" :disabled="blocked">

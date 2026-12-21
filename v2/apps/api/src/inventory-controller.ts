@@ -12,6 +12,7 @@ import { inventoryWrite, asJson } from './inventory-common.js';
 import { INVENTORY_FACTS, type InventoryFactsSource } from './inventory-facts.js';
 import { archiveCatalog, saveBeds, saveBuilding, saveFloor, saveRoom, saveRoomType } from './inventory-catalog.js';
 import { buildingDto, buildingFloors, floorRooms, roomDetail, typeDto } from './inventory-read.js';
+import { roomCurrent } from './room-current.js';
 import { cancelClosure, closurePreview, createClosure } from './inventory-closures.js';
 import { saveFloorPlan } from './inventory-assets.js';
 export function parseInput<T>(schema: z.ZodType<T>, body: unknown): T {
@@ -22,7 +23,15 @@ const uuid = (id: string) => parseInput(IdSchema, id);
 export class InventoryController {
   constructor(@Inject(RUNTIME) private readonly runtime: Runtime, @Inject(INVENTORY_FACTS) private readonly facts: InventoryFactsSource) {}
   @Get('buildings') @Access('rooms.summary.read')
-  async buildings() { return { buildings: (await this.runtime.db.selectFrom('building').selectAll().where('archived_at', 'is', null).orderBy('name').execute()).map(buildingDto) }; }
+  async buildings() {
+    const rows = await this.runtime.db.selectFrom('building').selectAll()
+      .select(eb => eb.selectFrom('floor as f').innerJoin('room as r', 'r.floor_id', 'f.id')
+        .select('f.id').whereRef('f.building_id', '=', 'building.id')
+        .where('f.archived_at', 'is', null).where('r.archived_at', 'is', null)
+        .orderBy('f.sort_order').orderBy('f.name').limit(1).as('firstRoomFloorId'))
+      .where('archived_at', 'is', null).orderBy('name').execute();
+    return { buildings: rows.map(row => ({ ...buildingDto(row), firstRoomFloorId: row.firstRoomFloorId })) };
+  }
   @Get('buildings/:id/floors') @Access('rooms.summary.read')
   async floors(@Param('id') id: string) { return { floors: await buildingFloors(this.runtime.db, uuid(id)) }; }
   @Get('room-types') @Access('rooms.summary.read')
@@ -30,7 +39,15 @@ export class InventoryController {
   @Get('floors/:id/rooms') @Access('rooms.summary.read')
   async rooms(@Param('id') id: string, @Query('date') date?: string) { return this.runtime.db.transaction().setIsolationLevel('repeatable read').execute((db) => floorRooms(db, this.facts, uuid(id), parseInput(BusinessDateSchema, date ?? businessDateAt(new Date())))); }
   @Get('rooms/:id') @Access('rooms.detail.read')
-  async room(@Param('id') id: string, @Query('date') date?: string) { return this.runtime.db.transaction().setIsolationLevel('repeatable read').execute(async (db) => ({ room: await roomDetail(db, this.facts, uuid(id), parseInput(BusinessDateSchema, date ?? businessDateAt(new Date()))) })); }
+  async room(@Param('id') id: string, @Query('date') date?: string) {
+    const today = businessDateAt(new Date());
+    const day = parseInput(BusinessDateSchema, date ?? today);
+    return this.runtime.db.transaction().setIsolationLevel('repeatable read').execute(async db => {
+      const room = await roomDetail(db, this.facts, uuid(id), day);
+      if (day !== today || room.archived || room.kind !== 'GUEST') return { room };
+      return { room: { ...room, current: await roomCurrent(db, room.id) } };
+    });
+  }
   @Get('plan-assets/:id') @Access('rooms.summary.read')
   async asset(@Param('id') id: string, @Res() reply: FastifyReply) { const asset = await this.runtime.db.selectFrom('plan_asset').select(['data']).where('id', '=', uuid(id)).executeTakeFirst(); if (!asset) throw new ApiFailure(404, 'NOT_FOUND'); return reply.type('image/png').header('x-content-type-options', 'nosniff').header('content-disposition', 'inline; filename="floor-plan.png"').send(asset.data); }
   @Post('buildings') @Access('inventory.manage', true)

@@ -19,24 +19,29 @@ async function taskSummary(db: InventoryDatabase, row: TaskRow, actor: TaskActor
   const staffIds = [...new Set([row.assignee_id, row.completed_by].filter((id): id is string => id !== null))];
   const staff = staffIds.length ? await db.selectFrom('staff').select(['id', 'name']).where('id', 'in', staffIds).execute() : [];
   const safeStaff = (id: string | null) => { const value = staff.find(s => s.id === id); return value ? { id: value.id, name: redactSensitiveText(value.name) } : null; };
+  const occupied = row.type === 'CLEANING' && await roomOccupied(db, row.room_id);
+  return TaskSummarySchema.parse({ id: row.id, version: row.version, type: row.type, status: row.status, description: redactSensitiveText(row.description),
+    room: { id: room.id, number: redactSensitiveText(room.number), buildingId: room.building_id, buildingName: redactSensitiveText(room.building_name), floorId: room.floor_id, floorName: redactSensitiveText(room.floor_name) },
+    assignee: safeStaff(row.assignee_id), createdAt: row.created_at.toISOString(), completedAt: row.completed_at?.toISOString() ?? null, completedBy: safeStaff(row.completed_by), ...taskAvailability(row, actor, occupied) });
+}
+export function taskAvailability(row: Pick<TaskRow, 'type' | 'status' | 'assignee_id' | 'closure_id'>,
+  actor: Pick<TaskActor, 'audience' | 'capabilities' | 'id'>, occupied: boolean) {
   const actions: TaskAction[] = [], blocked: { code: string; message: string }[] = [];
   const open = row.status === 'PENDING' || row.status === 'IN_PROGRESS';
   const own = row.assignee_id === null || row.assignee_id === actor.id;
-  const occupied = row.type === 'CLEANING' && await roomOccupied(db, row.room_id);
+  const canAssign = actor.audience === 'WEB' && actor.capabilities.includes('tasks.manage');
   if (open && !(actor.audience === 'MINIPROGRAM' && row.type === 'MAINTENANCE')) {
-    if (!own) blocked.push({ code: 'TASK_ASSIGNED_TO_OTHER', message: '任务已分配给其他员工，请先联系前台调整。' });
+    if (!own && !canAssign) blocked.push({ code: 'TASK_ASSIGNED_TO_OTHER', message: '任务已分配给其他员工，请先联系前台调整。' });
     if (occupied) blocked.push({ code: 'TASK_ROOM_OCCUPIED', message: '房间仍有住客，暂不能开始或完成清扫。' });
     if (own && row.status === 'PENDING' && actor.capabilities.includes('tasks.claim')) actions.push('CLAIM');
     if (own && !occupied && row.status === 'PENDING' && actor.capabilities.includes('tasks.start')) actions.push('START');
     if (own && !occupied && actor.capabilities.includes(completionCapability(row.type))) actions.push('COMPLETE');
-    if (actor.audience === 'WEB' && actor.capabilities.includes('tasks.manage')) {
+    if (canAssign) {
       actions.push('ASSIGN');
       if (row.type !== 'CLEANING' && row.closure_id === null) actions.push('CANCEL');
     }
   }
-  return TaskSummarySchema.parse({ id: row.id, version: row.version, type: row.type, status: row.status, description: redactSensitiveText(row.description),
-    room: { id: room.id, number: redactSensitiveText(room.number), buildingId: room.building_id, buildingName: redactSensitiveText(room.building_name), floorId: room.floor_id, floorName: redactSensitiveText(room.floor_name) },
-    assignee: safeStaff(row.assignee_id), createdAt: row.created_at.toISOString(), completedAt: row.completed_at?.toISOString() ?? null, completedBy: safeStaff(row.completed_by), allowedActions: actions, blockedReasons: blocked });
+  return { allowedActions: actions, blockedReasons: blocked };
 }
 export async function taskResponse(db: InventoryDatabase, facts: InventoryFactsSource, id: string, actor: TaskActor) {
   const row = await db.selectFrom('task').selectAll().where('id', '=', id).executeTakeFirst(); if (!row) throw new ApiFailure(404, 'NOT_FOUND');

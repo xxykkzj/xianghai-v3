@@ -54,13 +54,29 @@ export const ClosureSchema = z.strictObject({
   id: IdSchema, roomId: IdSchema, version: VersionSchema, during: DateRangeSchema, type: ClosureTypeSchema,
   reason: ReasonSchema, active: z.boolean(), cancelReason: ReasonSchema.nullable(),
 });
+export const RoomCurrentSchema = z.strictObject({
+  stays: z.array(z.strictObject({
+    id: IdSchema, departureOn: BusinessDateSchema.nullable(), teamName: z.string(), occupants: z.array(z.string()),
+    batch: z.strictObject({
+      id: IdSchema, recipientName: z.string(), expiresOn: BusinessDateSchema,
+      cardCount: z.number().int().positive(), returnedCount: z.number().int().nonnegative(),
+      issuedAt: z.iso.datetime(), rooms: z.array(z.string()),
+    }).nullable(),
+  })),
+  cleaning: z.strictObject({
+    id: IdSchema, status: z.enum(['PENDING', 'IN_PROGRESS']), assignee: z.string().nullable(),
+  }).nullable(),
+});
+export type RoomCurrent = z.infer<typeof RoomCurrentSchema>;
 export const RoomDetailSchema = z.strictObject({
   ...RoomFields, beds: z.array(BedSchema).max(100), lockCode: z.string().min(1).max(100).nullable(),
   genderPolicyOverride: GenderPolicySchema.nullable(), effectiveGenderPolicy: GenderPolicySchema,
-  closures: z.array(ClosureSchema),
+  closures: z.array(ClosureSchema), current: RoomCurrentSchema.optional(),
 });
 export const BuildingResponseSchema = z.strictObject({ building: BuildingSchema });
-export const BuildingsResponseSchema = z.strictObject({ buildings: z.array(BuildingSchema) });
+export const BuildingsResponseSchema = z.strictObject({
+  buildings: z.array(BuildingSchema.extend({ firstRoomFloorId: IdSchema.nullable().optional() })),
+});
 export const FloorResponseSchema = z.strictObject({ floor: FloorSchema });
 export const FloorsResponseSchema = z.strictObject({ floors: z.array(FloorSchema) });
 export const RoomTypeResponseSchema = z.strictObject({ roomType: RoomTypeSchema });

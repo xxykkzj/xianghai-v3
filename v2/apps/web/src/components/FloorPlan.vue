@@ -2,6 +2,10 @@
 import { computed, ref } from 'vue';
 import type { FloorSchema, RoomSummarySchema } from '@hms/contracts';
 import RoomState from './RoomState.vue';
+import { roomStatusTokens, statusTokens } from '../status/tokens';
+import { stateLabels } from '../inventory/presentation';
+
+const legend = ['AVAILABLE', 'HELD', 'IN_HOUSE', 'NEEDS_CLEANING', 'CLOSED'] as const;
 type Room = ReturnType<typeof RoomSummarySchema.parse>;
 const props = defineProps<{ floor: ReturnType<typeof FloorSchema.parse>; rooms: Room[] }>();
 defineEmits<{ select: [room: Room] }>();
@@ -10,15 +14,26 @@ const positioned = computed(() => props.rooms.filter((room) => room.position !==
 const unpositioned = computed(() => (props.floor.planAsset && viewMode.value === 'plan' ? props.rooms.filter((room) => room.position === null) : [...props.rooms]).sort((a, b) => Number(a.kind === 'UTILITY') - Number(b.kind === 'UTILITY') || a.number.localeCompare(b.number, 'zh-CN', { numeric: true })));
 function position(room: Room) {
   const p = room.position;
-  return p ? { left: `${p.x * 100}%`, top: `${p.y * 100}%`, width: `${p.width * 100}%`, height: `${p.height * 100}%` } : {};
+  if (!p) return {};
+  const token = room.state.needsVerification ? 'verify' : roomStatusTokens[room.state.baseState];
+  return {
+    left: `${p.x * 100}%`, top: `${p.y * 100}%`, width: `${p.width * 100}%`,
+    height: `${p.height * 100}%`, ...statusTokens[token],
+  };
 }
 </script>
 <template>
-  <div v-if="floor.planAsset" class="floor-view-switch" role="group" aria-label="房态显示方式"><el-button :aria-pressed="viewMode === 'plan'" :type="viewMode === 'plan' ? 'primary' : 'default'" @click="viewMode = 'plan'">平面图</el-button><el-button :aria-pressed="viewMode === 'list'" :type="viewMode === 'list' ? 'primary' : 'default'" @click="viewMode = 'list'">房间列表</el-button></div>
+  <div class="plan-tools">
+    <div class="plan-legend" aria-label="房态图例">
+      <span v-for="key in legend" :key="key" :style="statusTokens[roomStatusTokens[key]]">{{ stateLabels[key] }}</span>
+      <span :style="statusTokens.verify">待核对</span>
+    </div>
+    <div v-if="floor.planAsset" class="floor-view-switch" role="group" aria-label="房态显示方式"><el-button :aria-pressed="viewMode === 'plan'" :type="viewMode === 'plan' ? 'primary' : 'default'" @click="viewMode = 'plan'">平面图</el-button><el-button :aria-pressed="viewMode === 'list'" :type="viewMode === 'list' ? 'primary' : 'default'" @click="viewMode = 'list'">房间列表</el-button></div>
+  </div>
   <div v-if="floor.planAsset && viewMode === 'plan'" class="plan-scroll" aria-label="楼层平面图">
-    <div class="floor-plan" :style="{ aspectRatio: `${floor.planAsset.width} / ${floor.planAsset.height}` }">
+    <div class="floor-plan" :style="{ '--ratio': floor.planAsset.width / floor.planAsset.height, aspectRatio: `${floor.planAsset.width} / ${floor.planAsset.height}` }">
       <img :key="floor.planAsset.id" :src="`/api/plan-assets/${floor.planAsset.id}`" :alt="`${floor.name}平面图`" />
-      <button v-for="room in positioned" :key="room.id" class="plan-room" :style="position(room)" @click="$emit('select', room)"><strong>{{ room.number }}</strong><RoomState :state="room.state" /><small v-if="room.state.baseState === 'IN_HOUSE'" class="room-count">{{ room.state.people === null ? '人数未登记' : `${room.state.people} 人` }} · {{ room.state.occupiedBeds === null ? '床位未登记' : `${room.state.occupiedBeds} 床` }}</small></button>
+      <button v-for="room in positioned" :key="room.id" class="plan-room" :class="{ compact: (room.position?.height ?? 0) < 0.15 }" :style="position(room)" @click="$emit('select', room)"><strong>{{ room.number }}</strong><RoomState :state="room.state" /><small v-if="room.state.baseState === 'IN_HOUSE'" class="room-count">{{ room.state.people === null ? '人数未登记' : `${room.state.people} 人` }} · {{ room.state.occupiedBeds === null ? '床位未登记' : `${room.state.occupiedBeds} 床` }}</small></button>
     </div>
   </div>
   <p v-else-if="!floor.planAsset" class="muted plan-hint">此楼层尚未上传平面图，以下按房号查看。</p>
@@ -32,3 +47,22 @@ function position(room: Room) {
     </button>
   </div>
 </template>
+<style scoped>
+.plan-tools, .plan-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plan-tools { justify-content: space-between; margin-bottom: 10px; }
+.floor-view-switch { margin-bottom: 0; }
+.plan-legend span { font-size: 13px; padding: 3px 9px; border-radius: 4px; border: 1px solid currentColor; }
+.floor-plan { margin-inline: auto; }
+.plan-room { border-color: currentColor; border-radius: 6px; gap: 3px; }
+.plan-room:hover, .plan-room:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.plan-room strong { font: 600 20px/1.2 var(--font-num); }
+.plan-room.compact { flex-direction: row; padding: 0; }
+.plan-room.compact strong { font-size: 13px; }
+.plan-room .room-count { color: inherit; }
+@media (min-width: 768px) {
+  .floor-plan {
+    width: min(100%, calc(max(340px, 100dvh - 384px) * var(--ratio)));
+    min-width: min(100%, calc(340px * var(--ratio)));
+  }
+}
+</style>

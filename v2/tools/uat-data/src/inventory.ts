@@ -54,19 +54,12 @@ export function syntheticFloorPlan(numbers: string[]) {
   });
   const png = createPlanPng(rect => {
     rect(12, 220, 976, 60, 0xe2ebe6);
-    // 小机型和构建容器不一定安装了字体，直接用点阵标门牌。
-    const digits = ['75557','26227','71747','71717','55711','74717','74757','71111','75757','75717'];
-    for (const { number, x, y } of rooms) {
+    // 房号由房态叠加层显示，底图只画墙和门。
+    for (const { x, y } of rooms) {
       rect(x, y, 308, 200, 0x657a73);
       rect(x + 4, y + 4, 300, 192, 0xfffdf8);
       const door = y < 250 ? 216 : 280;
       rect(x + 126, door, 56, 4, 0xe2ebe6);
-      for (const [i, digit] of [...number].entries()) {
-        const glyph = digits[Number(digit)]!;
-        for (let row = 0; row < 5; row++) for (let col = 0; col < 3; col++) {
-          if (Number(glyph[row]) & (4 >> col)) rect(x + 132 + 16 * i + col * 4, y + 168 + row * 4, 4, 4, 0x304c44);
-        }
-      }
     }
   });
   return { png, rooms };
