@@ -25,7 +25,7 @@ function pngChunk(name: string, bytes: Buffer): Buffer {
   return Buffer.concat([length, typeAndData, checksum]);
 }
 /** Deterministic synthetic floor paper; no original floor drawing or external asset. */
-function createPlanPng(): Buffer {
+function createPlanPng(draw?: (rect: (x: number, y: number, w: number, h: number, color: number) => void) => void): Buffer {
   const width = 1000, height = 500;
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
@@ -38,7 +38,38 @@ function createPlanPng(): Buffer {
       pixels[index] = grid ? 223 : 249; pixels[index + 1] = grid ? 221 : 247; pixels[index + 2] = grid ? 215 : 241;
     }
   }
+  draw?.((x, y, w, h, color) => {
+    for (let row = y; row < y + h; row++) {
+      for (let col = x; col < x + w; col++) pixels.writeUIntBE(color, row * (1 + width * 3) + 1 + col * 3, 3);
+    }
+  });
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), pngChunk('IHDR', header), pngChunk('IDAT', deflateSync(pixels)), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+export function syntheticFloorPlan(numbers: string[]) {
+  if (numbers.length !== 6 || numbers.some(n => !/^\d{3}$/.test(n))) throw new Error('SYNTHETIC_LAYOUT_INVALID');
+  const rooms = numbers.map((number, i) => {
+    const x = 26 + i % 3 * 320, y = i < 3 ? 20 : 280;
+    return { number, x, y, position: { x: (x + 12) / 1000, y: (y + 14) / 500, width: 0.284, height: 0.292 } };
+  });
+  const png = createPlanPng(rect => {
+    rect(12, 220, 976, 60, 0xe2ebe6);
+    // 小机型和构建容器不一定安装了字体，直接用点阵标门牌。
+    const digits = ['75557','26227','71747','71717','55711','74717','74757','71111','75757','75717'];
+    for (const { number, x, y } of rooms) {
+      rect(x, y, 308, 200, 0x657a73);
+      rect(x + 4, y + 4, 300, 192, 0xfffdf8);
+      const door = y < 250 ? 216 : 280;
+      rect(x + 126, door, 56, 4, 0xe2ebe6);
+      for (const [i, digit] of [...number].entries()) {
+        const glyph = digits[Number(digit)]!;
+        for (let row = 0; row < 5; row++) for (let col = 0; col < 3; col++) {
+          if (Number(glyph[row]) & (4 >> col)) rect(x + 132 + 16 * i + col * 4, y + 168 + row * 4, 4, 4, 0x304c44);
+        }
+      }
+    }
+  });
+  return { png, rooms };
 }
 const planData = createPlanPng();
 

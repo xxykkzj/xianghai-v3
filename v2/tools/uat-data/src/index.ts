@@ -1,5 +1,5 @@
 import { emptySyntheticInventory, syntheticInventory, writeSyntheticInventory } from './inventory.js';
-export { seedSyntheticInventory, syntheticInventory } from './inventory.js';
+export { seedSyntheticInventory, syntheticInventory, syntheticFloorPlan } from './inventory.js';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import { createDatabase, initializeEnvironment, markerDigest, migrate, type Database, type StaffRole } from '@hms/db';
