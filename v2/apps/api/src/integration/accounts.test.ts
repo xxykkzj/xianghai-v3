@@ -65,6 +65,10 @@ describe('formal account HTTP/PostgreSQL behavior',()=>{
     expect((await post('/api/account/name',{name},a,'PUT')).statusCode).toBe(200);
     expect((await post('/api/account/name',{name:name+'师兄'},b,'PUT')).json()).toMatchObject({code:'NAME_ALREADY_EXISTS'});
     expect((await read('/api/account',a)).json()).toMatchObject({name:name+'师兄',profileCompleted:true});
+    const unchanged=await post('/api/account/password',{currentPassword:password,newPassword:password},a,'PUT');
+    expect(unchanged.statusCode).toBe(400);
+    expect(unchanged.json()).toMatchObject({code:'ACCOUNT_PASSWORD_UNCHANGED'});
+    expect((await read('/api/account',a)).json()).toMatchObject({mustChangePassword:true});
     const r=await post('/api/account/password',{currentPassword:password,newPassword},a,'PUT');expect(r.statusCode,r.body).toBe(200);
     expect((await read('/api/session',a)).statusCode).toBe(401);
     const fresh=identity(await login(one.username,newPassword));expect((await read('/api/account',fresh)).json()).toMatchObject({mustChangePassword:false});

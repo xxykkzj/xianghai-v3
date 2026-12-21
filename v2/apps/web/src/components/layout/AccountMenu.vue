@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { request, toFailure, type RequestFailure } from '../../api';
+import { toFailure, type RequestFailure } from '../../api';
+import { logoutAccount } from '../../account-session';
 import { canVisit } from '../../route-access';
 import { useSession } from '../../stores/session';
 import OutcomeNotice from '../OutcomeNotice.vue';
@@ -14,13 +15,8 @@ const loggingOut = ref(false);
 const logoutFailure = ref<RequestFailure | null>(null);
 let logoutKey: string | null = null;
 const myAccountAvailable = computed(() => router.getRoutes().some(route => route.path === '/my') && canVisit('/my', session.has));
-const logoutSchema = {
-  parse(value: unknown): { ok: true } {
-    if (typeof value !== 'object' || value === null || !('ok' in value) || value.ok !== true) throw new Error('退出结果不完整');
-    return { ok: true };
-  },
-};
 async function logout() {
+  if (loggingOut.value) return;
   const csrfToken = session.session?.csrfToken;
   if (!csrfToken) { await session.refresh(); return; }
   expanded.value = false;
@@ -28,24 +24,15 @@ async function logout() {
   logoutFailure.value = null;
   logoutKey ??= crypto.randomUUID();
   try {
-    await request('/api/logout', logoutSchema, { method: 'POST', body: {}, csrfToken, idempotencyKey: logoutKey });
-    await finishLogout();
+    await logoutAccount(session, router, logoutKey);
+    logoutKey = null;
   } catch (error: unknown) {
     const failure = toFailure(error);
-    if (failure.httpStatus === 401) await finishLogout();
-    else {
-      logoutFailure.value = failure;
-      if (failure.kind === 'rejected') logoutKey = null;
-    }
+    logoutFailure.value = failure;
+    if (failure.kind === 'rejected') logoutKey = null;
   } finally {
     loggingOut.value = false;
   }
-}
-async function finishLogout() {
-  session.clear();
-  logoutKey = null;
-  logoutFailure.value = null;
-  await router.replace('/login');
 }
 async function toggle() {
   expanded.value = !expanded.value;

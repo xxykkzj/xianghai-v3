@@ -20,6 +20,11 @@ export function passwordChangeLocation(returnTo: string) {
     return { path: '/my', query: { password: 'required', returnTo }, replace: true };
 }
 
+export function loginLocation(returnTo: unknown) {
+    const safePath = accountReturnPath(returnTo, () => true);
+    return safePath === '/' ? { path: '/login' } : { path: '/login', query: { returnTo: safePath } };
+}
+
 /** Shared by navigation and already-open pages after a role change. */
 export function canVisit(location: string, has: (capability: Capability) => boolean): boolean {
     const path = routePath(location);

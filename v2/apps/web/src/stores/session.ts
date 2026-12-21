@@ -19,7 +19,15 @@ export const useSession = defineStore('session', () => {
       const result = await request('/api/session', SessionResponseSchema);
       if (current !== sequence) return;
       const previous = session.value;
-      if (!previous || previous.staff.id !== result.staff.id || previous.staff.status !== result.staff.status || previous.csrfToken !== result.csrfToken || [...previous.roles].sort().join('|') !== [...result.roles].sort().join('|') || [...previous.capabilities].sort().join('|') !== [...result.capabilities].sort().join('|')) ++epoch.value;
+      if (!previous ||
+        previous.staff.id !== result.staff.id ||
+        previous.staff.status !== result.staff.status ||
+        previous.csrfToken !== result.csrfToken ||
+        [...previous.roles].sort().join('|') !== [...result.roles].sort().join('|') ||
+        [...previous.capabilities].sort().join('|') !== [...result.capabilities].sort().join('|') ||
+        previous.accountSetup?.mustChangePassword !== result.accountSetup?.mustChangePassword ||
+        previous.accountSetup?.profileCompleted !== result.accountSetup?.profileCompleted
+      ) ++epoch.value;
       session.value = result;
     } catch (error: unknown) {
       if (current !== sequence) return;
